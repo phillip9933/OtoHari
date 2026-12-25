@@ -1,5 +1,6 @@
 #if canImport(AVFoundation)
 import AVFoundation
+import CoreMedia
 import OtoHariCore
 #if canImport(OtoHariDSP)
 import OtoHariDSP
@@ -14,15 +15,45 @@ final class ItemSound {
         let external: Bool
     }
 
+    private struct Applied: Equatable {
+        let levels: [Int]
+        let gain: Double
+        let crossfeed: CrossfeedParameters
+        let monoDownmix: Bool
+        let balance: Double
+        let preventClipping: Bool
+        let fades: FadeWindow
+
+        func sameSound(as other: Applied) -> Bool {
+            levels == other.levels &&
+            gain == other.gain &&
+            crossfeed == other.crossfeed &&
+            monoDownmix == other.monoDownmix &&
+            balance == other.balance &&
+            preventClipping == other.preventClipping
+        }
+    }
+
+    private struct SilenceScanKey: Equatable {
+        let url: URL
+        let thresholdDB: Double
+        let minMs: Int
+    }
+
     private var requested: Request?
     private var task: Task<Void, Never>?
-    private var applied: (levels: [Int], gain: Double, fades: FadeWindow)?
+    private var applied: Applied?
     private var pendingStart: (@MainActor () -> Void)?
     #if canImport(OtoHariDSP)
     private var meter: DNLevelMeter?
     private var needsMeter = false
     private var processor: AVAudioMix?
     #endif
+
+    private var silenceKey: SilenceScanKey?
+    private var silenceTask: Task<Void, Never>?
+    private(set) var silenceSpans: [SilenceSpan]?
+    var lastSkippedSilenceEnd: Double?
 
     func sample(bands: Bool) -> [Double]? {
         #if canImport(OtoHariDSP)
@@ -39,13 +70,34 @@ final class ItemSound {
         return nil
         #endif
     }
+
     private var embedded: Loudness?
     private var level = PlaybackGain()
+    private var resolvedTags = Loudness()
+    private var lockedTags: Loudness?
+    private var restoredHeldGain = false
 
-    var gain: Double { applied?.gain ?? (requested?.external == false ? level.factor : 1) }
+    private func effectiveGain(options: SoundSettings, tags: Loudness) -> Double {
+        if restoredHeldGain && level.held && options.gain != .off {
+            let preampScale = pow(10, options.replayGainPreampDB / 20)
+            return level.factor * preampScale
+        }
+        return tags.factor(options.gain,
+                           replayGainPreampDB: options.replayGainPreampDB,
+                           untaggedPreampDB: options.untaggedPreampDB,
+                           preventClipping: options.preventClipping)
+    }
+
+    var gain: Double {
+        if let applied { return applied.gain }
+        guard let requested, !requested.external else { return 1 }
+        return effectiveGain(options: requested.options, tags: lockedTags ?? resolvedTags)
+    }
+
     var fadeReference: SmartFade.Reference {
         SmartFade.Reference(gain: gain, trackGainDB: requested?.tags.trackGain ?? embedded?.trackGain)
     }
+
     var ready: Bool { requested != nil && task == nil }
 
     // External playback bypasses our gain processor, so it has no local
@@ -54,9 +106,15 @@ final class ItemSound {
 
     func restoreGain(_ previous: PlaybackGain) {
         level = previous
+        restoredHeldGain = true
     }
 
-    func started() { level.started() }
+    func started() {
+        if !level.held {
+            lockedTags = resolvedTags
+        }
+        level.started()
+    }
 
     /// Only hold an initial play for this item's gain analysis. A replacement
     /// request inherits the pending start, but removing the item cancels it.
@@ -84,12 +142,103 @@ final class ItemSound {
         processor = nil
         needsMeter = false
         #endif
+        silenceTask?.cancel()
+        silenceTask = nil
+        silenceKey = nil
+        silenceSpans = nil
+        lastSkippedSilenceEnd = nil
         embedded = nil
         level = PlaybackGain()
+        resolvedTags = Loudness()
+        lockedTags = nil
+        restoredHeldGain = false
+    }
+
+    func updateSilenceScan(localURL: URL?, settings: SoundSettings, external: Bool) {
+        guard settings.skipSilence, !external, let localURL else {
+            silenceTask?.cancel()
+            silenceTask = nil
+            silenceKey = nil
+            silenceSpans = nil
+            lastSkippedSilenceEnd = nil
+            return
+        }
+        let key = SilenceScanKey(url: localURL, thresholdDB: settings.silenceThresholdDB, minMs: settings.silenceMinMs)
+        guard silenceKey != key else { return }
+        silenceTask?.cancel()
+        silenceKey = key
+        silenceSpans = nil
+        lastSkippedSilenceEnd = nil
+        let thresholdDB = settings.silenceThresholdDB
+        let minMs = settings.silenceMinMs
+        silenceTask = Task { [weak self] in
+            let spans = await Self.scanSilence(url: localURL, thresholdDB: thresholdDB, minMs: minMs)
+            guard !Task.isCancelled, let self, self.silenceKey == key else { return }
+            self.silenceSpans = spans
+            self.silenceTask = nil
+        }
+    }
+
+    private static func scanSilence(url: URL, thresholdDB: Double, minMs: Int) async -> [SilenceSpan] {
+        await Task.detached(priority: .utility) {
+            let asset = AudioAssetUse.analysis.asset(at: url)
+            guard let track = try? await asset.loadTracks(withMediaType: .audio).first,
+                  let reader = try? AVAssetReader(asset: asset) else { return [] }
+            let settings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatLinearPCM,
+                AVLinearPCMBitDepthKey: 32,
+                AVLinearPCMIsFloatKey: true,
+                AVLinearPCMIsBigEndianKey: false,
+                AVLinearPCMIsNonInterleaved: false
+            ]
+            let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+            output.alwaysCopiesSampleData = false
+            guard reader.canAdd(output) else { return [] }
+            reader.add(output)
+            guard reader.startReading() else { return [] }
+            defer { if reader.status == .reading { reader.cancelReading() } }
+
+            var scanner = SilenceScanner(thresholdDB: thresholdDB, minMs: minMs)
+            var rate: Double = 0
+            var channels: Int = 0
+
+            while !Task.isCancelled, let buffer = output.copyNextSampleBuffer() {
+                if rate == 0, let formatDesc = CMSampleBufferGetFormatDescription(buffer),
+                   let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc) {
+                    rate = asbd.pointee.mSampleRate
+                    channels = Int(asbd.pointee.mChannelsPerFrame)
+                }
+                guard rate > 0, channels > 0 else { continue }
+                var blockBuffer: CMBlockBuffer?
+                var bufferList = AudioBufferList(mNumberBuffers: 1, mBuffers: AudioBuffer(mNumberChannels: 0, mDataByteSize: 0, mData: nil))
+                let listSize = MemoryLayout<AudioBufferList>.size
+                let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+                    buffer,
+                    bufferListSizeNeededOut: nil,
+                    bufferListOut: &bufferList,
+                    bufferListSize: listSize,
+                    blockBufferAllocator: nil,
+                    blockBufferMemoryAllocator: nil,
+                    flags: kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+                    blockBufferOut: &blockBuffer
+                )
+                guard status == noErr, let rawData = bufferList.mBuffers.mData else { continue }
+                let count = Int(bufferList.mBuffers.mDataByteSize) / MemoryLayout<Float>.size
+                let floatPtr = rawData.assumingMemoryBound(to: Float.self)
+                scanner.addSamples(UnsafeBufferPointer(start: floatPtr, count: count), rate: rate, channels: channels)
+            }
+            guard !Task.isCancelled else { return [] }
+            return scanner.finish()
+        }.value
     }
 
     func apply(_ item: AVPlayerItem, _ options: SoundSettings, _ tags: Loudness, fades: FadeWindow, external: Bool,
                metering: Bool = false) {
+        let modeChanged = requested != nil && requested?.options.gain != options.gain
+        if modeChanged {
+            restoredHeldGain = false
+            lockedTags = nil
+        }
         let request = Request(options: options, tags: tags, fades: fades, external: external)
         #if canImport(OtoHariDSP)
         needsMeter = metering && !external
@@ -99,13 +248,18 @@ final class ItemSound {
         guard requested != request || (needsMeter && meter == nil && task == nil) else { return }
         #endif
         requested = request
+        let seededTags = tags.filling(embedded ?? Loudness())
+        if !level.held { resolvedTags = seededTags }
         // AVQueuePlayer can promote a cached item before asynchronous track loading returns.
-        level.prepare(options.gain, tags: tags.filling(embedded ?? Loudness()))
+        level.prepare(options.gain, tags: seededTags)
         task?.cancel()
         #if canImport(OtoHariDSP)
         let levels = options.active
         let filter = levels.contains { $0 != 0 }
-        if external || (!filter && options.gain == .off && !fades.enabled && !needsMeter && processor == nil) {
+        let crossfeed = options.crossfeedParameters
+        let hasStereoDSP = options.monoDownmix || crossfeed.isActive || options.balanceParameters.isActive
+        let hasGain = options.gain != .off
+        if external || (!filter && !hasGain && !hasStereoDSP && !fades.enabled && !needsMeter && processor == nil) {
             meter = nil
             processor = nil
             if applied != nil { item.audioMix = nil }
@@ -129,17 +283,40 @@ final class ItemSound {
                 embedded = Loudness(trackGain: fields["replayGainTrackDb"], trackPeak: fields["replayGainTrackPeak"],
                                     albumGain: fields["replayGainAlbumDb"], albumPeak: fields["replayGainAlbumPeak"])
             }
-            let gain = level.resolve(tags.filling(embedded ?? Loudness()))
-            let sameSound = applied?.levels == levels && applied?.gain == gain
+            let resolved = tags.filling(embedded ?? Loudness())
+            if !level.held { resolvedTags = resolved }
+            _ = level.resolve(resolved)
+            let gain = effectiveGain(options: options, tags: lockedTags ?? resolvedTags)
+            let target = Applied(
+                levels: levels,
+                gain: gain,
+                crossfeed: crossfeed,
+                monoDownmix: options.monoDownmix,
+                balance: options.balance,
+                preventClipping: options.preventClipping,
+                fades: fades
+            )
+            let sameSound = applied?.sameSound(as: target) == true
             if sameSound && applied?.fades.sameRamps(as: fades) == true && (!needsMeter || meter != nil) { return }
             // Smart Fade changes the timeline, not the filter. Keep the same
             // processing tap for ramp changes on this AVPlayerItem.
             if !sameSound || processor == nil {
-                if filter || gain != 1 || needsMeter {
+                if filter || gain != 1 || hasStereoDSP || needsMeter {
                     let candidate = DNLevelMeter()
                     candidate.meteringEnabled = needsMeter
                     let millibels = levels.map { NSNumber(value: $0 * 100) }
-                    guard let dsp = DNProcessingMix(track, millibels, gain, candidate) else {
+                    guard let dsp = DNProcessingMixDSP(
+                        track,
+                        millibels,
+                        gain,
+                        crossfeed.cutoffHz,
+                        crossfeed.directLevel,
+                        crossfeed.feedLevel,
+                        options.monoDownmix,
+                        options.balance,
+                        options.preventClipping,
+                        candidate
+                    ) else {
                         self.requested = nil
                         return
                     }
@@ -164,7 +341,7 @@ final class ItemSound {
                 mix.inputParameters = [params]
                 item.audioMix = mix
             } else { item.audioMix = processor }
-            applied = (levels, gain, fades)
+            applied = target
         }
         #endif
     }

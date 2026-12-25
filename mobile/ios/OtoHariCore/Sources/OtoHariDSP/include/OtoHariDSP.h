@@ -10,6 +10,20 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Millibels in the DN equalizer's ten increasing frequency bands.
 AVAudioMix * _Nullable DNProcessingMix(AVAssetTrack *track, NSArray<NSNumber *> *levels, double gain, DNLevelMeter * _Nullable meter);
+
+/// Full real-time DSP mix supporting crossfeed, mono downmix, L/R balance, EQ, ReplayGain preamp, and soft-knee limiting.
+AVAudioMix * _Nullable DNProcessingMixDSP(
+    AVAssetTrack *track,
+    NSArray<NSNumber *> *levels,
+    double gain,
+    double crossfeedCutoffHz,
+    double crossfeedDirect,
+    double crossfeedFeed,
+    BOOL monoDownmix,
+    double balance,
+    BOOL preventClipping,
+    DNLevelMeter * _Nullable meter
+);
 NS_ASSUME_NONNULL_END
 
 #endif

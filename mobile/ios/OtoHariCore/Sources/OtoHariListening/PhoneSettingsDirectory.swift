@@ -156,6 +156,7 @@ private struct PhoneSettingsDirectoryBody: View {
     @State private var tool: AdminPage?
     @State private var showServerQR = false
     @State private var showServerConnection = false
+    @State private var showAudioDsp = false
     @State private var routeState: ServerRouteState?
     @State private var headerProfile: AccountProfile?
     @State private var headerPhoto: Data?
@@ -279,6 +280,12 @@ private struct PhoneSettingsDirectoryBody: View {
         var audioProcessing: [Row] = []
         if let r = topic(.equalizer, .equalizer, "sliders_horizontal", detail: prefs.sound.enabled ? "On" : "Off", highlight: prefs.sound.enabled) { audioProcessing.append(r) }
         if let r = topic(.gain, .gain, "audio_lines", detail: gainValue, highlight: prefs.sound.gain != .off) { audioProcessing.append(r) }
+        if let r = shortcut("Audio DSP & Headroom", "headphones", detail: prefs.sound.dspSettingsSummary,
+                            highlight: prefs.sound.hasDspEnhancements,
+                            keywords: "audio dsp headroom crossfeed mono downmix balance left right stereo preamp replaygain clipping limiter skip silence クロスフェード モノラル バランス プリアンプ 無音スキップ", {
+            searching = false
+            showAudioDsp = true
+        }) { audioProcessing.append(r) }
         if let r = topic(.volume, .volume, "volume_2") { audioProcessing.append(r) }
 
         var appearanceTheme: [Row] = []
@@ -807,6 +814,9 @@ private struct PhoneSettingsDirectoryBody: View {
         }
         .fullScreenCover(isPresented: $showServerConnection, onDismiss: { routeState = session.routeState }) {
             ServerConnectionSettings(session: session, prefs: prefs, offline: offline)
+        }
+        .fullScreenCover(isPresented: $showAudioDsp) {
+            AudioDspSettingsScreen(player: player, prefs: prefs)
         }
     }
 }

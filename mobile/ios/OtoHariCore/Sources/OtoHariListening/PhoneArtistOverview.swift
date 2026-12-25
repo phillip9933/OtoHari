@@ -5,9 +5,26 @@ import OtoHariCore
 import OtoHariHome
 import OtoHariPlayback
 
-private enum ArtistOverviewTab: String, CaseIterable {
-    case library = "In your library"
-    case discography = "Full discography"
+private enum ArtistSpotlightTab: Int, CaseIterable, Hashable {
+    case topSongs = 0
+    case favorites = 1
+    case rated = 2
+
+    var title: String {
+        switch self {
+        case .topSongs: return "Top Songs"
+        case .favorites: return "My Favorites"
+        case .rated: return "My Rated"
+        }
+    }
+
+    var artistSection: ArtistSection {
+        switch self {
+        case .topSongs: return .popularity
+        case .favorites: return .favorites
+        case .rated: return .rated
+        }
+    }
 }
 
 struct ArtistHeroCircleIcon: View {
@@ -530,32 +547,45 @@ struct PhoneArtistOverview<Shuffle: View>: View {
     let showSongs: () -> Void
     let playTrack: ([Track], Int, QueueContinuation?) -> Void
     let more: (Track) -> Void
+    var back: (() -> Void)? = nil
 
     @State private var profile: ArtistProfile?
     @State private var profileLoaded = false
     @State private var reading = false
-    @State private var release = LibraryRelease.all
+    @State private var customizing = false
     @State private var albums: BrowsePage?
-    @State private var songs: BrowsePage?
-    @State private var ratings: [String: Int] = [:]
+    @State private var albumYears: [String: Int] = [:]
     @State private var albumError = false
-    @State private var songError = false
+    @State private var topSongs: BrowsePage?
+    @State private var topSongsError = false
+    @State private var favoriteSongs: BrowsePage?
+    @State private var favoriteSongsError = false
+    @State private var ratedSongs: BrowsePage?
+    @State private var ratedSongsError = false
+    @State private var ratings: [String: Int] = [:]
+    @State private var similarArtists: [Pick]?
     @State private var discographyRevision = 0
-    @State private var activeTab: ArtistOverviewTab = .library
-    @AppStorage("interface.artist.rated") private var rated = false
+    @State private var spotlightTab: ArtistSpotlightTab = .topSongs
     @AppStorage("interface.artist.libraryOnly") private var libraryOnly = false
+    @AppStorage(ArtistPageLayout.storageKey) private var savedLayoutData = Data()
 
-    private var personal: ArtistSection { rated ? .rated : .favorites }
-    private var prefetchKey: String {
-        guard !libraryOnly, !session.offlineOnly, effectiveTab == .library, let id = effectiveCatalog?.id else { return "" }
-        return "\(id):\(discographyRevision)"
+    private var pageLayout: ArtistPageLayout {
+        ArtistPageLayout.decode(from: savedLayoutData)
     }
+
+    private func updateLayout(_ edit: (inout ArtistPageLayout) -> Void) {
+        var next = pageLayout
+        edit(&next)
+        if let data = try? next.encode() {
+            savedLayoutData = data
+        }
+    }
+
     private var effectiveCatalog: CatalogArtist? {
         profile?.catalog ?? artist.radioID.flatMap {
             CatalogArtist(id: $0, name: artist.title, detail: artist.detail, local: artist)
         }
     }
-    private var effectiveTab: ArtistOverviewTab { libraryOnly ? .library : activeTab }
     private var summary: String {
         if let title = profile?.summary, !title.isEmpty { return title }
         return artist.detail
@@ -579,13 +609,23 @@ struct PhoneArtistOverview<Shuffle: View>: View {
 
     private var heroHeader: some View {
         VStack(spacing: 10) {
-            ZStack(alignment: .topTrailing) {
+            ZStack(alignment: .top) {
                 ArtistHeroPortrait(session: session, artist: artist,
                                    tile: effectiveCatalog.map { "artist:" + $0.id })
                     .padding(.horizontal, -4)
-                menu
-                    .padding(.top, 8)
-                    .padding(.trailing, 8)
+                HStack(spacing: 8) {
+                    if let back {
+                        Button(action: back) {
+                            ArtistHeroCircleIcon(name: "arrow_left")
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(language[.back]))
+                    }
+                    Spacer()
+                    menu
+                }
+                .padding(.top, 8)
+                .padding(.horizontal, 8)
             }
             .overlay(alignment: .bottom) {
                 VStack(spacing: 4) {
@@ -606,35 +646,23 @@ struct PhoneArtistOverview<Shuffle: View>: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 4)
             }
-            if !bio.isEmpty || !tags.isEmpty {
-                Button { reading = true } label: {
-                    Text(bio.isEmpty ? tags : bio)
-                        .font(.caption)
-                        .foregroundStyle(colors.muted)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .padding(.horizontal, 12)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(language[.artistReadAbout])
-            }
         }
     }
 
     private func fullDiscographyShortcut(_ proxy: ScrollViewProxy) -> some View {
         Button {
-            activeTab = .discography
             withAnimation { proxy.scrollTo("full-discography", anchor: .top) }
         } label: {
             HStack(spacing: 6) {
                 AppGlyph(name: "disc_3").frame(width: 15, height: 15)
-                Text("Full discography").font(.caption.weight(.semibold))
-                AppGlyph(name: "chevron_right").frame(width: 12, height: 12)
+                Text("Full discography").font(.subheadline.weight(.semibold))
+                Image(systemName: "arrow.down").font(.caption.weight(.bold))
             }
             .foregroundStyle(colors.accent)
-            .padding(.horizontal, 12)
-            .frame(minHeight: 36)
+            .padding(.horizontal, 14)
+            .frame(minHeight: 38)
             .phoneSurface(colors.surface, in: Capsule(), role: .control)
+            .overlay(Capsule().strokeBorder(colors.accent.opacity(0.35), lineWidth: 1))
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
@@ -704,6 +732,9 @@ struct PhoneArtistOverview<Shuffle: View>: View {
 
     private var menu: some View {
         Menu {
+            Button { customizing = true } label: {
+                Label("Customize artist page", systemImage: "slider.horizontal.3")
+            }
             PinButton(artist, model: model)
             if !summary.isEmpty || !bio.isEmpty || !tags.isEmpty {
                 Button(language[.artistReadAbout]) { reading = true }
@@ -720,7 +751,7 @@ struct PhoneArtistOverview<Shuffle: View>: View {
             }
             WebDetail(url: session.webPage(artist), label: "Open artist in web app")
             ForEach(ArtistSection.allCases.filter { $0 != .songs }, id: \.self) { option in
-                Button(option.rawValue) { change(option, option == .albums ? release : .all) }
+                Button(option.rawValue) { change(option, .all) }
             }
         } label: {
             ArtistHeroCircleIcon(name: "ellipsis_vertical")
@@ -728,26 +759,183 @@ struct PhoneArtistOverview<Shuffle: View>: View {
         .accessibilityLabel("Artist actions")
     }
 
-    private var modeAndFilterBar: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 0) {
-                ForEach(ArtistOverviewTab.allCases, id: \.self) { tab in
-                    if !libraryOnly || tab == .library {
-                        let active = effectiveTab == tab
-                        Button {
-                            activeTab = tab
-                        } label: {
-                            VStack(spacing: 8) {
-                                Text(tab.rawValue)
-                                    .font(.subheadline.weight(active ? .bold : .medium))
-                                    .foregroundStyle(active ? colors.text : colors.muted)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.85)
-                                Rectangle()
-                                    .fill(active ? colors.accent : Color.clear)
-                                    .frame(height: 2.5)
+    private var libraryOnlyCheckbox: some View {
+        Button {
+            libraryOnly.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: libraryOnly ? "checkmark.square.fill" : "square")
+                    .font(.body.weight(.semibold))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(libraryOnly ? colors.onAction : colors.muted, colors.action)
+                    .accessibilityHidden(true)
+                Text("Library only")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(libraryOnly ? colors.text : colors.muted)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Library only")
+        .accessibilityValue(libraryOnly ? "On" : "Off")
+    }
+
+    private func libraryAlbumCard(_ pick: Pick, in picks: [Pick]) -> some View {
+        Button { open(pick.pin, picks.map(\.pin)) } label: {
+            VStack(alignment: .leading, spacing: 5) {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(colors.surface)
+                    .frame(width: 132, height: 132)
+                    .overlay {
+                        AlbumThumbnail(session: session, id: pick.pin.key, side: 132)
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                Text(pick.pin.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(colors.text)
+                    .lineLimit(1)
+                if let year = albumYears[pick.pin.key] {
+                    Text(String(year))
+                        .font(.caption)
+                        .foregroundStyle(colors.muted)
+                        .lineLimit(1)
+                } else if !pick.pin.detail.isEmpty, pick.pin.detail != artist.title {
+                    Text(pick.pin.detail)
+                        .font(.caption)
+                        .foregroundStyle(colors.muted)
+                        .lineLimit(1)
+                }
+            }
+            .frame(width: 132, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu { PinButton(pick.pin, model: model) }
+    }
+
+    private var inLibraryWidget: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            let headerLayout = textSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                : AnyLayout(HStackLayout(spacing: 8))
+            headerLayout {
+                HStack(spacing: 8) {
+                    Text("In your library")
+                        .font(.title3.bold())
+                        .foregroundStyle(colors.text)
+                        .accessibilityAddTraits(.isHeader)
+                    if let albums, albums.picks.count > 12 || albums.next != nil {
+                        Button(language[.savedSeeAll]) { change(.albums, .all) }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(colors.accent)
+                            .frame(minHeight: 44)
+                    }
+                }
+                if !textSize.isAccessibilitySize { Spacer(minLength: 8) }
+                libraryOnlyCheckbox
+            }
+
+            if let albums {
+                let rows = Array(albums.picks.prefix(12))
+                if rows.isEmpty {
+                    Text("No albums in your library.")
+                        .font(.subheadline)
+                        .foregroundStyle(colors.muted)
+                        .padding(.vertical, 8)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(alignment: .top, spacing: 12) {
+                            ForEach(rows, id: \.pin.id) { pick in
+                                libraryAlbumCard(pick, in: rows)
                             }
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .preserveHorizontalScroll()
+                }
+            } else if albumError {
+                Button("Open library albums") { change(.albums, .all) }
+                    .frame(minHeight: 44)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 12) {
+                        ForEach(0..<3, id: \.self) { _ in
+                            VStack(alignment: .leading, spacing: 6) {
+                                RoundedRectangle(cornerRadius: 10)
+                                    .fill(colors.surface)
+                                    .frame(width: 132, height: 132)
+                                RoundedRectangle(cornerRadius: 4)
+                                    .fill(colors.surface)
+                                    .frame(width: 96, height: 14)
+                            }
+                        }
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private func spotlightPage(for tab: ArtistSpotlightTab) -> BrowsePage? {
+        switch tab {
+        case .topSongs: return topSongs
+        case .favorites: return favoriteSongs
+        case .rated: return ratedSongs
+        }
+    }
+
+    private func spotlightError(for tab: ArtistSpotlightTab) -> Bool {
+        switch tab {
+        case .topSongs: return topSongsError
+        case .favorites: return favoriteSongsError
+        case .rated: return ratedSongsError
+        }
+    }
+
+    private func spotlightEmptyMessage(for tab: ArtistSpotlightTab) -> String {
+        switch tab {
+        case .topSongs: return "No songs found in your library."
+        case .favorites: return "No favorite tracks yet."
+        case .rated: return "No rated tracks yet."
+        }
+    }
+
+    private var spotlightHeight: CGFloat {
+        let page = spotlightPage(for: spotlightTab)
+        let failed = spotlightError(for: spotlightTab)
+        let rowHeight: CGFloat = textSize.isAccessibilitySize ? 84 : 60
+        if let page {
+            if page.tracks.isEmpty { return 72 }
+            let visibleCount = min(page.tracks.count, 5)
+            let hasMore = page.tracks.count > 5 || page.next != nil
+            return CGFloat(visibleCount) * rowHeight + (hasMore ? 48 : 8)
+        }
+        return failed ? 64 : 140
+    }
+
+    private var trackSpotlightWidget: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(ArtistSpotlightTab.allCases, id: \.self) { tab in
+                        let active = spotlightTab == tab
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) { spotlightTab = tab }
+                        } label: {
+                            HStack(spacing: 6) {
+                                AppGlyph(name: tab == .topSongs ? "play" : (tab == .favorites ? "heart" : "star"))
+                                    .frame(width: 14, height: 14)
+                                Text(tab.title)
+                                    .font(.subheadline.weight(active ? .semibold : .medium))
+                            }
+                            .foregroundStyle(active ? colors.onAction : colors.text)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 36)
+                            .phoneSurface(active ? colors.action : colors.surface,
+                                          in: Capsule(),
+                                          role: active ? .action : .panel)
+                            .frame(minHeight: 44)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -755,152 +943,304 @@ struct PhoneArtistOverview<Shuffle: View>: View {
                     }
                 }
             }
-            .overlay(alignment: .bottom) { divider }
+            .preserveHorizontalScroll()
 
-            Toggle("Library only", isOn: $libraryOnly)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(colors.muted)
-                .frame(minHeight: 44)
-        }
-    }
-
-    private func tile(_ pick: Pick, in picks: [Pick]) -> some View {
-        Button { open(pick.pin, picks.map(\.pin)) } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                RoundedRectangle(cornerRadius: 10).fill(colors.surface).aspectRatio(1, contentMode: .fit)
-                    .overlay {
-                        GeometryReader { geo in
-                            AlbumThumbnail(session: session, id: pick.pin.key, side: geo.size.width)
-                        }
+            TabView(selection: $spotlightTab) {
+                ForEach(ArtistSpotlightTab.allCases, id: \.self) { tab in
+                    VStack(alignment: .leading, spacing: 0) {
+                        trackListContent(
+                            section: tab.artistSection,
+                            page: spotlightPage(for: tab),
+                            failed: spotlightError(for: tab),
+                            emptyMessage: spotlightEmptyMessage(for: tab),
+                            showRatings: tab == .rated
+                        )
+                        Spacer(minLength: 0)
                     }
-                    .overlay(alignment: .topTrailing) {
-                        AppGlyph(name: "library_big").frame(width: 13, height: 13)
-                            .foregroundStyle(colors.accent).frame(width: 22, height: 22)
-                            .background(colors.canvas, in: Circle()).padding(4)
-                    }
-                Text(pick.pin.title).font(.subheadline.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
-                Text(artist.title).font(.footnote).foregroundStyle(colors.muted).lineLimit(1)
-            }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-        }.buttonStyle(.plain).contextMenu { PinButton(pick.pin, model: model) }
-    }
-
-    private var releases: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Text("Your albums").font(.headline)
-                Spacer()
-                PhoneSettingsChoice(label: "Release type", options: LibraryRelease.allCases,
-                                    selection: $release, name: { $0.rawValue }).frame(maxWidth: 170)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .tag(tab)
+                }
             }
-            if let albums {
-                let rows = Array(albums.picks.prefix(6))
-                if rows.isEmpty { Text("No library releases of this type.").foregroundStyle(colors.muted) }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5, alignment: .top),
-                                         count: textSize.isAccessibilitySize ? 2 : 3), spacing: 12) {
-                    ForEach(rows, id: \.pin.id) { pick in tile(pick, in: rows) }
-                }
-                if albums.owned?.partial == true { Text("Some release types are missing. Look under Unknown.").font(.footnote) }
-                if albums.picks.count > 6 || albums.next != nil || albums.owned?.partial == true {
-                    Button("View all albums") { change(.albums, release) }.frame(minHeight: 44)
-                }
-            } else if albumError {
-                Button("Open library albums") { change(.albums, release) }.frame(minHeight: 44)
-            } else { ProgressView() }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(height: spotlightHeight)
+            .animation(.easeInOut(duration: 0.2), value: spotlightHeight)
         }
     }
 
-    private func segment(_ option: ArtistSection) -> some View {
-        let active = personal == option
-        return Button { rated = option == .rated } label: {
-            HStack(spacing: 4) {
-                AppGlyph(name: option == .rated ? "star" : "heart").frame(width: 15, height: 15)
-                Text(option.rawValue).font(.footnote.weight(.medium))
-            }.frame(minHeight: 44).padding(.horizontal, 8)
-                .foregroundStyle(active ? colors.onAction : colors.text)
-                .phoneSurface(colors.action, in: RoundedRectangle(cornerRadius: 9), role: .action, visible: active)
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
-    }
-
-    private func song(_ page: BrowsePage, index: Int) -> some View {
+    private func songRow(_ page: BrowsePage, index: Int, section: ArtistSection, showRatings: Bool) -> some View {
         let track = page.tracks[index]
         return HStack(spacing: 5) {
             Button {
-                let source = BrowseSource(.artists, detail: artist, artistSection: personal)
+                let source = BrowseSource(.artists, detail: artist, artistSection: section)
                 playTrack(page.tracks, index, source.continuation(page.next, extent: page.extent))
             } label: {
                 HStack(spacing: 8) {
-                    Text(String(index + 1)).font(.caption).frame(minWidth: 22)
+                    Text(String(index + 1)).monospacedDigit().font(.caption).frame(minWidth: 22)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(track.title).font(.headline).lineLimit(1).foregroundStyle(current == track.id ? colors.accent : colors.text)
-                        Text(track.artistName).font(.subheadline).lineLimit(1)
-                        if rated, let count = ratings[track.id], count > 0 {
-                            Text(String(repeating: "★", count: count)).font(.caption).foregroundStyle(colors.accent)
+                        Text(track.title)
+                            .font(.headline)
+                            .lineLimit(1)
+                            .foregroundStyle(current == track.id ? colors.accent : colors.text)
+                        Text(track.albumTitle.isEmpty ? track.artistName : track.albumTitle)
+                            .font(.subheadline)
+                            .lineLimit(1)
+                        if showRatings, let count = ratings[track.id], count > 0 {
+                            Text(String(repeating: "★", count: count))
+                                .font(.caption)
+                                .foregroundStyle(colors.accent)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     if let duration = track.durationSeconds, (0...604800).contains(duration) {
-                        Text(String(format: "%d:%02d", Int(duration) / 60, Int(duration) % 60)).font(.caption)
+                        Text(String(format: "%d:%02d", Int(duration) / 60, Int(duration) % 60))
+                            .font(.caption)
+                            .monospacedDigit()
                     }
-                }.foregroundStyle(colors.muted).frame(minHeight: 58).contentShape(Rectangle())
-            }.buttonStyle(.plain)
+                }
+                .foregroundStyle(colors.muted)
+                .frame(minHeight: 58)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             PhoneAlbumButton(label: "More for " + track.title, icon: "ellipsis_vertical", raised: false) { more(track) }
-        }.selectSong(page.tracks, at: index)
+        }
+        .selectSong(page.tracks, at: index)
     }
 
-    private var personalSongs: some View {
-        VStack(spacing: 0) {
-            let flow = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
-            flow {
-                Text("Your tracks").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 0) { segment(.favorites); segment(.rated) }.padding(3)
-                    .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
-            }
-            if let songs {
-                if songs.tracks.isEmpty { Text("No matches for " + personal.rawValue + ".").foregroundStyle(colors.muted).padding(.vertical) }
-                ForEach(songs.tracks.indices.prefix(4), id: \.self) { index in
+    @ViewBuilder
+    private func trackListContent(
+        section: ArtistSection,
+        page: BrowsePage?,
+        failed: Bool,
+        emptyMessage: String,
+        showRatings: Bool
+    ) -> some View {
+        if let page {
+            if page.tracks.isEmpty {
+                Text(emptyMessage)
+                    .font(.subheadline)
+                    .foregroundStyle(colors.muted)
+                    .padding(.vertical, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                let limit = min(page.tracks.count, 5)
+                ForEach(0..<limit, id: \.self) { index in
                     if index != 0 { divider }
-                    song(songs, index: index)
+                    songRow(page, index: index, section: section, showRatings: showRatings)
                 }
-                if songs.tracks.count > 4 || songs.next != nil {
-                    Button("View all " + personal.rawValue) { change(personal, .all) }.frame(minHeight: 44)
+                if page.tracks.count > 5 || page.next != nil {
+                    Button("View all " + section.rawValue) { change(section, .all) }
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(colors.accent)
+                        .frame(minHeight: 44)
                 }
-            } else if songError {
-                Button("Open " + personal.rawValue) { change(personal, .all) }.frame(minHeight: 44)
-            } else { ProgressView() }
+            }
+        } else if failed {
+            Button("Open " + section.rawValue) { change(section, .all) }
+                .frame(minHeight: 44)
+        } else {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
+        }
+    }
+
+    private func standaloneTracksWidget(
+        title: String,
+        section: ArtistSection,
+        page: BrowsePage?,
+        failed: Bool,
+        emptyMessage: String,
+        showRatings: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.title3.bold())
+                .foregroundStyle(colors.text)
+                .accessibilityAddTraits(.isHeader)
+            trackListContent(section: section, page: page, failed: failed,
+                             emptyMessage: emptyMessage, showRatings: showRatings)
+        }
+    }
+
+    @ViewBuilder
+    private func fullDiscographyWidget(_ proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("Full discography")
+                    .font(.title3.bold())
+                    .foregroundStyle(colors.text)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Button {
+                    withAnimation { proxy.scrollTo("artist-top", anchor: .top) }
+                } label: {
+                    Image(systemName: "arrow.up")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(colors.text)
+                        .frame(width: 44, height: 44)
+                        .phoneSurface(colors.surface, in: Circle(), role: .control)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Scroll to top")
+            }
+            .id("full-discography")
+
+            ArtistDiscographySection(
+                session: session,
+                player: ListeningRuntime.shared.account?.player,
+                artist: effectiveCatalog,
+                profileLoaded: profileLoaded,
+                revision: discographyRevision,
+                expired: expired,
+                openAlbum: { open($0, []) },
+                playAlbum: playTrack
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var bioWidget: some View {
+        if !bio.isEmpty || !tags.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Artist bio")
+                    .font(.title3.bold())
+                    .foregroundStyle(colors.text)
+                    .accessibilityAddTraits(.isHeader)
+                VStack(alignment: .leading, spacing: 8) {
+                    if !tags.isEmpty {
+                        Text(tags)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(colors.accent)
+                            .lineLimit(2)
+                    }
+                    if !bio.isEmpty {
+                        Text(bio)
+                            .font(.subheadline)
+                            .foregroundStyle(colors.text)
+                            .lineLimit(5)
+                        Button("Read more") { reading = true }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(colors.accent)
+                            .frame(minHeight: 44)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14)
+                .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var similarArtistsWidget: some View {
+        if let similarArtists, !similarArtists.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Similar artists")
+                    .font(.title3.bold())
+                    .foregroundStyle(colors.text)
+                    .accessibilityAddTraits(.isHeader)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(similarArtists, id: \.pin.id) { pick in
+                            Button { open(pick.pin, similarArtists.map(\.pin)) } label: {
+                                VStack(spacing: 6) {
+                                    AlbumThumbnail(session: session, id: pick.pin.key, side: 88, artist: pick.pin)
+                                        .frame(width: 88, height: 88)
+                                        .clipShape(Circle())
+                                    Text(pick.pin.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(colors.text)
+                                        .multilineTextAlignment(.center)
+                                        .lineLimit(2)
+                                }
+                                .frame(width: 96)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                .preserveHorizontalScroll()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func widgetView(for widget: ArtistWidget, proxy: ScrollViewProxy) -> some View {
+        switch widget {
+        case .inLibrary:
+            inLibraryWidget
+        case .trackSpotlight:
+            trackSpotlightWidget
+        case .fullDiscography:
+            if !libraryOnly {
+                fullDiscographyWidget(proxy)
+            }
+        case .bio:
+            bioWidget
+        case .favorites:
+            standaloneTracksWidget(
+                title: "My favorites",
+                section: .favorites,
+                page: favoriteSongs,
+                failed: favoriteSongsError,
+                emptyMessage: "No favorite tracks yet.",
+                showRatings: false
+            )
+        case .rated:
+            standaloneTracksWidget(
+                title: "My rated",
+                section: .rated,
+                page: ratedSongs,
+                failed: ratedSongsError,
+                emptyMessage: "No rated tracks yet.",
+                showRatings: true
+            )
+        case .similarArtists:
+            similarArtistsWidget
+        }
+    }
+
+    private func loadTrackSection(_ section: ArtistSection) async -> (page: BrowsePage?, failed: Bool) {
+        do {
+            let source = BrowseSource(.artists, detail: artist, artistSection: section)
+            let result = try await source.load(session, layout: model.layout)
+            try Task.checkCancellation()
+            return (result, false)
+        } catch DNError.signedOut {
+            if !Task.isCancelled { expired() }
+            return (nil, true)
+        } catch {
+            return (nil, !Task.isCancelled)
         }
     }
 
     var body: some View {
+        let visible = pageLayout.visibleWidgets
         ScrollViewReader { proxy in
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 18) {
                 heroHeader
-                if !libraryOnly {
+                    .id("artist-top")
+                actionCluster
+                if !libraryOnly && pageLayout.isVisible(.fullDiscography) {
                     fullDiscographyShortcut(proxy)
                         .frame(maxWidth: .infinity)
                 }
-                actionCluster
-                modeAndFilterBar
-                    .id("full-discography")
-                if effectiveTab == .library {
-                    releases
-                    divider
-                    personalSongs
-                } else {
-                    ArtistDiscographySection(
-                        session: session,
-                        player: ListeningRuntime.shared.account?.player,
-                        artist: effectiveCatalog,
-                        profileLoaded: profileLoaded,
-                        revision: discographyRevision,
-                        expired: expired,
-                        openAlbum: { open($0, []) },
-                        playAlbum: playTrack
-                    )
+                ForEach(visible) { widget in
+                    widgetView(for: widget, proxy: proxy)
                 }
             }
         }
-        .onChange(of: libraryOnly) { only in
-            if only { activeTab = .library }
+        .sheet(isPresented: $customizing) {
+            ArtistLayoutSheet(
+                layout: pageLayout,
+                onToggle: { widget, isOn in updateLayout { $0.setVisible(widget, isOn) } },
+                onMove: { widget, delta in updateLayout { $0.move(widget, by: delta) } },
+                onReset: { updateLayout { $0.reset() } },
+                close: { customizing = false }
+            )
         }
         .fullScreenCover(isPresented: $reading) {
             VStack(alignment: .leading, spacing: 16) {
@@ -927,40 +1267,148 @@ struct PhoneArtistOverview<Shuffle: View>: View {
             } catch DNError.signedOut { if !Task.isCancelled { expired() } }
             catch { /* Optional artist metadata. */ }
         }
-        .task(id: release) {
+        .task(id: artist.id) {
             albums = nil
+            albumYears = [:]
             albumError = false
             do {
-                let source = BrowseSource(.artists, detail: artist, artistSection: .albums, release: release)
-                let result = try await source.load(session, layout: model.layout)
-                if !Task.isCancelled { albums = result }
+                let result = try await session.artistLibraryAlbums(artist)
+                if !Task.isCancelled {
+                    albums = result.page
+                    albumYears = result.years
+                }
             } catch DNError.signedOut { if !Task.isCancelled { expired() } }
             catch { if !Task.isCancelled { albumError = true } }
         }
-        .task(id: prefetchKey) {
-            guard !prefetchKey.isEmpty, let catalog = effectiveCatalog else { return }
+        .task(id: "\(artist.id):\(revision)") {
+            topSongs = nil
+            topSongsError = false
+            favoriteSongs = nil
+            favoriteSongsError = false
+            ratedSongs = nil
+            ratedSongsError = false
+            ratings = [:]
+            async let popularResult = loadTrackSection(.popularity)
+            async let favoritesResult = loadTrackSection(.favorites)
+            async let ratedResult = loadTrackSection(.rated)
+            let (pop, fav, rat) = await (popularResult, favoritesResult, ratedResult)
+            guard !Task.isCancelled else { return }
+            topSongs = pop.page
+            topSongsError = pop.failed
+            favoriteSongs = fav.page
+            favoriteSongsError = fav.failed
+            ratedSongs = rat.page
+            ratedSongsError = rat.failed
+            if let ratedTracks = rat.page?.tracks, !ratedTracks.isEmpty {
+                if let values = try? await session.ratings(Array(ratedTracks.prefix(5))), !Task.isCancelled {
+                    ratings = values
+                }
+            }
+        }
+        .task(id: "\(artist.id):\(libraryOnly):\(session.offlineOnly)") {
+            similarArtists = nil
+            guard !libraryOnly, !session.offlineOnly else { return }
             do {
-                _ = try await session.fetchDiscography(catalog, offset: 0)
+                let source = BrowseSource(.artists, detail: artist, artistSection: .related)
+                let result = try await source.load(session, layout: model.layout)
+                if !Task.isCancelled { similarArtists = result.picks }
             } catch DNError.signedOut {
                 if !Task.isCancelled { expired() }
-            } catch { /* Prefetch is silent; Full discography handles inline fallback. */ }
+            } catch { /* Similar artists are optional. */ }
         }
-        .task(id: personal.rawValue + String(revision)) {
-            songs = nil
-            ratings = [:]
-            songError = false
-            do {
-                let source = BrowseSource(.artists, detail: artist, artistSection: personal)
-                let result = try await source.load(session, layout: model.layout)
-                try Task.checkCancellation()
-                songs = result
-                if rated && !result.tracks.isEmpty {
-                    let values = try await session.ratings(Array(result.tracks.prefix(4)))
-                    if !Task.isCancelled { ratings = values }
+    }
+}
+
+private struct ArtistLayoutSheet: View {
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.appLanguage) private var language
+    let layout: ArtistPageLayout
+    let onToggle: (ArtistWidget, Bool) -> Void
+    let onMove: (ArtistWidget, Int) -> Void
+    let onReset: () -> Void
+    let close: () -> Void
+
+    var body: some View {
+        let ordered = layout.allOrderedWidgets
+        let activeWidgets = layout.widgets
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Customize artist page")
+                    .font(.title2.bold())
+                    .foregroundStyle(colors.accent)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button(language[.close], action: close)
+                    .frame(minHeight: 44)
+            }
+            Text("Choose which sections appear on artist pages and arrange their order.")
+                .font(.caption)
+                .foregroundStyle(colors.muted)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(Array(ordered.enumerated()), id: \.element) { index, widget in
+                        if index > 0 {
+                            Rectangle().fill(colors.line).frame(height: 1)
+                        }
+                        let activeIndex = activeWidgets.firstIndex(of: widget)
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(widget.title)
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(colors.text)
+                                Text(widget.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(colors.muted)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            if let activeIndex {
+                                HStack(spacing: 0) {
+                                    moveButton(widget, direction: -1, enabled: activeIndex > 0)
+                                    moveButton(widget, direction: 1, enabled: activeIndex < activeWidgets.count - 1)
+                                }
+                            }
+                            Toggle(widget.title, isOn: Binding(
+                                get: { layout.isVisible(widget) },
+                                set: { onToggle(widget, $0) }
+                            ))
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .tint(colors.action)
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 56)
+                    }
                 }
-            } catch DNError.signedOut { if !Task.isCancelled { expired() } }
-            catch { if !Task.isCancelled { songError = true } }
+                .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
+            }
+            Button("Reset to defaults", action: onReset)
+                .listeningSecondary()
+                .frame(maxWidth: .infinity, minHeight: 44)
         }
+        .padding(20)
+        .foregroundStyle(colors.text)
+        .background(colors.canvas.ignoresSafeArea())
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func moveButton(_ widget: ArtistWidget, direction: Int, enabled: Bool) -> some View {
+        let label = direction < 0 ? language[.moveUp] : language[.moveDown]
+        return Button {
+            onMove(widget, direction)
+        } label: {
+            Image(systemName: direction < 0 ? "arrow.up" : "arrow.down")
+                .font(.body)
+                .foregroundStyle(colors.text)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.35)
+        .accessibilityLabel(Text(label + " · " + widget.title))
     }
 }
 #endif

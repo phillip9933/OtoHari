@@ -499,6 +499,60 @@ public final class LibraryPlayer: ObservableObject {
         refreshSound()
     }
 
+    public func setCrossfeed(_ mode: CrossfeedMode) {
+        preferences.setCrossfeed(mode)
+        applySound()
+    }
+
+    public func setMonoDownmix(_ enabled: Bool) {
+        preferences.setMonoDownmix(enabled)
+        applySound()
+    }
+
+    public func setBalance(_ value: Double) {
+        preferences.setBalance(value)
+        applySound()
+    }
+
+    public func setReplayGainPreamp(_ db: Double) {
+        smart.cancel()
+        preferences.setReplayGainPreamp(db)
+        refreshSound()
+    }
+
+    public func setUntaggedPreamp(_ db: Double) {
+        smart.cancel()
+        preferences.setUntaggedPreamp(db)
+        refreshSound()
+    }
+
+    public func setPreventClipping(_ enabled: Bool) {
+        smart.cancel()
+        preferences.setPreventClipping(enabled)
+        refreshSound()
+    }
+
+    public func setSkipSilence(_ enabled: Bool) {
+        preferences.setSkipSilence(enabled)
+        applySound()
+    }
+
+    public func setSilenceThreshold(_ db: Double) {
+        preferences.setSilenceThreshold(db)
+        applySound()
+    }
+
+    public func setSilenceMinMs(_ ms: Int) {
+        preferences.setSilenceMinMs(ms)
+        applySound()
+    }
+
+    public func resetAudioDsp() {
+        smart.cancel()
+        preferences.resetDsp()
+        refreshSound()
+    }
+
     public func setMusicPreset(_ name: String?) {
         preferences.music(name)
         resetTransition()
@@ -530,10 +584,12 @@ public final class LibraryPlayer: ObservableObject {
 
     public var signalProcessing: SoundSettings? {
         #if os(iOS)
-        preferences.equalizer.signalProcessing(externalPlayback: engine.isExternalPlaybackActive)
+        let external = engine.isExternalPlaybackActive
         #else
-        preferences.equalizer.signalProcessing(externalPlayback: false)
+        let external = false
         #endif
+        guard !external, preferences.equalizer.output?.external != true else { return nil }
+        return preferences.sound
     }
 
     // A failed request has a source and requested quality, but no confirmed
@@ -625,6 +681,10 @@ public final class LibraryPlayer: ObservableObject {
                                    keepIntro: deck.albumIntro, keepTail: deck === active && join)
             deck.sound.apply(deck.item, preferences.sound, loudness.value(track.id).filling(track.loudness),
                              fades: fades, external: external, metering: !visualObservers.isEmpty)
+        }
+        if let active {
+            let localFile = active.source.file ?? downloads?.playable(active.source.track.id)?.file ?? active.bufferedAudio?.url
+            active.sound.updateSilenceScan(localURL: localFile, settings: preferences.sound, external: external)
         }
     }
 
@@ -1718,6 +1778,31 @@ public final class LibraryPlayer: ObservableObject {
         }
     }
 
+    private func skipSilenceIfNeeded(deck: PlaybackItem, length: Double) {
+        let sound = preferences.sound
+        guard sound.skipSilence, !usesExternalAudio, playing, !seekState.pending, !seekState.awaitingMedia,
+              !smart.mixing, engine.timeControlStatus == .playing, canSeek,
+              length.isFinite, length > 0, let spans = deck.sound.silenceSpans, !spans.isEmpty else { return }
+        guard let action = SilenceScanner.skipAction(
+            at: position,
+            duration: length,
+            spans: spans,
+            minMs: sound.silenceMinMs,
+            lastSkippedEnd: deck.sound.lastSkippedSilenceEnd
+        ) else { return }
+        switch action {
+        case .seek(let target):
+            guard target > position + 0.05 else { return }
+            deck.sound.lastSkippedSilenceEnd = target
+            seek(to: target)
+        case .advanceToEnd(let target):
+            deck.sound.lastSkippedSilenceEnd = length
+            if target > position + 0.05 {
+                seek(to: target)
+            }
+        }
+    }
+
     private func tick() {
         advanceIfNeeded()
         guard let deck = active, !ended, !failed else { return }
@@ -1744,6 +1829,7 @@ public final class LibraryPlayer: ObservableObject {
                                  availableLocally: deck.availableLocally)
         }
         updatePosition(item, length: length)
+        skipSilenceIfNeeded(deck: deck, length: length)
         if rendering != transportRunning {
             rendering = transportRunning
             publish()

@@ -1,6 +1,7 @@
 #ifndef DN_FILTER_BANK_H
 #define DN_FILTER_BANK_H
 #include <math.h>
+#include <stdbool.h>
 #include <string.h>
 
 enum { DNBandCount = 10, DNMaxChannels = 8 };
@@ -9,6 +10,13 @@ typedef struct {
     double z1[DNMaxChannels], z2[DNMaxChannels];
     int active;
 } DNBand;
+
+typedef struct {
+    double b0, a1;
+    double zL, zR;
+    double direct, feed;
+    int active;
+} DNCrossfeed;
 
 static inline void DNPrepareBands(DNBand *bands, const double *levels, double rate) {
     static const double frequencies[DNBandCount] = {31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
@@ -28,7 +36,60 @@ static inline void DNPrepareBands(DNBand *bands, const double *levels, double ra
         b->active = 1;
     }
 }
-static inline float DNFilterSample(DNBand *bands, int channel, double value, double gain) {
+
+static inline void DNPrepareCrossfeed(DNCrossfeed *cf, double cutoffHz, double directLevel, double feedLevel, double rate) {
+    memset(cf, 0, sizeof(DNCrossfeed));
+    cf->direct = 1.0;
+    if (!isfinite(cutoffHz) || cutoffHz <= 0 || !isfinite(feedLevel) || feedLevel <= 0 ||
+        !isfinite(rate) || rate <= 0 || cutoffHz >= rate * 0.45) {
+        return;
+    }
+    const double x = exp(-2.0 * acos(-1.0) * cutoffHz / rate);
+    cf->b0 = 1.0 - x;
+    cf->a1 = x;
+    cf->direct = isfinite(directLevel) ? fmax(0.0, fmin(1.0, directLevel)) : 1.0;
+    cf->feed = fmax(0.0, fmin(1.0, feedLevel));
+    cf->active = 1;
+}
+
+static inline void DNProcessStereoSamples(DNCrossfeed *cf, bool monoDownmix, double leftGain, double rightGain,
+                                          double *left, double *right) {
+    double l = isfinite(*left) ? *left : 0.0;
+    double r = isfinite(*right) ? *right : 0.0;
+    if (monoDownmix) {
+        const double m = 0.5 * (l + r);
+        l = m;
+        r = m;
+    } else if (cf && cf->active) {
+        double lpL = cf->b0 * l + cf->a1 * cf->zL;
+        double lpR = cf->b0 * r + cf->a1 * cf->zR;
+        if (!isfinite(lpL)) lpL = 0.0;
+        if (!isfinite(lpR)) lpR = 0.0;
+        cf->zL = lpL;
+        cf->zR = lpR;
+        const double outL = cf->direct * l + cf->feed * lpR;
+        const double outR = cf->direct * r + cf->feed * lpL;
+        l = outL;
+        r = outR;
+    }
+    *left = l * leftGain;
+    *right = r * rightGain;
+}
+
+static inline float DNLimitSample(double scaled, bool softLimit) {
+    if (!isfinite(scaled)) return 0.0f;
+    if (!softLimit) return (float)fmax(-1.0, fmin(1.0, scaled));
+    // Soft-knee limiter above -1.0 dBFS keeps normal signals bit-transparent
+    // and smoothly compresses positive preamp / EQ peaks without hard clipping.
+    const double threshold = 0.8912509381337456;
+    const double mag = fabs(scaled);
+    if (mag <= threshold) return (float)scaled;
+    const double headroom = 1.0 - threshold;
+    const double limited = threshold + headroom * tanh((mag - threshold) / headroom);
+    return (float)copysign(fmin(1.0, limited), scaled);
+}
+
+static inline float DNFilterSampleLimited(DNBand *bands, int channel, double value, double gain, bool softLimit) {
     if (!isfinite(value)) value = 0;
     for (int i = 0; i < DNBandCount; ++i) {
         DNBand *b = &bands[i];
@@ -42,7 +103,10 @@ static inline float DNFilterSample(DNBand *bands, int channel, double value, dou
         }
         value = out;
     }
-    double scaled = value * gain;
-    return isfinite(scaled) ? (float)fmax(-1, fmin(1, scaled)) : 0;
+    return DNLimitSample(value * gain, softLimit);
+}
+
+static inline float DNFilterSample(DNBand *bands, int channel, double value, double gain) {
+    return DNFilterSampleLimited(bands, channel, value, gain, false);
 }
 #endif

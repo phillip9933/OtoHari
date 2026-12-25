@@ -1,0 +1,340 @@
+#if os(tvOS) || os(iOS)
+import SwiftUI
+import OtoHariCore
+import OtoHariPlayback
+
+@MainActor
+struct AudioDspSettingsScreen: View {
+    @ObservedObject var player: LibraryPlayer
+    @ObservedObject var prefs: PlaybackPreferences
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
+
+    @ViewBuilder
+    private func sectionPanel<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        #if os(iOS)
+        StoragePanel(content: content)
+        #else
+        VStack(alignment: .leading, spacing: 18, content: content)
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(colors.surface, in: RoundedRectangle(cornerRadius: 16))
+        #endif
+    }
+
+    @ViewBuilder
+    private func stepRow(title: String, valueText: String, canDecrease: Bool, canIncrease: Bool,
+                         decreaseLabel: String, increaseLabel: String,
+                         decrease: @escaping () -> Void, increase: @escaping () -> Void) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(colors.text)
+            Spacer(minLength: 8)
+            Button(action: decrease) {
+                Image(systemName: "minus")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .listeningSecondary()
+            .disabled(!canDecrease)
+            .accessibilityLabel(decreaseLabel)
+
+            Text(valueText)
+                .font(.subheadline.weight(.semibold).monospacedDigit())
+                .foregroundStyle(colors.accent)
+                .frame(minWidth: television ? 110 : 72, alignment: .center)
+
+            Button(action: increase) {
+                Image(systemName: "plus")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .listeningSecondary()
+            .disabled(!canIncrease)
+            .accessibilityLabel(increaseLabel)
+        }
+    }
+
+    @ViewBuilder
+    private func choiceRow<T: Hashable>(_ label: String, options: [T], selection: T,
+                                        title: @escaping (T) -> String, select: @escaping (T) -> Void) -> some View {
+        #if os(iOS)
+        PhoneSettingsChoice(label: label, options: options,
+                            selection: Binding(get: { selection }, set: select), name: title)
+        #else
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 24) {
+                ForEach(options, id: \.self) { option in
+                    Button(title(option)) { select(option) }
+                        .frame(minWidth: 44, minHeight: 44)
+                        .overlay(alignment: .bottom) {
+                            if selection == option { Capsule().fill(.tint).frame(height: 3) }
+                        }
+                        .accessibilityAddTraits(selection == option ? .isSelected : [])
+                }
+            }.padding(12)
+        }
+        #endif
+    }
+
+    var body: some View {
+        let sound = prefs.sound
+        let summary = sound.signalPathSummary(speed: Double(player.speed))
+        let external = player.signalProcessing == nil
+
+        VStack(alignment: .leading, spacing: television ? 24 : 14) {
+            HStack(spacing: 12) {
+                PageAction(label: language[.back], icon: "arrow_left") { dismiss() }
+                Text("Audio DSP & Headroom")
+                    .font(.title2.bold())
+                    .foregroundStyle(colors.accent)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Button("Reset") { player.resetAudioDsp() }
+                    .listeningSecondary()
+                    .disabled(!sound.hasDspEnhancements)
+                    .accessibilityLabel("Reset audio DSP settings to defaults")
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: television ? 22 : 16) {
+                    sectionPanel {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(summary.active ? Color(red: 0.941, green: 0.706, blue: 0.298) : colors.accent)
+                                .frame(width: 8, height: 8)
+                            Text(summary.active ? "DSP active" : "Bit-untouched bypass")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(colors.text)
+                            Spacer(minLength: 8)
+                            Text(summary.headline)
+                                .font(.caption)
+                                .foregroundStyle(colors.muted)
+                                .multilineTextAlignment(.trailing)
+                                .lineLimit(2)
+                        }
+                        if external {
+                            Text("Local audio processing is bypassed while routed to an external AirPlay or receiver output.")
+                                .font(.footnote)
+                                .foregroundStyle(colors.muted)
+                        }
+                    }
+
+                    sectionPanel {
+                        Text("Spatial & Channel Balance")
+                            .font(.headline)
+                            .foregroundStyle(colors.accent)
+
+                        Text("Headphone crossfeed")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(colors.text)
+                        choiceRow("Headphone crossfeed", options: CrossfeedMode.allCases,
+                                  selection: sound.crossfeed, title: { $0.rawValue }) {
+                            player.setCrossfeed($0)
+                        }
+                        .disabled(sound.monoDownmix)
+                        Text(sound.monoDownmix
+                             ? "Crossfeed is automatically bypassed while mono downmix is enabled."
+                             : "Blends a gentle low-passed opposite channel into each ear to reduce headphone fatigue.")
+                            .font(.footnote)
+                            .foregroundStyle(colors.muted)
+
+                        Divider()
+
+                        Toggle("Mono downmix", isOn: Binding(
+                            get: { sound.monoDownmix },
+                            set: player.setMonoDownmix
+                        ))
+                        Text("Sums left and right channels equally ((L + R) / 2).")
+                            .font(.footnote)
+                            .foregroundStyle(colors.muted)
+
+                        Divider()
+
+                        HStack {
+                            Text("L/R balance")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(colors.text)
+                            Spacer()
+                            if sound.hasBalance {
+                                Button("Center") { player.setBalance(0) }
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(colors.accent)
+                                    .frame(minHeight: 32)
+                            }
+                        }
+                        stepRow(
+                            title: "Channel offset",
+                            valueText: SoundSettings.balanceLabel(sound.balance),
+                            canDecrease: sound.balance > -0.99,
+                            canIncrease: sound.balance < 0.99,
+                            decreaseLabel: "Shift balance left",
+                            increaseLabel: "Shift balance right",
+                            decrease: { player.setBalance((sound.balance - 0.05).roundedToStep(0.05)) },
+                            increase: { player.setBalance((sound.balance + 0.05).roundedToStep(0.05)) }
+                        )
+                        #if os(iOS)
+                        Slider(value: Binding(
+                            get: { sound.balance },
+                            set: { player.setBalance($0.roundedToStep(0.05)) }
+                        ), in: SoundSettings.balanceRange, step: 0.05)
+                        .tint(colors.action)
+                        .accessibilityLabel("Stereo left right balance")
+                        .accessibilityValue(SoundSettings.balanceLabel(sound.balance))
+                        #endif
+                    }
+
+                    sectionPanel {
+                        Text("ReplayGain & Headroom")
+                            .font(.headline)
+                            .foregroundStyle(colors.accent)
+
+                        Text(language[.gain])
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(colors.text)
+                        choiceRow(language[.gain], options: ReplayGain.allCases,
+                                  selection: sound.gain, title: { $0.rawValue }) {
+                            player.setReplayGain($0)
+                        }
+
+                        Divider()
+
+                        stepRow(
+                            title: "Tagged track preamp",
+                            valueText: String(format: "%+.1f dB", sound.replayGainPreampDB),
+                            canDecrease: sound.replayGainPreampDB > SoundSettings.preampRange.lowerBound,
+                            canIncrease: sound.replayGainPreampDB < SoundSettings.preampRange.upperBound,
+                            decreaseLabel: "Decrease tagged preamp",
+                            increaseLabel: "Increase tagged preamp",
+                            decrease: { player.setReplayGainPreamp((sound.replayGainPreampDB - 0.5).roundedToStep(0.5)) },
+                            increase: { player.setReplayGainPreamp((sound.replayGainPreampDB + 0.5).roundedToStep(0.5)) }
+                        )
+                        #if os(iOS)
+                        Slider(value: Binding(
+                            get: { sound.replayGainPreampDB },
+                            set: { player.setReplayGainPreamp($0.roundedToStep(0.5)) }
+                        ), in: SoundSettings.preampRange, step: 0.5)
+                        .tint(colors.action)
+                        .accessibilityLabel("Tagged track preamp")
+                        .accessibilityValue(String(format: "%+.1f decibels", sound.replayGainPreampDB))
+                        #endif
+
+                        stepRow(
+                            title: "Untagged track preamp",
+                            valueText: String(format: "%+.1f dB", sound.untaggedPreampDB),
+                            canDecrease: sound.untaggedPreampDB > SoundSettings.preampRange.lowerBound,
+                            canIncrease: sound.untaggedPreampDB < SoundSettings.preampRange.upperBound,
+                            decreaseLabel: "Decrease untagged preamp",
+                            increaseLabel: "Increase untagged preamp",
+                            decrease: { player.setUntaggedPreamp((sound.untaggedPreampDB - 0.5).roundedToStep(0.5)) },
+                            increase: { player.setUntaggedPreamp((sound.untaggedPreampDB + 0.5).roundedToStep(0.5)) }
+                        )
+                        #if os(iOS)
+                        Slider(value: Binding(
+                            get: { sound.untaggedPreampDB },
+                            set: { player.setUntaggedPreamp($0.roundedToStep(0.5)) }
+                        ), in: SoundSettings.preampRange, step: 0.5)
+                        .tint(colors.action)
+                        .accessibilityLabel("Untagged track preamp")
+                        .accessibilityValue(String(format: "%+.1f decibels", sound.untaggedPreampDB))
+                        #endif
+
+                        if sound.gain == .off {
+                            Text("Preamp adjustments apply when ReplayGain is set to Track or Album.")
+                                .font(.footnote)
+                                .foregroundStyle(colors.muted)
+                        }
+
+                        Divider()
+
+                        Toggle("Prevent clipping", isOn: Binding(
+                            get: { sound.preventClipping },
+                            set: player.setPreventClipping
+                        ))
+                        Text("Caps ReplayGain using peak headroom tags and engages a soft-knee output limiter above -1 dBFS.")
+                            .font(.footnote)
+                            .foregroundStyle(colors.muted)
+                    }
+
+                    sectionPanel {
+                        Text("Silence Skipping")
+                            .font(.headline)
+                            .foregroundStyle(colors.accent)
+
+                        Toggle("Skip sustained silence", isOn: Binding(
+                            get: { sound.skipSilence },
+                            set: player.setSkipSilence
+                        ))
+                        Text("Seeks or advances smoothly past sustained silence during local playback.")
+                            .font(.footnote)
+                            .foregroundStyle(colors.muted)
+
+                        if sound.skipSilence {
+                            Divider()
+
+                            stepRow(
+                                title: "Silence threshold",
+                                valueText: "\(Int(sound.silenceThresholdDB.rounded())) dB",
+                                canDecrease: sound.silenceThresholdDB > SoundSettings.silenceThresholdRange.lowerBound,
+                                canIncrease: sound.silenceThresholdDB < SoundSettings.silenceThresholdRange.upperBound,
+                                decreaseLabel: "Lower silence threshold",
+                                increaseLabel: "Raise silence threshold",
+                                decrease: { player.setSilenceThreshold((sound.silenceThresholdDB - 1).rounded()) },
+                                increase: { player.setSilenceThreshold((sound.silenceThresholdDB + 1).rounded()) }
+                            )
+                            #if os(iOS)
+                            Slider(value: Binding(
+                                get: { sound.silenceThresholdDB },
+                                set: { player.setSilenceThreshold($0.rounded()) }
+                            ), in: SoundSettings.silenceThresholdRange, step: 1)
+                            .tint(colors.action)
+                            .accessibilityLabel("Silence threshold")
+                            .accessibilityValue("\(Int(sound.silenceThresholdDB.rounded())) decibels")
+                            #endif
+
+                            stepRow(
+                                title: "Minimum duration",
+                                valueText: "\(sound.silenceMinMs) ms",
+                                canDecrease: sound.silenceMinMs > SoundSettings.silenceMinMsRange.lowerBound,
+                                canIncrease: sound.silenceMinMs < SoundSettings.silenceMinMsRange.upperBound,
+                                decreaseLabel: "Decrease minimum silence duration",
+                                increaseLabel: "Increase minimum silence duration",
+                                decrease: { player.setSilenceMinMs(sound.silenceMinMs - 50) },
+                                increase: { player.setSilenceMinMs(sound.silenceMinMs + 50) }
+                            )
+                            #if os(iOS)
+                            Slider(value: Binding(
+                                get: { Double(sound.silenceMinMs) },
+                                set: { player.setSilenceMinMs(Int(($0 / 50).rounded() * 50)) }
+                            ), in: Double(SoundSettings.silenceMinMsRange.lowerBound)...Double(SoundSettings.silenceMinMsRange.upperBound), step: 50)
+                            .tint(colors.action)
+                            .accessibilityLabel("Minimum silence duration")
+                            .accessibilityValue("\(sound.silenceMinMs) milliseconds")
+                            #endif
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 24)
+            }
+        }
+        .padding(television ? 44 : 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .listeningSheetSurface()
+        #if os(tvOS)
+        .onExitCommand { dismiss() }
+        #endif
+    }
+}
+
+private extension Double {
+    func roundedToStep(_ step: Double) -> Double {
+        guard step > 0, isFinite else { return self }
+        let value = (self / step).rounded() * step
+        return abs(value) < 1e-9 ? 0 : value
+    }
+}
+#endif

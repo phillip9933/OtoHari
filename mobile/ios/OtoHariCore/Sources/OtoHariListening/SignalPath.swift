@@ -456,6 +456,8 @@ private struct SignalDetails: View {
     var dismiss: (() -> Void)? = nil
     @State private var source: String?
     @State private var selectedStage: SignalStage?
+    @State private var showAudioDsp = false
+    @State private var pendingOpenAudioDsp = false
 
     var body: some View {
         let sourceText = source ?? language[.signalChecking]
@@ -477,7 +479,8 @@ private struct SignalDetails: View {
             : (stream?.source.localizedCaseInsensitiveContains("download") == true || stream?.source.localizedCaseInsensitiveContains("cache") == true ? "LOCAL"
             : (streamLossless ? "DIRECT" : nil))
         let sound = current ? player.signalProcessing : nil
-        let dspActive = (sound?.enabled == true) || (sound.map { $0.gain != .off } == true) || abs(player.speed - 1) > 0.01
+        let dspSummary = sound?.signalPathSummary(speed: Double(player.speed))
+        let dspActive = dspSummary?.active ?? (abs(player.speed - 1) > 0.01)
         let processingTone: SignalTone = dspActive ? .enhanced : .lossless
         let processingBadge = dspActive ? "ENHANCED" : "BYPASSED"
         let output = prefs.equalizer.output
@@ -535,6 +538,13 @@ private struct SignalDetails: View {
                         Text(language[.speed] + " · " + speedLabel(player.speed)).font(.subheadline).foregroundStyle(colors.muted)
                         Text(language[.signalEqualizer] + " · " + (sound.enabled ? language[.signalEnabled] : language[.signalDisabled])).font(.subheadline).foregroundStyle(colors.muted)
                         Text(language[.signalGain] + " · " + language.signalValue(sound.gain.rawValue)).font(.subheadline).foregroundStyle(colors.muted)
+                        if let extraStages = dspSummary?.activeStages.filter({ $0.id != "speed" && $0.id != "equalizer" && $0.id != "gain" }) {
+                            ForEach(extraStages, id: \.id) { stage in
+                                Text("\(stage.name) · \(stage.value)")
+                                    .font(.subheadline)
+                                    .foregroundStyle(colors.muted)
+                            }
+                        }
                     }
                 }
                 if let reason = player.smartFadeStatus {
@@ -603,7 +613,12 @@ private struct SignalDetails: View {
             source = value ?? (audio.isEmpty ? language[.appUnavailable] : audio + " · " + language[.signalMetadata])
         }
         .onChange(of: track.id) { _ in selectedStage = nil }
-        .sheet(item: $selectedStage) { stage in
+        .sheet(item: $selectedStage, onDismiss: {
+            if pendingOpenAudioDsp {
+                pendingOpenAudioDsp = false
+                showAudioDsp = true
+            }
+        }) { stage in
             Group {
                 if stage == .smartFades {
                     let summary = player.smartFadeSummary ?? SmartFadeSummary(
@@ -640,12 +655,17 @@ private struct SignalDetails: View {
                         failure: failure,
                         converted: converted,
                         sound: sound,
+                        dspSummary: dspSummary,
                         dspActive: dspActive,
                         processingTone: processingTone,
                         processingBadge: processingBadge,
                         speed: player.speed,
                         output: output,
-                        streamLossless: streamLossless
+                        streamLossless: streamLossless,
+                        openAudioDsp: {
+                            pendingOpenAudioDsp = true
+                            selectedStage = nil
+                        }
                     )
                 }
             }
@@ -653,6 +673,9 @@ private struct SignalDetails: View {
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
             #endif
+        }
+        .fullScreenCover(isPresented: $showAudioDsp) {
+            AudioDspSettingsScreen(player: player, prefs: prefs)
         }
     }
 }
@@ -674,12 +697,14 @@ private struct SignalStageDetailSheet: View {
     let failure: String?
     let converted: Bool
     let sound: SoundSettings?
+    let dspSummary: SignalPathDSPSummary?
     let dspActive: Bool
     let processingTone: SignalTone
     let processingBadge: String
     let speed: Float
     let output: OutputDevice?
     let streamLossless: Bool
+    var openAudioDsp: (() -> Void)? = nil
 
     private var title: String {
         switch stage {
@@ -732,9 +757,13 @@ private struct SignalStageDetailSheet: View {
             return "Streaming directly from DroppedNeedle using the active playback source."
         case .processing:
             if dspActive {
+                let activeNames = dspSummary?.activeStages.map(\.name).joined(separator: ", ")
+                if let activeNames, !activeNames.isEmpty {
+                    return "Client-side audio processing is active (\(activeNames)) before the decoded signal reaches the output device."
+                }
                 return "Client-side audio processing is active. Speed, Equalizer, or ReplayGain adjusts the decoded signal before it reaches the output device."
             }
-            return "All client-side DSP (playback speed at 1.0×, Equalizer off, ReplayGain off) is bypassed so the decoded audio passes through untouched."
+            return "All client-side DSP (speed at 1.0×, Equalizer off, ReplayGain off, crossfeed/mono/balance neutral) is bypassed so the decoded audio passes through untouched."
         case .smartFades:
             return "Analyzes the outgoing outro and incoming intro to plan silence trimming, smooth crossfades, or beat-matched overlaps."
         case .output:
@@ -807,8 +836,19 @@ private struct SignalStageDetailSheet: View {
                             if let sound {
                                 detailRow(language[.signalEqualizer], sound.enabled ? language[.signalEnabled] : language[.signalDisabled])
                                 detailRow(language[.signalGain], language.signalValue(sound.gain.rawValue))
+                                if let stages = dspSummary?.stages {
+                                    ForEach(stages.filter { $0.id != "speed" && $0.id != "equalizer" && $0.id != "gain" }, id: \.id) { stage in
+                                        detailRow(stage.name, stage.value)
+                                    }
+                                }
                             }
                             detailRow("Status", dspActive ? "Active DSP" : "Bit-untouched bypass")
+                            if let openAudioDsp {
+                                Button("Audio DSP & Headroom") { openAudioDsp() }
+                                    .listeningSecondary()
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.top, 8)
+                            }
                         case .smartFades:
                             EmptyView()
                         case .output:

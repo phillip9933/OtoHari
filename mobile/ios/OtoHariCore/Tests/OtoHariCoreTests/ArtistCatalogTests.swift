@@ -455,4 +455,20 @@ final class ArtistCatalogClientTests: ClientFixture {
         let corrupt = await session1.cachedDiscography(band, cache: cache)
         XCTAssertNil(corrupt)
     }
+
+    func testArtistLibraryAlbumsReturnsPicksAndReleaseYears() async throws {
+        let client = try fixture(providers, challenge, token, """
+            {"items":[
+                {"id":"alb1","title":"OK Computer","artist_name":"Radiohead","year":1997,"release_group_mbid":"\(group)"},
+                {"id":"alb2","title":"Kid A","artist_name":"Radiohead","year":2000}
+            ]}
+            """)
+        let session = try await client.link(name: "Phone") { _ in }
+        let pin = Pin(.artist, "a", "Radiohead", radioID: band.id)
+        let result = try await session.artistLibraryAlbums(pin)
+        XCTAssertEqual(result.page.picks.map(\.pin.title), ["OK Computer", "Kid A"])
+        XCTAssertEqual(result.years["alb1"], 1997)
+        XCTAssertEqual(result.years["alb2"], 2000)
+        XCTAssertEqual(calls.last?.url?.path, "/dn/api/v3/library/artists/a/albums")
+    }
 }

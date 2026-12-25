@@ -45,8 +45,11 @@ typedef struct { _Atomic(uint32_t) levels; _Atomic(uint64_t) sampledAt, spectrum
 // The render callback does not allocate or call into Foundation.
 typedef struct {
     double levels[DNBandCount], gain;
+    double crossfeedCutoffHz, crossfeedDirect, crossfeedFeed;
+    double leftGain, rightGain;
     DNBand bands[DNBandCount];
-    bool usable, filter;
+    DNCrossfeed crossfeed;
+    bool usable, filter, stereoProcess, monoDownmix, preventClipping;
     CFTypeRef meterOwner;
     DNLevelState *meter;
     DNSpectrum *analyzer;
@@ -68,7 +71,14 @@ static void tapPrepare(MTAudioProcessingTapRef tap, CMItemCount frames, const Au
         && desc->mChannelsPerFrame > 0 && desc->mChannelsPerFrame <= DNMaxChannels
         && isfinite(desc->mSampleRate) && desc->mSampleRate >= 1 && desc->mSampleRate <= UINT_MAX;
     if (state->usable && state->analyzer) DNPrepareSpectrum(state->analyzer, (unsigned)desc->mSampleRate);
-    if (state->usable) DNPrepareBands(state->bands, state->levels, desc->mSampleRate);
+    if (state->usable) {
+        DNPrepareBands(state->bands, state->levels, desc->mSampleRate);
+        DNPrepareCrossfeed(&state->crossfeed,
+                           state->monoDownmix ? 0.0 : state->crossfeedCutoffHz,
+                           state->crossfeedDirect,
+                           state->crossfeedFeed,
+                           desc->mSampleRate);
+    }
 }
 static void tapUnprepare(MTAudioProcessingTapRef tap) {}
 static void measureSpectrum(DNProcessor *state, AudioBufferList *buffers, size_t frames) {
@@ -108,6 +118,8 @@ static void tapProcess(MTAudioProcessingTapRef tap, CMItemCount requested, MTAud
     if (!state->usable) return;
     if (*flagsOut & kMTAudioProcessingTapFlag_StartOfStream) {
         if (state->analyzer) state->analyzer->filled = state->analyzer->skip = 0;
+        state->crossfeed.zL = 0.0;
+        state->crossfeed.zR = 0.0;
         for (int i = 0; i < DNBandCount; ++i) {
             memset(state->bands[i].z1, 0, sizeof(state->bands[i].z1));
             memset(state->bands[i].z2, 0, sizeof(state->bands[i].z2));
@@ -118,40 +130,100 @@ static void tapProcess(MTAudioProcessingTapRef tap, CMItemCount requested, MTAud
     if (measure) measureSpectrum(state, buffers, (size_t)*frames);
     else if (state->analyzer) state->analyzer->filled = state->analyzer->skip = 0;
     if (!measure && !state->filter) return;
+
     DNLevelReading reading = {0};
-    UInt32 first = 0;
+    float *channelData[DNMaxChannels] = {0};
+    UInt32 channelStride[DNMaxChannels] = {0};
+    UInt32 totalChannels = 0;
+    size_t length = (size_t)*frames;
+
     for (UInt32 i = 0; i < buffers->mNumberBuffers; ++i) {
         AudioBuffer *buffer = &buffers->mBuffers[i];
         UInt32 channels = buffer->mNumberChannels;
-        if (!channels || channels > DNMaxChannels - first || !buffer->mData) return;
+        if (!channels || channels > DNMaxChannels - totalChannels || !buffer->mData) return;
         float *samples = buffer->mData;
         size_t available = buffer->mDataByteSize / sizeof(float) / channels;
-        size_t length = MIN(available, (size_t)*frames);
-        if (measure) DNReadLevels(&reading, samples, first, channels, length);
-        if (state->filter) {
-            for (size_t f = 0; f < length; ++f)
-                for (UInt32 ch = 0; ch < channels; ++ch) {
-                    size_t at = f * channels + ch;
-                    samples[at] = DNFilterSample(state->bands, first + ch, samples[at], state->gain);
-                }
+        size_t bufLen = MIN(available, (size_t)*frames);
+        if (bufLen < length) length = bufLen;
+        if (measure) DNReadLevels(&reading, samples, totalChannels, channels, bufLen);
+        for (UInt32 ch = 0; ch < channels; ++ch) {
+            channelData[totalChannels] = samples + ch;
+            channelStride[totalChannels] = channels;
+            totalChannels += 1;
         }
-        first += channels;
     }
+
+    if (state->filter && totalChannels > 0 && length > 0) {
+        if (state->stereoProcess && totalChannels >= 2) {
+            float *leftPtr = channelData[0];
+            float *rightPtr = channelData[1];
+            const UInt32 leftStride = channelStride[0];
+            const UInt32 rightStride = channelStride[1];
+            for (size_t f = 0; f < length; ++f) {
+                double l = leftPtr[f * leftStride];
+                double r = rightPtr[f * rightStride];
+                DNProcessStereoSamples(&state->crossfeed, state->monoDownmix, state->leftGain, state->rightGain, &l, &r);
+                leftPtr[f * leftStride] = DNFilterSampleLimited(state->bands, 0, l, state->gain, state->preventClipping);
+                rightPtr[f * rightStride] = DNFilterSampleLimited(state->bands, 1, r, state->gain, state->preventClipping);
+                for (UInt32 ch = 2; ch < totalChannels; ++ch) {
+                    const UInt32 stride = channelStride[ch];
+                    float *ptr = channelData[ch];
+                    ptr[f * stride] = DNFilterSampleLimited(state->bands, (int)ch, ptr[f * stride], state->gain, state->preventClipping);
+                }
+            }
+        } else {
+            for (size_t f = 0; f < length; ++f) {
+                for (UInt32 ch = 0; ch < totalChannels; ++ch) {
+                    const UInt32 stride = channelStride[ch];
+                    float *ptr = channelData[ch];
+                    ptr[f * stride] = DNFilterSampleLimited(state->bands, (int)ch, ptr[f * stride], state->gain, state->preventClipping);
+                }
+            }
+        }
+    }
+
     if (measure && reading.count[0]) {
         atomic_store(&state->meter->levels, DNPackedLevels(&reading));
         atomic_store(&state->meter->sampledAt, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
     }
 }
+
 AVAudioMix *DNProcessingMix(AVAssetTrack *track, NSArray<NSNumber *> *levels, double gain, DNLevelMeter *meter) {
+    return DNProcessingMixDSP(track, levels, gain, 0.0, 1.0, 0.0, NO, 0.0, YES, meter);
+}
+
+AVAudioMix *DNProcessingMixDSP(AVAssetTrack *track,
+                               NSArray<NSNumber *> *levels,
+                               double gain,
+                               double crossfeedCutoffHz,
+                               double crossfeedDirect,
+                               double crossfeedFeed,
+                               BOOL monoDownmix,
+                               double balance,
+                               BOOL preventClipping,
+                               DNLevelMeter *meter) {
     if (levels.count != DNBandCount || !isfinite(gain) || gain < 0) return nil;
+    if (!isfinite(crossfeedCutoffHz) || !isfinite(crossfeedDirect) || !isfinite(crossfeedFeed) || !isfinite(balance)) return nil;
     DNProcessor *state = calloc(1, sizeof(DNProcessor));
     if (!state) return nil;
+    double clampedBalance = fmax(-1.0, fmin(1.0, balance));
     state->gain = gain;
-    state->filter = gain != 1;
+    state->crossfeedCutoffHz = crossfeedCutoffHz;
+    state->crossfeedDirect = crossfeedDirect;
+    state->crossfeedFeed = crossfeedFeed;
+    state->monoDownmix = monoDownmix ? true : false;
+    state->preventClipping = preventClipping ? true : false;
+    state->leftGain = clampedBalance > 0.0 ? 1.0 - clampedBalance : 1.0;
+    state->rightGain = clampedBalance < 0.0 ? 1.0 + clampedBalance : 1.0;
+
+    bool hasCrossfeed = !state->monoDownmix && crossfeedCutoffHz > 0.0 && crossfeedFeed > 0.0;
+    bool hasBalance = state->leftGain < 0.9999 || state->rightGain < 0.9999;
+    state->stereoProcess = state->monoDownmix || hasCrossfeed || hasBalance;
+    state->filter = (gain != 1.0) || state->stereoProcess;
     for (int i = 0; i < DNBandCount; ++i) {
         state->levels[i] = levels[i].doubleValue;
         if (!isfinite(state->levels[i])) { free(state); return nil; }
-        state->filter |= state->levels[i] != 0;
+        state->filter |= state->levels[i] != 0.0;
     }
     if (meter) {
         state->meterOwner = CFBridgingRetain(meter);

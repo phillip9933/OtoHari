@@ -76,6 +76,7 @@ struct ArtistCatalog: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 14) {
                             phoneHeroHeader(proxy)
+                                .id("artist-top")
                             if view == .releases && !highlights.isEmpty {
                                 ArtistHighlights(session: session, player: player, albums: highlights, expired: expired, open: open) {
                                     view = .albums
@@ -83,22 +84,44 @@ struct ArtistCatalog: View {
                                 }
                             }
                             filters
-                                .id("full-discography")
-                            if view == .releases {
-                                ArtistDiscographySection(
-                                    session: session,
-                                    player: player,
-                                    artist: artist,
-                                    profileLoaded: true,
-                                    revision: revision,
-                                    expired: expired,
-                                    openAlbum: open,
-                                    playAlbum: { songs, index, _ in play(songs, index) }
-                                )
-                            } else {
-                                ArtistResults(session: session, player: player, artist: artist, section: section, expired: expired,
-                                              open: open, play: play).id(section.rawValue + String(revision))
+                            VStack(alignment: .leading, spacing: 12) {
+                                if view == .releases {
+                                    HStack(spacing: 8) {
+                                        Text("Full discography")
+                                            .font(.title3.bold())
+                                            .foregroundStyle(uiColors.text)
+                                            .accessibilityAddTraits(.isHeader)
+                                        Spacer(minLength: 8)
+                                        Button {
+                                            withAnimation { proxy.scrollTo("artist-top", anchor: .top) }
+                                        } label: {
+                                            Image(systemName: "arrow.up")
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(uiColors.text)
+                                                .frame(width: 44, height: 44)
+                                                .phoneSurface(uiColors.surface, in: Circle(), role: .control)
+                                                .contentShape(Circle())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("Scroll to top")
+                                    }
+                                    ArtistDiscographySection(
+                                        session: session,
+                                        player: player,
+                                        artist: artist,
+                                        profileLoaded: true,
+                                        revision: revision,
+                                        expired: expired,
+                                        openAlbum: open,
+                                        playAlbum: { songs, index, _ in play(songs, index) }
+                                    )
+                                } else {
+                                    ArtistResults(session: session, player: player, artist: artist, section: section, expired: expired,
+                                                  open: open, play: play)
+                                        .id(section.rawValue + String(revision))
+                                }
                             }
+                            .id("full-discography")
                         }.padding(12)
                     }
                 }
@@ -303,19 +326,27 @@ struct ArtistCatalog: View {
                 .padding(.horizontal, 12)
                 .padding(.bottom, 4)
             }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { phoneActions }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(maxWidth: .infinity)
+                VStack(spacing: 8) { phoneActions }
+                    .frame(maxWidth: .infinity)
+            }
             Button {
                 view = .releases
                 withAnimation { proxy.scrollTo("full-discography", anchor: .top) }
             } label: {
                 HStack(spacing: 6) {
                     AppGlyph(name: "disc_3").frame(width: 15, height: 15)
-                    Text("Full discography").font(.caption.weight(.semibold))
-                    AppGlyph(name: "chevron_right").frame(width: 12, height: 12)
+                    Text("Full discography").font(.subheadline.weight(.semibold))
+                    Image(systemName: "arrow.down").font(.caption.weight(.bold))
                 }
                 .foregroundStyle(uiColors.accent)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 36)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 38)
                 .phoneSurface(uiColors.surface, in: Capsule(), role: .control)
+                .overlay(Capsule().strokeBorder(uiColors.accent.opacity(0.35), lineWidth: 1))
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
@@ -331,13 +362,6 @@ struct ArtistCatalog: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint(language[.artistReadAbout])
-            }
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) { phoneActions }
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(maxWidth: .infinity)
-                VStack(spacing: 8) { phoneActions }
-                    .frame(maxWidth: .infinity)
             }
             if let warning { Text(language[warning]).foregroundStyle(uiColors.muted) }
             Divider().background(uiColors.line)

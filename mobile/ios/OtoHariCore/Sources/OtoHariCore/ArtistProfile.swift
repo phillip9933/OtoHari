@@ -13,6 +13,16 @@ public enum ArtistSection: String, CaseIterable, Sendable {
     }
 }
 
+public struct ArtistLibraryAlbums: Sendable {
+    public let page: BrowsePage
+    public let years: [String: Int]
+
+    public init(page: BrowsePage, years: [String: Int] = [:]) {
+        self.page = page
+        self.years = years
+    }
+}
+
 public struct ArtistProfile: Sendable {
     public let summary: String
     public let tags: [String]
@@ -126,6 +136,21 @@ extension DroppedNeedle.LibrarySession {
                              albumCount: albumCount, trackCount: trackCount)
     }
 
+    public func artistLibraryAlbums(_ pin: Pin, cursor: String? = nil) async throws -> ArtistLibraryAlbums {
+        guard pin.kind == .artist, validID(pin.key) else { throw DNError.invalidResponse }
+        var params = [URLQueryItem(name: "limit", value: "40")]
+        if let cursor { params.append(.init(name: "after", value: cursor)) }
+        let data = try await read("library/artists/" + pin.key + "/albums", query: params)
+        let page = try BrowseSource(.albums).collections(data, cursor: cursor)
+        var years = [String: Int]()
+        for row in data.rows("items") {
+            if let id = row.local("id"), let year = row.releaseYear {
+                years[id] = year
+            }
+        }
+        return ArtistLibraryAlbums(page: page, years: years)
+    }
+
     func artistCollections(_ pin: Pin, section: ArtistSection, cursor: String?) async throws -> BrowsePage {
         guard pin.kind == .artist, validID(pin.key), section.collections else { throw DNError.invalidResponse }
         if section == .related {
@@ -141,12 +166,13 @@ extension DroppedNeedle.LibrarySession {
                 return Pick(Pin(.artist, key, name, radioID: row.text("musicbrainz_id")), "Similar artists in your library")
             })
         }
-        var params = [URLQueryItem(name: "limit", value: section == .appearances ? "6" : "40")]
+        if section == .albums {
+            return try await artistLibraryAlbums(pin, cursor: cursor).page
+        }
+        var params = [URLQueryItem(name: "limit", value: "6")]
         if let cursor { params.append(.init(name: "after", value: cursor)) }
-        let path = "library/artists/" + pin.key + (section == .albums ? "/albums" : "/appearances")
-        let data = try await read(path, query: params)
+        let data = try await read("library/artists/" + pin.key + "/appearances", query: params)
         let albums = try BrowseSource(.albums).collections(data, cursor: cursor)
-        if section == .albums { return albums }
         guard albums.picks.count <= 6 else { throw DNError.invalidResponse }
         var songs = [Track]()
         var seen = Set<String>()

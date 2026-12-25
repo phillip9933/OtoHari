@@ -142,6 +142,7 @@ struct PlaybackSettings: View {
     @State private var editingMini = false
     @State private var mediaOpen = false
     @State private var serverConnection = false
+    @State private var audioDsp = false
 
     private var layoutTarget: LayoutTarget { prefs.layoutOverride ?? automaticLayout }
 
@@ -279,14 +280,23 @@ struct PlaybackSettings: View {
                     let link = layouts[index]
                     Button(link.title) { layoutEditor?(link.destination) }
                 }
+                let dspMatch = words.allSatisfy {
+                    "Audio DSP & Headroom crossfeed mono downmix balance preamp replaygain clipping limiter skip silence".localizedCaseInsensitiveContains($0)
+                }
                 let routeMatch = words.allSatisfy {
                     "Server connection dual url lan wan local remote auto switching proxy".localizedCaseInsensitiveContains($0)
                 }
-                if matches.isEmpty && layouts.isEmpty && !routeMatch {
+                if matches.isEmpty && layouts.isEmpty && !routeMatch && !dspMatch {
                     Text(language[.empty]).foregroundStyle(.secondary)
                 }
                 ForEach(SettingsTopic.allCases.filter { matches.contains($0) }, id: \.self) { topic in
                     controls(for: topic)
+                }
+                if dspMatch {
+                    Button("Audio DSP & Headroom · " + prefs.sound.dspSettingsSummary) { audioDsp = true }
+                        .fullScreenCover(isPresented: $audioDsp) {
+                            AudioDspSettingsScreen(player: player, prefs: prefs)
+                        }
                 }
                 if routeMatch {
                     Button("Server connection · " + session.routeState.badgeTitle) { serverConnection = true }
@@ -478,6 +488,13 @@ struct PlaybackSettings: View {
         Text(language[.gain]).font(.title2.bold()).foregroundStyle(.tint)
         Text("Balance track volume or preserve differences within an album.").foregroundStyle(.secondary)
         settingChoices(language[.gain], ReplayGain.allCases, sound.gain, label: { $0.rawValue }, set: player.setReplayGain)
+        Button("Audio DSP & Headroom · " + prefs.sound.dspSettingsSummary) { audioDsp = true }
+            #if os(iOS)
+            .listeningSecondary()
+            #endif
+            .fullScreenCover(isPresented: $audioDsp) {
+                AudioDspSettingsScreen(player: player, prefs: prefs)
+            }
     }
 
     @ViewBuilder private var equalizerControls: some View {

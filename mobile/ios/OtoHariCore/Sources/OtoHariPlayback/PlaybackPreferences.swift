@@ -10,8 +10,11 @@ public final class PlaybackPreferences: ObservableObject {
     @Published public private(set) var cellular = StreamQuality()
     @Published public private(set) var bufferOnCellular = false
     @Published public private(set) var equalizer = Equalization()
-    private let curves = EqualizerStore(prefs: .standard)
-    package var sound: SoundSettings { equalizer.effective }
+    @Published public private(set) var dsp = SoundSettings()
+    private let defaults: UserDefaults
+    private let curves: EqualizerStore
+    package var sound: SoundSettings { equalizer.effective.withDsp(from: dsp) }
+    public var dspSettings: SoundSettings { sound }
     @Published public private(set) var fades = FadeProfile()
 
     private var storedFades = [String: [Int]]()
@@ -98,6 +101,28 @@ public final class PlaybackPreferences: ObservableObject {
         equalizer.edit(expected, settings: settings)
         if previous != equalizer { curves.storeCurve(equalizer) }
     }
+
+    public func updateDsp(_ edit: (inout SoundSettings) -> Void) {
+        var next = dsp
+        edit(&next)
+        let normalized = SoundSettings().withDsp(from: next)
+        guard normalized != dsp else { return }
+        dsp = normalized
+        if let encoded = try? JSONEncoder().encode(normalized) {
+            defaults.set(encoded, forKey: "playback.dsp")
+        }
+    }
+
+    public func setCrossfeed(_ mode: CrossfeedMode) { updateDsp { $0.crossfeed = mode } }
+    public func setMonoDownmix(_ enabled: Bool) { updateDsp { $0.monoDownmix = enabled } }
+    public func setBalance(_ value: Double) { updateDsp { $0.balance = value } }
+    public func setReplayGainPreamp(_ db: Double) { updateDsp { $0.replayGainPreampDB = db } }
+    public func setUntaggedPreamp(_ db: Double) { updateDsp { $0.untaggedPreampDB = db } }
+    public func setPreventClipping(_ enabled: Bool) { updateDsp { $0.preventClipping = enabled } }
+    public func setSkipSilence(_ enabled: Bool) { updateDsp { $0.skipSilence = enabled } }
+    public func setSilenceThreshold(_ db: Double) { updateDsp { $0.silenceThresholdDB = db } }
+    public func setSilenceMinMs(_ ms: Int) { updateDsp { $0.silenceMinMs = ms } }
+    public func resetDsp() { updateDsp { $0 = SoundSettings() } }
 
     private static let interfaceKey = "interface.appearance"
     @Published public private(set) var interfaceAppearance = InterfaceAppearance(UserDefaults.standard.string(forKey: PlaybackPreferences.interfaceKey))
@@ -262,12 +287,18 @@ public final class PlaybackPreferences: ObservableObject {
     private var owner: String?
     public var hasListener: Bool { owner != nil }
 
-    init() {
-        let prefs = UserDefaults.standard
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        self.curves = EqualizerStore(prefs: defaults)
+        let prefs = defaults
         let limit = prefs.integer(forKey: "playback.smartFadeMs")
         if Self.overlapChoices.contains(limit) { smartFade = limit }
         fades.defaults = TrackFades(prefs.integer(forKey: "playback.fadeIn"), prefs.integer(forKey: "playback.fadeOut"))
         equalizer = curves.load()
+        if let data = prefs.data(forKey: "playback.dsp"),
+           let decoded = try? JSONDecoder().decode(SoundSettings.self, from: data) {
+            dsp = SoundSettings().withDsp(from: decoded)
+        }
         monitor.pathUpdateHandler = { [weak self] path in
             // Preserve ordered samples even if currentPath is already back online.
             DispatchQueue.main.async { [weak self] in
