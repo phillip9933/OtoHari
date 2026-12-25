@@ -34,6 +34,7 @@ enum PlayerVisualVibes {
         let midRGB: (Double, Double, Double)
         let ivoryRGB: (Double, Double, Double)
         let accent: Color
+        let isAuto: Bool
 
         var primary: Color { color(primaryRGB) }
         var secondary: Color { color(secondaryRGB) }
@@ -43,6 +44,7 @@ enum PlayerVisualVibes {
         var ivory: Color { color(ivoryRGB) }
 
         init(palette: VisualPalette, accent: Color) {
+            self.isAuto = palette == .auto
             if let p = palette.primaryRGB, let s = palette.secondaryRGB {
                 let hl = palette.highlightRGB
                 self.primaryRGB = p
@@ -104,6 +106,12 @@ enum PlayerVisualVibes {
             drawSpectrogram(context, size: size, buffer: buffer, theme: theme, reduced: reduced)
         case .laserGrid:
             drawLaserGrid(context, size: size, buffer: buffer, theme: theme, reduced: reduced)
+        case .floatingDiscs3D:
+            drawFloatingDiscs3D(context, size: size, buffer: buffer, theme: theme, reduced: reduced)
+        case .emberFlow:
+            drawEmberFlow(context, size: size, buffer: buffer, theme: theme, reduced: reduced)
+        case .prismBloom:
+            drawPrismBloom(context, size: size, buffer: buffer, theme: theme, reduced: reduced)
         default:
             break
         }
@@ -310,6 +318,111 @@ enum PlayerVisualVibes {
                     ray.addLine(to: CGPoint(x: center.x + CGFloat(col) * w * 0.22, y: h))
                     glow.stroke(ray, with: .color(theme.primary.opacity(0.75)), lineWidth: 1.1)
                 }
+            }
+
+        case .floatingDiscs3D:
+            let dw = Double(w)
+            let dh = Double(h)
+            let dSide = min(dw, dh)
+            context.fill(Path(rect), with: .color(Color(red: 0.018, green: 0.024, blue: 0.048)))
+            let discs: [(Double, Double, Double, Double, Color)] = [
+                (0.32, 0.42, 0.22, 0.56, Color(red: theme.farRGB.0, green: theme.farRGB.1, blue: theme.farRGB.2)),
+                (0.66, 0.38, 0.25, 0.62, theme.secondary),
+                (0.42, 0.60, 0.30, 0.52, theme.primary),
+                (0.60, 0.58, 0.26, 0.60, theme.tertiary)
+            ]
+            context.drawLayer { glow in
+                glow.blendMode = .plusLighter
+                for (nx, ny, rFrac, tilt, tint) in discs {
+                    let rx = dSide * rFrac
+                    let ry = rx * tilt
+                    let cx = dw * nx
+                    let cy = dh * ny
+                    let discRect = CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2)
+                    let ellipse = Path(ellipseIn: discRect)
+                    glow.fill(ellipse, with: .radialGradient(
+                        Gradient(colors: [tint.opacity(0.42), tint.opacity(0.14), .clear]),
+                        center: CGPoint(x: cx - rx * 0.22, y: cy - ry * 0.22),
+                        startRadius: 0, endRadius: rx * 1.1
+                    ))
+                    glow.stroke(ellipse, with: .color(tint.opacity(0.85)), lineWidth: 1.3)
+                    var spec = Path()
+                    for step in 0...14 {
+                        let a = Double.pi * 1.05 + (Double(step) / 14.0) * (Double.pi * 0.72)
+                        let pt = CGPoint(x: cx + cos(a) * rx, y: cy + sin(a) * ry)
+                        if step == 0 { spec.move(to: pt) } else { spec.addLine(to: pt) }
+                    }
+                    glow.stroke(spec, with: .color(theme.ivory.opacity(0.9)), lineWidth: 1.5)
+                }
+            }
+
+        case .emberFlow:
+            let dw = Double(w)
+            let dh = Double(h)
+            let baseEmber = theme.isAuto ? Color(red: 0.96, green: 0.26, blue: 0.12) : theme.secondary
+            context.fill(Path(rect), with: .linearGradient(
+                Gradient(colors: [Color(red: 0.024, green: 0.012, blue: 0.016), Color(red: 0.12, green: 0.03, blue: 0.02)]),
+                startPoint: .zero, endPoint: CGPoint(x: 0, y: dh)
+            ))
+            context.drawLayer { glow in
+                glow.blendMode = .plusLighter
+                for i in 0..<5 {
+                    let frac = Double(i) / 4.0
+                    let x0 = dw * (0.16 + frac * 0.68)
+                    var flame = Path()
+                    for s in 0...20 {
+                        let t = Double(s) / 20.0
+                        let y = dh * (0.94 - t * (0.58 + 0.18 * sin(frac * Double.pi)))
+                        let x = x0 + sin(t * 4.5 + frac * 2.0) * dw * 0.06 * t
+                        let pt = CGPoint(x: x, y: y)
+                        if s == 0 { flame.move(to: pt) } else { flame.addLine(to: pt) }
+                    }
+                    let tint = i % 2 == 0 ? baseEmber : theme.warm
+                    glow.stroke(flame, with: .color(tint.opacity(0.32)), lineWidth: 5.5)
+                    glow.stroke(flame, with: .color(theme.ivory.opacity(0.88)), lineWidth: 1.6)
+                }
+                for s in 0..<7 {
+                    let sx = dw * (0.14 + Double(s) * 0.12)
+                    let sy = dh * (0.18 + Double((s * 3) % 5) * 0.08)
+                    let r = 1.6 + Double(s % 2) * 0.8
+                    glow.fill(Path(ellipseIn: CGRect(x: sx - r, y: sy - r, width: r * 2, height: r * 2)),
+                              with: .color(theme.ivory.opacity(0.9)))
+                }
+            }
+
+        case .prismBloom:
+            let dw = Double(w)
+            let dh = Double(h)
+            let dSide = min(dw, dh)
+            let dCenter = CGPoint(x: dw * 0.5, y: dh * 0.5)
+            context.fill(Path(rect), with: .color(Color(red: 0.018, green: 0.020, blue: 0.048)))
+            context.drawLayer { glow in
+                glow.blendMode = .plusLighter
+                let beamTints = theme.isAuto
+                    ? [theme.warm, theme.primary, theme.secondary, theme.tertiary, theme.ivory]
+                    : [theme.secondary, theme.primary, theme.ivory, theme.tertiary, theme.primary]
+                for i in 0..<10 {
+                    let a = (Double(i) / 10.0) * Double.pi * 2.0 + 0.2
+                    var beam = Path()
+                    beam.move(to: dCenter)
+                    beam.addLine(to: CGPoint(x: dw * 0.5 + cos(a - 0.06) * dw * 0.55, y: dh * 0.5 + sin(a - 0.06) * dh * 0.55))
+                    beam.addLine(to: CGPoint(x: dw * 0.5 + cos(a + 0.06) * dw * 0.55, y: dh * 0.5 + sin(a + 0.06) * dh * 0.55))
+                    beam.closeSubpath()
+                    glow.fill(beam, with: .color(beamTints[i % beamTints.count].opacity(0.24)))
+                }
+                let haloR = dSide * 0.36
+                glow.stroke(Path(ellipseIn: CGRect(x: dw * 0.5 - haloR, y: dh * 0.5 - haloR, width: haloR * 2, height: haloR * 2)),
+                            with: .color(theme.secondary.opacity(0.45)), lineWidth: 1.4)
+                let pR = dSide * 0.22
+                var prism = Path()
+                for v in 0..<3 {
+                    let a = Double(v) * (Double.pi * 2.0 / 3.0) - Double.pi / 2.0
+                    let pt = CGPoint(x: dw * 0.5 + cos(a) * pR, y: dh * 0.5 + sin(a) * pR)
+                    if v == 0 { prism.move(to: pt) } else { prism.addLine(to: pt) }
+                }
+                prism.closeSubpath()
+                glow.fill(prism, with: .color(theme.secondary.opacity(0.25)))
+                glow.stroke(prism, with: .color(theme.ivory.opacity(0.95)), lineWidth: 1.6)
             }
 
         default:
@@ -1015,6 +1128,333 @@ enum PlayerVisualVibes {
                 let tint = col == 0 ? theme.primary : theme.secondary
                 glow.stroke(ray, with: .color(tint.opacity(0.55)), lineWidth: col == 0 ? 1.6 : 1.1)
             }
+        }
+    }
+
+    // MARK: - 10. Floating Discs 3D
+
+    private static func drawFloatingDiscs3D(
+        _ context: GraphicsContext,
+        size: CGSize,
+        buffer: VisualLiveBuffer,
+        theme: VibesTheme,
+        reduced: Bool
+    ) {
+        let w = Double(size.width)
+        let h = Double(size.height)
+        let side = min(w, h)
+        let cx0 = w * 0.5
+        let cy0 = h * 0.5
+        let center = CGPoint(x: cx0, y: cy0)
+        let bands = buffer.smoothedBands
+        let energy = AudioEnergy(bands: bands)
+        let phase = reduced ? 0.6 : buffer.phase
+
+        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.016, green: 0.022, blue: 0.044)))
+
+        let auraR = side * (0.44 + energy.overall * 0.10)
+        context.fill(
+            Path(ellipseIn: CGRect(x: cx0 - auraR, y: cy0 - auraR, width: auraR * 2, height: auraR * 2)),
+            with: .radialGradient(
+                Gradient(colors: [theme.secondary.opacity(0.20 + energy.bass * 0.14), theme.deep.opacity(0.10), .clear]),
+                center: center, startRadius: 0, endRadius: auraR
+            )
+        )
+
+        struct DiscSpec {
+            let z: Double
+            let cx: Double
+            let cy: Double
+            let rx: Double
+            let ry: Double
+            let spin: Double
+            let bandVal: Double
+            let rgb: (Double, Double, Double)
+        }
+
+        let discCount = 10
+        let paletteRGBs: [(Double, Double, Double)] = [
+            theme.secondaryRGB, theme.primaryRGB, theme.tertiaryRGB, theme.warmRGB, theme.midRGB
+        ]
+        let discs: [DiscSpec] = (0..<discCount).map { idx in
+            let frac = Double(idx) / Double(discCount)
+            let bVal = sampledBand(bands, at: frac)
+            let orbit = frac * Double.pi * 2.0 + phase * (0.28 + Double(idx % 3) * 0.07)
+            let zOsc = 0.5 + 0.5 * sin(phase * 0.34 + frac * Double.pi * 2.0) // 0 = near, 1 = far
+            let z = 0.18 + zOsc * 0.82
+            let persp = 0.44 / (z + 0.30)
+            let spread = side * (0.14 + 0.14 * cos(phase * 0.22 + Double(idx)) + energy.bass * 0.05) * persp
+            let cx = cx0 + cos(orbit) * spread
+            let cy = cy0 + sin(orbit * 1.25 + Double(idx) * 0.4) * spread * 0.78
+            let rx = side * (0.075 + bVal * 0.065 + energy.overall * 0.02) * persp
+            let tilt = 0.36 + 0.42 * abs(sin(phase * 0.40 + Double(idx) * 0.85))
+            let ry = rx * tilt
+            let rgb = paletteRGBs[idx % paletteRGBs.count]
+            return DiscSpec(z: z, cx: cx, cy: cy, rx: rx, ry: ry, spin: orbit, bandVal: bVal, rgb: rgb)
+        }.sorted { $0.z > $1.z }
+
+        context.drawLayer { glow in
+            glow.blendMode = .plusLighter
+            for disc in discs {
+                let near = 1.0 - min(1.0, max(0.0, (disc.z - 0.18) / 0.82))
+                let tint = Color(red: disc.rgb.0, green: disc.rgb.1, blue: disc.rgb.2)
+                let rect = CGRect(x: disc.cx - disc.rx, y: disc.cy - disc.ry, width: disc.rx * 2, height: disc.ry * 2)
+                let ellipse = Path(ellipseIn: rect)
+
+                // Translucent harmonic disc body
+                glow.fill(ellipse, with: .radialGradient(
+                    Gradient(colors: [
+                        theme.ivory.opacity(0.14 + near * 0.16),
+                        tint.opacity(0.24 + disc.bandVal * 0.24 + near * 0.16),
+                        tint.opacity(0.04)
+                    ]),
+                    center: CGPoint(x: disc.cx - disc.rx * 0.25, y: disc.cy - disc.ry * 0.25),
+                    startRadius: 0,
+                    endRadius: disc.rx * 1.15
+                ))
+
+                // Soft outer rim glow + crisp rim
+                glow.stroke(ellipse, with: .color(tint.opacity(0.18 + near * 0.22)), lineWidth: 3.5 + near * 3.0)
+                glow.stroke(ellipse, with: .color(tint.opacity(0.42 + near * 0.50)), lineWidth: 1.0 + near * 0.9)
+
+                // Inner harmonic groove ring
+                let innerR = CGRect(x: disc.cx - disc.rx * 0.52, y: disc.cy - disc.ry * 0.52,
+                                    width: disc.rx * 1.04, height: disc.ry * 1.04)
+                glow.stroke(Path(ellipseIn: innerR), with: .color(tint.opacity(0.25 + disc.bandVal * 0.35)), lineWidth: 0.9)
+
+                // Specular crescent highlight along lit rim
+                var spec = Path()
+                let arcStart = disc.spin + Double.pi * 0.85
+                for step in 0...18 {
+                    let a = arcStart + (Double(step) / 18.0) * (Double.pi * 0.65)
+                    let pt = CGPoint(x: disc.cx + cos(a) * disc.rx, y: disc.cy + sin(a) * disc.ry)
+                    if step == 0 { spec.move(to: pt) } else { spec.addLine(to: pt) }
+                }
+                glow.stroke(spec, with: .color(theme.ivory.opacity(0.45 + near * 0.48)), lineWidth: 1.4 + near * 1.1)
+            }
+        }
+    }
+
+    // MARK: - 11. Ember Flow
+
+    private static func drawEmberFlow(
+        _ context: GraphicsContext,
+        size: CGSize,
+        buffer: VisualLiveBuffer,
+        theme: VibesTheme,
+        reduced: Bool
+    ) {
+        let w = Double(size.width)
+        let h = Double(size.height)
+        let side = min(w, h)
+        let bands = buffer.smoothedBands
+        let energy = AudioEnergy(bands: bands)
+        let phase = reduced ? 0.5 : buffer.phase
+
+        context.fill(Path(CGRect(origin: .zero, size: size)), with: .linearGradient(
+            Gradient(colors: [Color(red: 0.020, green: 0.010, blue: 0.016), Color(red: 0.055, green: 0.018, blue: 0.016)]),
+            startPoint: .zero, endPoint: CGPoint(x: 0, y: h)
+        ))
+
+        let coreEmberRGB = theme.isAuto ? (0.98, 0.28, 0.12) : theme.secondaryRGB
+        let coreEmber = Color(red: coreEmberRGB.0, green: coreEmberRGB.1, blue: coreEmberRGB.2)
+
+        // Basal hearth glow pulsing with bass
+        let hearthCenter = CGPoint(x: w * 0.5, y: h * 0.98)
+        let hearthR = side * (0.48 + energy.bass * 0.20)
+        context.fill(
+            Path(ellipseIn: CGRect(x: w * 0.5 - hearthR * 1.3, y: h * 0.98 - hearthR * 0.65,
+                                   width: hearthR * 2.6, height: hearthR * 1.3)),
+            with: .radialGradient(
+                Gradient(colors: [theme.warm.opacity(0.36 + energy.bass * 0.24), coreEmber.opacity(0.18), .clear]),
+                center: hearthCenter, startRadius: 0, endRadius: hearthR
+            )
+        )
+
+        context.drawLayer { glow in
+            glow.blendMode = .plusLighter
+
+            // 7 silky upward laminar flame ribbons
+            let ribbons = 7
+            let steps = 40
+            for idx in 0..<ribbons {
+                let frac = Double(idx) / Double(ribbons - 1)
+                let bandVal = sampledBand(bands, at: abs(frac * 2 - 1))
+                let baseX = w * (0.12 + frac * 0.76)
+                let flameH = h * (0.42 + bandVal * 0.36 + energy.bass * 0.14)
+                let baseHalfW = w * (0.040 + bandVal * 0.028)
+
+                var spine = Path()
+                var leftPts = [CGPoint]()
+                var rightPts = [CGPoint]()
+                for s in 0...steps {
+                    let t = Double(s) / Double(steps) // 0 bottom -> 1 tip
+                    let y = h * 0.96 - t * flameH
+                    let curl = sin(t * 5.4 - phase * 2.1 + frac * 3.1) * w * (0.028 + energy.mid * 0.042) * pow(t, 0.85)
+                    let drift = cos(t * 3.2 - phase * 1.4 + Double(idx)) * w * 0.015 * t
+                    let x = baseX + curl + drift
+                    let halfW = baseHalfW * pow(1.0 - t, 0.75) * (0.75 + 0.25 * sin(t * Double.pi))
+                    let pt = CGPoint(x: x, y: y)
+                    if s == 0 { spine.move(to: pt) } else { spine.addLine(to: pt) }
+                    leftPts.append(CGPoint(x: x - halfW, y: y))
+                    rightPts.append(CGPoint(x: x + halfW, y: y))
+                }
+
+                var body = Path()
+                if let first = leftPts.first {
+                    body.move(to: first)
+                    for pt in leftPts.dropFirst() { body.addLine(to: pt) }
+                    for pt in rightPts.reversed() { body.addLine(to: pt) }
+                    body.closeSubpath()
+                }
+
+                let ribbonTint = lerpRGB(coreEmberRGB, theme.warmRGB, t: 0.35 + bandVal * 0.55)
+                glow.fill(body, with: .linearGradient(
+                    Gradient(colors: [coreEmber.opacity(0.22), theme.warm.opacity(0.26 + bandVal * 0.20), theme.ivory.opacity(0.05)]),
+                    startPoint: CGPoint(x: baseX, y: h * 0.96),
+                    endPoint: CGPoint(x: baseX, y: h * 0.96 - flameH)
+                ))
+                glow.stroke(spine, with: .color(ribbonTint.opacity(0.32)), lineWidth: 7.0)
+                glow.stroke(spine, with: .color(theme.ivory.opacity(0.65 + bandVal * 0.30)), lineWidth: 1.7)
+            }
+
+            // 24 glowing drifting sparks rising on laminar currents
+            let sparks = 24
+            for s in 0..<sparks {
+                let seed = Double(s) / Double(sparks)
+                let life = (seed + phase * (0.22 + Double(s % 3) * 0.06)).truncatingRemainder(dividingBy: 1.0)
+                let bandVal = sampledBand(bands, at: seed)
+                let xBase = w * (0.08 + 0.84 * ((seed * 3.7 + Double(s % 5) * 0.13).truncatingRemainder(dividingBy: 1.0)))
+                let sway = sin(life * 7.0 + phase * 1.5 + Double(s)) * w * (0.03 + energy.treble * 0.03)
+                let sx = xBase + sway
+                let sy = h * (0.94 - life * (0.86 + energy.treble * 0.08))
+                let fade = sin(life * Double.pi)
+                let r = (1.3 + bandVal * 1.8 + energy.treble * 1.2) * (1.0 - life * 0.35)
+                let sparkRect = CGRect(x: sx - r, y: sy - r, width: r * 2, height: r * 2)
+                let haloRect = sparkRect.insetBy(dx: -r * 1.8, dy: -r * 1.8)
+                glow.fill(Path(ellipseIn: haloRect), with: .color(theme.warm.opacity(0.28 * fade)))
+                glow.fill(Path(ellipseIn: sparkRect), with: .color(theme.ivory.opacity(0.88 * fade)))
+            }
+        }
+    }
+
+    // MARK: - 12. Prism Bloom
+
+    private static func drawPrismBloom(
+        _ context: GraphicsContext,
+        size: CGSize,
+        buffer: VisualLiveBuffer,
+        theme: VibesTheme,
+        reduced: Bool
+    ) {
+        let w = Double(size.width)
+        let h = Double(size.height)
+        let side = min(w, h)
+        let cx0 = w * 0.5
+        let cy0 = h * 0.5
+        let center = CGPoint(x: cx0, y: cy0)
+        let bands = buffer.smoothedBands
+        let energy = AudioEnergy(bands: bands)
+        let phase = reduced ? 0.35 : buffer.phase * 0.45
+
+        context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.014, green: 0.016, blue: 0.042)))
+
+        let spectralRGBs: [(Double, Double, Double)] = theme.isAuto
+            ? [(1.0, 0.34, 0.46), theme.warmRGB, theme.primaryRGB, theme.secondaryRGB, theme.farRGB, theme.tertiaryRGB]
+            : [theme.secondaryRGB, theme.primaryRGB, theme.ivoryRGB, theme.tertiaryRGB, theme.midRGB, theme.warmRGB]
+
+        context.drawLayer { glow in
+            glow.blendMode = .plusLighter
+
+            // Rotating chromatic light beams splitting out from prism faces
+            let beamCount = 12
+            let maxBeamLen = max(w, h) * 0.72
+            for i in 0..<beamCount {
+                let frac = Double(i) / Double(beamCount)
+                let bandVal = sampledBand(bands, at: abs(frac * 2 - 1))
+                let baseAngle = frac * Double.pi * 2.0 + phase * (i % 2 == 0 ? 0.55 : -0.42)
+                let spread = 0.045 + bandVal * 0.075 + energy.treble * 0.04
+                let len = side * 0.24 + maxBeamLen * (0.38 + bandVal * 0.55)
+                let rgb = spectralRGBs[i % spectralRGBs.count]
+                let tint = Color(red: rgb.0, green: rgb.1, blue: rgb.2)
+
+                var beam = Path()
+                beam.move(to: center)
+                beam.addLine(to: CGPoint(x: cx0 + cos(baseAngle - spread) * len, y: cy0 + sin(baseAngle - spread) * len))
+                beam.addLine(to: CGPoint(x: cx0 + cos(baseAngle + spread) * len, y: cy0 + sin(baseAngle + spread) * len))
+                beam.closeSubpath()
+
+                glow.fill(beam, with: .radialGradient(
+                    Gradient(colors: [tint.opacity(0.32 + bandVal * 0.24), tint.opacity(0.08), .clear]),
+                    center: center, startRadius: side * 0.06, endRadius: len
+                ))
+
+                var coreRay = Path()
+                coreRay.move(to: center)
+                coreRay.addLine(to: CGPoint(x: cx0 + cos(baseAngle) * len * 0.85, y: cy0 + sin(baseAngle) * len * 0.85))
+                glow.stroke(coreRay, with: .color(tint.opacity(0.28 + bandVal * 0.35)), lineWidth: 1.4)
+            }
+
+            // Caustic refraction halos
+            for ring in 0..<3 {
+                let rFrac = Double(ring) / 2.0
+                let baseR = side * (0.19 + rFrac * 0.115 + energy.mid * 0.045)
+                var halo = Path()
+                let steps = 72
+                for s in 0...steps {
+                    let t = Double(s) / Double(steps)
+                    let a = t * Double.pi * 2.0 - phase * (0.3 + rFrac * 0.2)
+                    let caustic = sampledBand(bands, at: abs(t * 2 - 1)) * side * 0.055 + sin(t * Double.pi * 6.0 + phase * 2.0) * side * 0.015
+                    let r = baseR + caustic
+                    let pt = CGPoint(x: cx0 + cos(a) * r, y: cy0 + sin(a) * r)
+                    if s == 0 { halo.move(to: pt) } else { halo.addLine(to: pt) }
+                }
+                halo.closeSubpath()
+                let tint = lerpRGB(theme.secondaryRGB, theme.tertiaryRGB, t: rFrac)
+                glow.stroke(halo, with: .color(tint.opacity(0.22)), lineWidth: 5.0)
+                glow.stroke(halo, with: .color(tint.opacity(0.65 - rFrac * 0.22)), lineWidth: 1.5)
+            }
+
+            // Central faceted crystal prism (outer triangle + inner inverted crystal facets)
+            let prismR = side * (0.155 + energy.bass * 0.045)
+            let rot = phase * 0.65
+            let outerVerts: [CGPoint] = (0..<3).map { v in
+                let a = rot + Double(v) * (Double.pi * 2.0 / 3.0) - Double.pi / 2.0
+                return CGPoint(x: cx0 + cos(a) * prismR, y: cy0 + sin(a) * prismR)
+            }
+            let innerVerts: [CGPoint] = (0..<3).map { v in
+                let a = rot + Double(v) * (Double.pi * 2.0 / 3.0) + Double.pi / 6.0
+                let r = prismR * 0.48
+                return CGPoint(x: cx0 + cos(a) * r, y: cy0 + sin(a) * r)
+            }
+
+            for v in 0..<3 {
+                let nextV = (v + 1) % 3
+                var facet = Path()
+                facet.move(to: outerVerts[v])
+                facet.addLine(to: outerVerts[nextV])
+                facet.addLine(to: innerVerts[v])
+                facet.closeSubpath()
+                let rgb = spectralRGBs[(v * 2) % spectralRGBs.count]
+                let facetTint = Color(red: rgb.0, green: rgb.1, blue: rgb.2)
+                glow.fill(facet, with: .color(facetTint.opacity(0.24 + energy.overall * 0.16)))
+                glow.stroke(facet, with: .color(theme.ivory.opacity(0.75)), lineWidth: 1.2)
+            }
+
+            var outerPrism = Path()
+            outerPrism.addLines(outerVerts)
+            outerPrism.closeSubpath()
+            glow.stroke(outerPrism, with: .color(theme.secondary.opacity(0.45)), lineWidth: 6.0)
+            glow.stroke(outerPrism, with: .color(theme.ivory.opacity(0.95)), lineWidth: 2.0)
+
+            var innerPrism = Path()
+            innerPrism.addLines(innerVerts)
+            innerPrism.closeSubpath()
+            glow.fill(innerPrism, with: .radialGradient(
+                Gradient(colors: [theme.ivory.opacity(0.65), theme.primary.opacity(0.25), .clear]),
+                center: center, startRadius: 0, endRadius: prismR * 0.52
+            ))
+            glow.stroke(innerPrism, with: .color(theme.ivory.opacity(0.85)), lineWidth: 1.2)
         }
     }
 

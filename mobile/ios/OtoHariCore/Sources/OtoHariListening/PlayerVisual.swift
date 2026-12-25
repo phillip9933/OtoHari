@@ -11,7 +11,7 @@ struct VisualChoices: View {
     var phoneTools = false
     var fullVisual: ((Visualizer) -> Void)? = nil
     @State private var pendingSignal: Visualizer?
-    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.spectrum
+    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.winampBars
     @AppStorage(Visualizer.artworkPreference) private var previousArtwork = Visualizer.none
     @AppStorage(Visualizer.preference) private var mode = Visualizer.none
     @State private var selecting = false
@@ -28,9 +28,7 @@ struct VisualChoices: View {
     }
 
     private func styles(in group: Visualizer.PickerGroup) -> [Visualizer] {
-        Visualizer.allCases.filter { style in
-            style.pickerGroup == group && (fullVisual == nil || style.audioReactive)
-        }
+        group.styles.filter { fullVisual == nil || $0.audioReactive }
     }
 
     private func choose(_ style: Visualizer) {
@@ -41,7 +39,7 @@ struct VisualChoices: View {
             if style.audioReactive {
                 if !mode.audioReactive { previousArtwork = mode }
                 lastSignal = style
-            } else if mode.audioReactive { lastSignal = mode }
+            } else if mode.audioReactive { lastSignal = mode.upgraded }
             mode = style
             chosen = true
         }
@@ -71,7 +69,7 @@ struct VisualChoices: View {
                 }
             }
         }
-        .accessibilityValue(Text(mode.label(language)))
+        .accessibilityValue(Text(mode.upgraded.label(language)))
         .sheet(isPresented: $selecting, onDismiss: {
             speeds = false
             if let style = pendingSignal {
@@ -215,7 +213,7 @@ struct VisualChoices: View {
                                 .accessibilityAddTraits(.isHeader)
                             LazyVGrid(columns: columns, spacing: television ? 18 : 10) {
                                 ForEach(items, id: \.self) { style in
-                                    let active = fullVisual == nil && mode == style
+                                    let active = fullVisual == nil && mode.upgraded == style
                                     VisualChoiceCard(style: style, label: style.label(language), palette: palette, active: active) {
                                         choose(style)
                                     }
@@ -663,7 +661,8 @@ private struct VisualPreviewSwatch: View {
                                    with: .color(tint.opacity(0.8)), lineWidth: 1.8)
                 }
             case .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase,
-                 .coronaHalo, .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid:
+                 .coronaHalo, .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid,
+                 .floatingDiscs3D, .emberFlow, .prismBloom:
                 PlayerVisualVibes.drawPreview(style, context: context, size: size, accent: accent, palette: palette)
             }
         }
@@ -678,7 +677,7 @@ struct FullVisual: View {
     let change: (Visualizer) -> Void
     let close: () -> Void
     @Environment(\.appLanguage) private var language
-    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.spectrum
+    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.winampBars
     @FocusState private var closeFocused: Bool
 
     var body: some View {
@@ -707,7 +706,7 @@ struct FullVisual: View {
                     let next = style.nextSignal
                     lastSignal = next
                     change(next)
-                } label: { Label(style.label(language), systemImage: "chevron.right") }
+                } label: { Label(style.upgraded.label(language), systemImage: "chevron.right") }
                 .accessibilityHint(language[.visualNext])
                 Spacer()
                 Button(action: player.toggle) {
@@ -731,7 +730,8 @@ private extension Visualizer {
         switch self {
         case .winampBars, .phosphorScope, .plasmaFlow, .ambientHalo,
              .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase,
-             .coronaHalo, .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid:
+             .coronaHalo, .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid,
+             .floatingDiscs3D, .emberFlow, .prismBloom:
             return true
         default:
             return false
@@ -810,7 +810,7 @@ struct PlayerVisual: View {
     @AppStorage(Visualizer.preference) private var selected = Visualizer.none
     @AppStorage(VisualPalette.preference) private var palette = VisualPalette.auto
     @AppStorage(VisualSpeed.preference) private var speed = VisualSpeed.normal
-    private var mode: Visualizer { overrideMode ?? selected }
+    private var mode: Visualizer { (overrideMode ?? selected).upgraded }
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var strokes = [LightPath]()
@@ -937,7 +937,8 @@ private struct LiveVisualizerCanvas: View {
             case .plasmaFlow: drawPlasmaFlow(context, size: size)
             case .ambientHalo: drawAmbientHalo(context, size: size)
             case .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase,
-                 .coronaHalo, .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid:
+                 .coronaHalo, .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid,
+                 .floatingDiscs3D, .emberFlow, .prismBloom:
                 PlayerVisualVibes.draw(mode, context: context, size: size, buffer: buffer,
                                        accent: accent, palette: palette, speed: speed, reduced: reduced)
             default: break

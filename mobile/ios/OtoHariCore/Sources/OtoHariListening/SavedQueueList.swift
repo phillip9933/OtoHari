@@ -140,6 +140,11 @@ struct SavedQueueList: View {
     private var queueList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: television ? 28 : 16) {
+                #if os(iOS)
+                if !naming {
+                    activeQueueCard
+                }
+                #endif
                 Text(language[.localQueues]).font(television ? .caption : .body).foregroundStyle(.secondary)
                     .id("queue-name")
                 #if os(iOS)
@@ -152,7 +157,7 @@ struct SavedQueueList: View {
                             }
                         }
                     }
-                    if player.current != nil {
+                    if player.current != nil && (player.queueName != nil || offlineMode) {
                         Button {
                             message = nil
                             creating = true
@@ -217,6 +222,9 @@ struct SavedQueueList: View {
                 #endif
                 if !naming {
                     ForEach(rows) { row in
+                        #if os(iOS)
+                        savedRowCard(row)
+                        #else
                         VStack(alignment: .leading) {
                             if player.queueName?.id == row.id {
                                 Text(language[.currentQueue]).font(.caption).foregroundStyle(.tint)
@@ -226,30 +234,95 @@ struct SavedQueueList: View {
                             if television {
                                 HStack(spacing: 28) { controls(row) }
                             }
-                            #if os(iOS)
-                            HStack {
-                                Button(language[.loadPaused]) { open(row, preview: false) }
-                                    .listeningSecondary().controlSize(.large)
-                                    .accessibilityLabel(Text(language[.loadPaused] + " · " + row.name))
-                                Spacer()
-                                Menu {
-                                    Button(language[.reviewQueue]) { open(row, preview: true) }
-                                    Button(language[.renameQueue]) { message = nil; editing = row; name = row.name }
-                                    Button(language[.deleteQueue], role: .destructive) { deleting = row }
-                                } label: {
-                                    AppGlyph(name: "ellipsis_vertical").frame(width: 20, height: 20)
-                                        .foregroundStyle(colors.text).frame(width: 44, height: 44)
-                                        .contentShape(Rectangle())
-                                }.accessibilityLabel(Text(language[.more] + " · " + row.name))
-                            }
-                            Divider()
-                            #endif
                         }
+                        #endif
                     }
                 }
             }.padding(television ? 32 : 8).padding(.bottom, 48).disabled(pending != nil)
         }.font(.body)
     }
+
+    #if os(iOS)
+    private var activeBadge: some View {
+        Text("Active")
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(colors.onAction)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(colors.action, in: Capsule())
+    }
+
+    private var activeQueueCard: some View {
+        let active = player.queueName
+        let named = active != nil
+        let count = player.queue.isEmpty ? (active?.count ?? 0) : player.queueCount.total
+        return StoragePanel {
+            HStack(spacing: 8) {
+                activeBadge
+                Text(language.trackCount(count))
+                    .font(.subheadline)
+                    .foregroundStyle(colors.muted)
+            }
+            Text(active?.name ?? "Unsaved queue")
+                .font(.headline)
+                .foregroundStyle(colors.text)
+                .lineLimit(2)
+            if named {
+                Text("Playback order stays synced with this saved queue")
+                    .font(.caption)
+                    .foregroundStyle(colors.muted)
+            } else if !player.queue.isEmpty && !offlineMode {
+                Button {
+                    message = nil
+                    creating = true
+                } label: {
+                    Label(language[.saveQueue], systemImage: "bookmark")
+                }
+                .listeningPrimary()
+                .controlSize(.large)
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 13)
+                .strokeBorder(named ? colors.accent.opacity(0.55) : colors.line, lineWidth: named ? 1.5 : 1)
+        )
+    }
+
+    private func savedRowCard(_ row: QueueName) -> some View {
+        let isActive = player.queueName?.id == row.id
+        return StoragePanel {
+            if isActive {
+                HStack(spacing: 8) {
+                    activeBadge
+                    Text(language[.currentQueue])
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(colors.accent)
+                }
+            }
+            Text(row.name).font(.headline).foregroundStyle(colors.text).lineLimit(2)
+            Text(language.trackCount(row.count)).foregroundStyle(colors.muted)
+            HStack {
+                Button(language[.loadPaused]) { open(row, preview: false) }
+                    .listeningSecondary().controlSize(.large)
+                    .accessibilityLabel(Text(language[.loadPaused] + " · " + row.name))
+                Spacer()
+                Menu {
+                    Button(language[.reviewQueue]) { open(row, preview: true) }
+                    Button(language[.renameQueue]) { message = nil; editing = row; name = row.name }
+                    Button(language[.deleteQueue], role: .destructive) { deleting = row }
+                } label: {
+                    AppGlyph(name: "ellipsis_vertical").frame(width: 20, height: 20)
+                        .foregroundStyle(colors.text).frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }.accessibilityLabel(Text(language[.more] + " · " + row.name))
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: 13)
+                .strokeBorder(isActive ? colors.accent.opacity(0.65) : colors.line, lineWidth: isActive ? 1.5 : 1)
+        )
+    }
+    #endif
 
     @ViewBuilder private func controls(_ row: QueueName) -> some View {
         Button(language[.loadPaused]) { open(row, preview: false) }

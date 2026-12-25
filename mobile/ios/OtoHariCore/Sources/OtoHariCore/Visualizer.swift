@@ -16,10 +16,40 @@ public enum Visualizer: String, CaseIterable, Sendable {
     case galaxyDrift = "galaxy.drift"
     case spectrogram = "spectrogram"
     case laserGrid = "laser.grid"
+    case floatingDiscs3D = "discs.3d"
+    case emberFlow = "ember.flow"
+    case prismBloom = "prism.bloom"
     public var cassette: Bool { self == .tape || self == .portable || self == .deck }
     public var disc: Bool { self == .clearCD || self == .portableCD }
     public var turntable: Bool { self == .walnut || self == .studio || self == .ivory }
+    public var isLegacy: Bool {
+        switch self {
+        case .stereo, .spectrum, .mirror, .radial, .history, .aurora, .prism:
+            return true
+        default:
+            return false
+        }
+    }
+    public var upgraded: Visualizer {
+        switch self {
+        case .stereo: return .silkPhase
+        case .spectrum: return .winampBars
+        case .mirror: return .frequencyPeaks
+        case .radial: return .coronaHalo
+        case .history: return .spectrogram
+        case .aurora: return .nebulaWarp
+        case .prism: return .kaleidoscope
+        default: return self
+        }
+    }
     public var audioReactive: Bool { self != .none && !turntable && !cassette && !disc }
+    public static var activeSignals: [Visualizer] {
+        allCases.filter { $0.audioReactive && !$0.isLegacy }
+    }
+    public static func restore(_ rawValue: String?) -> Visualizer {
+        guard let rawValue, let mode = Visualizer(rawValue: rawValue) else { return .none }
+        return mode.upgraded
+    }
     public static let preference = "otohari.player.visualizer-mode"
     public static let signalPreference = preference + ".signal"
     public static let artworkPreference = preference + ".artwork"
@@ -151,12 +181,41 @@ public enum Visualizer: String, CaseIterable, Sendable {
             case .it: return "Griglia synthwave"
             case .ja: return "シンセウェーブグリッド"
             }
+        case .floatingDiscs3D:
+            switch language {
+            case .en: return title
+            case .fr: return "Disques flottants 3D"
+            case .es: return "Discos flotantes 3D"
+            case .de: return "Schwebende 3D-Scheiben"
+            case .it: return "Dischi fluttuanti 3D"
+            case .ja: return "フローティングディスク 3D"
+            }
+        case .emberFlow:
+            switch language {
+            case .en: return title
+            case .fr: return "Flux de braises"
+            case .es: return "Flujo de brasas"
+            case .de: return "Glutstrom"
+            case .it: return "Flusso di braci"
+            case .ja: return "エンバーフロー"
+            }
+        case .prismBloom:
+            switch language {
+            case .en: return title
+            case .fr: return "Éclat de prisme"
+            case .es: return "Refracción de prisma"
+            case .de: return "Prismen-Refraktion"
+            case .it: return "Rifrazione prismatica"
+            case .ja: return "プリズム・ブルーム"
+            }
         default: return title
         }
     }
 
     public func signal(last: Visualizer) -> Visualizer {
-        audioReactive ? self : last.audioReactive ? last : .spectrum
+        if audioReactive { return upgraded }
+        if last.audioReactive { return last.upgraded }
+        return .winampBars
     }
 
     public func toggled(last: Visualizer, artwork: Visualizer) -> Visualizer {
@@ -165,8 +224,8 @@ public enum Visualizer: String, CaseIterable, Sendable {
     }
 
     public var nextSignal: Visualizer {
-        let signals = Self.allCases.filter(\.audioReactive)
-        guard let i = signals.firstIndex(of: self) else { return .spectrum }
+        let signals = Self.activeSignals
+        guard let i = signals.firstIndex(of: upgraded) else { return signals.first ?? .winampBars }
         return signals[(i + 1) % signals.count]
     }
 
@@ -202,6 +261,9 @@ public enum Visualizer: String, CaseIterable, Sendable {
         case .galaxyDrift: return "Spiral galaxy"
         case .spectrogram: return "Hi-res spectrogram"
         case .laserGrid: return "Synthwave grid"
+        case .floatingDiscs3D: return "Floating discs 3D"
+        case .emberFlow: return "Ember flow"
+        case .prismBloom: return "Prism bloom"
         }
     }
 
@@ -216,13 +278,19 @@ public enum Visualizer: String, CaseIterable, Sendable {
             case .modern: return "Modern Reactive"
             }
         }
+
+        public var styles: [Visualizer] {
+            Visualizer.allCases.filter { !$0.isLegacy && $0.pickerGroup == self }
+        }
     }
 
     public var pickerGroup: PickerGroup {
         switch self {
         case .none, .walnut, .studio, .ivory, .tape, .portable, .deck, .clearCD, .portableCD:
             return .artwork
-        case .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase, .coronaHalo, .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid:
+        case .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase, .coronaHalo,
+             .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid,
+             .floatingDiscs3D, .emberFlow, .prismBloom:
             return .vibes
         case .winampBars, .phosphorScope, .stereo, .spectrum, .mirror:
             return .retro
@@ -251,6 +319,9 @@ public enum Visualizer: String, CaseIterable, Sendable {
         case .galaxyDrift: return "3-arm spiral starfield"
         case .spectrogram: return "Rolling waterfall heatmap"
         case .laserGrid: return "Neon horizon & bass sun"
+        case .floatingDiscs3D: return "3D spinning harmonic discs"
+        case .emberFlow: return "Laminar flames & rising sparks"
+        case .prismBloom: return "Faceted crystal light refraction"
         case .winampBars: return "LED segments & peak caps"
         case .phosphorScope: return "CRT wave & glow trails"
         case .stereo: return "Dual-channel VU bars"
@@ -767,6 +838,72 @@ public struct VisualTrace: Sendable {
                 return CGPoint(x: x, y: y)
             }
             paths.append(LightPath(points: skyArc, light: .warm, width: 4.5, alpha: 0.9, fill: 0.14, base: horizon))
+        case .floatingDiscs3D:
+            let energy = AudioEnergy(bands: levels)
+            for disc in 0..<7 {
+                let depth = Double(disc) / 6.0
+                let bVal = curve(levels, depth)
+                let orbitA = Double(disc) * 1.15 + energy.bass * 1.6
+                let cx = min(840, max(160, 500 + cos(orbitA) * (90 + depth * 120)))
+                let cy = min(840, max(160, 500 + sin(orbitA * 1.3) * (80 + depth * 90)))
+                let rx = 70.0 + depth * 95.0 + bVal * 55.0
+                let ry = rx * (0.42 + 0.28 * abs(sin(orbitA + energy.mid)))
+                let trace = (0...40).map { i -> CGPoint in
+                    let a = Double(i) / 40 * 2.0 * Double.pi
+                    let x = min(960, max(40, cx + cos(a) * rx))
+                    let y = min(960, max(40, cy + sin(a) * ry))
+                    return CGPoint(x: x, y: y)
+                }
+                paths.append(LightPath(points: trace, light: disc % 2 == 0 ? .cool : .rainbow,
+                                       width: 2.5 + depth * 2.8, alpha: 0.36 + depth * 0.56,
+                                       fill: 0.06 + depth * 0.07))
+            }
+        case .emberFlow:
+            let energy = AudioEnergy(bands: levels)
+            for ribbon in 0..<5 {
+                let frac = Double(ribbon) / 4.0
+                let bVal = curve(levels, frac)
+                let baseX = 180.0 + frac * 640.0
+                let topY = max(90.0, 760.0 - (220.0 + bVal * 340.0 + energy.bass * 120.0))
+                let trace = (0...32).map { i -> CGPoint in
+                    let t = Double(i) / 32
+                    let y = 900.0 - t * (900.0 - topY)
+                    let sway = sin(t * 5.2 + frac * 2.4 + energy.mid * 3.0) * (28.0 + energy.treble * 45.0) * t
+                    let x = min(940, max(60, baseX + sway))
+                    return CGPoint(x: x, y: y)
+                }
+                paths.append(LightPath(points: trace, light: ribbon % 2 == 0 ? .warm : .rainbow,
+                                       width: 5.0 - frac * 0.8, alpha: 0.88))
+            }
+            for spark in 0..<6 {
+                let sFrac = Double(spark) / 5.0
+                let sx = 160.0 + sFrac * 680.0
+                let sy = max(90.0, 560.0 - curve(levels, sFrac) * 380.0 - energy.treble * 60.0)
+                line(sx, sy, min(940, sx + 10), max(60, sy - 24), .white, 4, 0.85)
+            }
+        case .prismBloom:
+            let energy = AudioEnergy(bands: levels)
+            let prismR = 95.0 + energy.bass * 35.0
+            let prism = (0...3).map { i -> CGPoint in
+                let a = Double(i % 3) * (2.0 * Double.pi / 3.0) - Double.pi / 2.0 + energy.mid * 0.5
+                return CGPoint(x: 500 + cos(a) * prismR, y: 500 + sin(a) * prismR)
+            }
+            paths.append(LightPath(points: prism, light: .white, width: 5, alpha: 0.94, fill: 0.14))
+            for beam in 0..<8 {
+                let t = Double(beam) / 8.0
+                let a = t * 2.0 * Double.pi + energy.treble * 0.8
+                let len = 210.0 + curve(levels, t, loop: true) * 230.0
+                line(500 + cos(a) * prismR * 0.85, 500 + sin(a) * prismR * 0.85,
+                     min(950, max(50, 500 + cos(a) * len)), min(950, max(50, 500 + sin(a) * len)),
+                     beam % 2 == 0 ? .rainbow : .cool, 6, 0.86)
+            }
+            let halo = (0...48).map { i -> CGPoint in
+                let t = Double(i) / 48
+                let a = t * 2.0 * Double.pi
+                let r = min(450, max(120, 220 + curve(levels, t, loop: true) * 180 + energy.mid * 40))
+                return CGPoint(x: 500 + cos(a) * r, y: 500 + sin(a) * r)
+            }
+            paths.append(LightPath(points: halo, light: .echo, width: 3.5, alpha: 0.72, fill: 0.06))
         }
         return paths
     }

@@ -255,6 +255,9 @@ struct QueueView: View {
         .alert(language[.queueChanged], isPresented: $changed) {
             Button(language[.close], role: .cancel) {}
         } message: { Text(language[.queueCheckAgain]) }
+        #if os(iOS)
+        activeQueueSwitcher
+        #endif
         #if os(tvOS)
         if !prefs.offlineOnly {
             HStack {
@@ -491,6 +494,46 @@ struct QueueView: View {
         }
         #endif
     }
+
+    #if os(iOS)
+    @ViewBuilder private var activeQueueSwitcher: some View {
+        if canSave && player.listeningAlong == nil,
+           player.queueName != nil || !player.queue.isEmpty {
+            let active = player.queueName
+            let named = active != nil
+            HStack {
+                Button(action: showSaved) {
+                    HStack(spacing: 7) {
+                        if named {
+                            Circle()
+                                .fill(colors.accent)
+                                .frame(width: 7, height: 7)
+                                .shadow(color: colors.accent.opacity(0.65), radius: 3)
+                        }
+                        Text(named ? "Active named queue" : "Unsaved queue · Switch or save")
+                            .font(.caption.weight(named ? .semibold : .medium))
+                            .foregroundStyle(colors.text)
+                            .lineLimit(1)
+                        AppGlyph(name: "chevron_down")
+                            .frame(width: 12, height: 12)
+                            .foregroundStyle(named ? colors.accent : colors.muted)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(named ? colors.accent.opacity(0.14) : Color.clear, in: Capsule())
+                    .phoneSurface(colors.phoneRaised, in: Capsule(), role: .control, visible: !named)
+                    .overlay(Capsule().strokeBorder(named ? colors.accent.opacity(0.45) : colors.line, lineWidth: 1))
+                    .frame(minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(active.map { "Active named queue · \($0.name)" } ?? "Unsaved queue · Switch or save"))
+                .accessibilityHint(Text(language[.savedQueues]))
+                Spacer(minLength: 0)
+            }
+        }
+    }
+    #endif
 
     private var autoplayMessage: String? {
         if prefs.autoplay && session.offlineOnly { return language[.autoplayOffline] }
