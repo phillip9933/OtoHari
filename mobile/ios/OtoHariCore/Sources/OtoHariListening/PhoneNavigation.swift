@@ -176,15 +176,21 @@ struct PhoneHeader: View {
     let settings: () -> Void
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 8) {
             AppGlyph(name: "symbol").frame(width: 54, height: 34).foregroundStyle(colors.accent)
                 .accessibilityElement(children: .ignore).accessibilityLabel("OtoHari")
+            Text(language[.home])
+                .font(.title2.bold())
+                .foregroundStyle(colors.heading)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .accessibilityAddTraits(.isHeader)
             if offline {
                 Text(language[.offline]).font(.caption.weight(.medium)).foregroundStyle(colors.accent)
                     .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(colors.accent.opacity(0.12), in: Capsule()).padding(.leading, 8)
+                    .background(colors.accent.opacity(0.12), in: Capsule())
             }
-            Spacer()
+            Spacer(minLength: 8)
             PageAction(label: language[.settings], icon: "menu", action: settings)
         }
     }
@@ -192,22 +198,29 @@ struct PhoneHeader: View {
 
 struct PhoneDock<Controls: View>: ViewModifier {
     @Environment(\.phoneAppearance) private var appearance
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let controls: Controls
     var inset: CGFloat = 0
     @State private var dockHeight: CGFloat = 0
     @State private var keyboardOpen = false
 
+    private var translucentOverlay: Bool {
+        appearance.floating || (!reduceTransparency && appearance.surface != .solid)
+    }
+
     private var reserve: CGFloat {
-        !keyboardOpen && dockHeight > 0 ? max(0, dockHeight - inset + 8) : 0
+        guard !keyboardOpen, dockHeight > 0 else { return 0 }
+        let gap: CGFloat = appearance.floating ? 8 : 4
+        return max(0, dockHeight - inset + gap)
     }
 
     func body(content: Content) -> some View {
         ZStack(alignment: .bottom) {
-            if appearance.floating {
-                // Scroll views can pass behind the bar, with the last row still reachable.
+            if translucentOverlay {
+                // Scroll views pass behind the dock via safeAreaInset while keeping the last row reachable.
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .clipped()
+                    .padding(.bottom, !keyboardOpen && dockHeight > 0 ? -inset : 0)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if reserve > 0 {
                             Color.clear.frame(height: reserve)
@@ -231,6 +244,7 @@ struct PhoneDock<Controls: View>: ViewModifier {
                 })
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)
+            .padding(.horizontal, appearance.floating ? 0 : -inset)
             .padding(.bottom, -inset)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
@@ -247,6 +261,7 @@ struct PhoneNavigation: View {
     @Environment(\.listeningColors) private var colors
     @Environment(\.phoneAppearance) private var appearance
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.displayScale) private var displayScale
     let tab: Destination?
     let offline: Bool
     let downloads: Bool
@@ -289,6 +304,12 @@ struct PhoneNavigation: View {
         return ids.compactMap(item)
     }
 
+    static func swipeTabs(for appearance: InterfaceAppearance, offline: Bool, downloads: Bool) -> [Item] {
+        appearance.visibleTabs(offlineOnly: offline, downloads: downloads)
+            .compactMap(item)
+            .filter { !offline || ($0.id != "requests" && $0.id != "discover") }
+    }
+
     private func activeID(_ visible: [Item]) -> String? {
         guard let tab else { return "requests" }
         if let exact = visible.first(where: { $0.route == tab }) { return exact.id }
@@ -315,11 +336,20 @@ struct PhoneNavigation: View {
                     line(tabs.prefix(split), active: active, captions: false)
                     if split < tabs.count { line(tabs.dropFirst(split), active: active, captions: false) }
                 }
-            }.padding(.top, 6)
-            .padding(.horizontal, floating ? 6 : 5)
-            .padding(.bottom, floating ? 6 : 5)
-            .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: floating ? corners + 10 : corners),
+            }.padding(.top, floating ? 6 : 3)
+            .padding(.horizontal, floating ? 6 : 4)
+            .padding(.bottom, floating ? 6 : 1)
+            .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: floating ? corners + 10 : 0),
                           role: .dock, extendBelow: !floating)
+            .overlay(alignment: .top) {
+                if !floating {
+                    Rectangle()
+                        .fill(colors.line.opacity(0.65))
+                        .frame(height: 1 / max(1, displayScale))
+                        .allowsHitTesting(false)
+                }
+            }
+            .preserveHorizontalScroll()
             .alert(language[.offline], isPresented: $offlineNotice) {
                 Button(language[.close], role: .cancel) {}
             } message: { Text(language[.onlineRequired]) }
@@ -328,7 +358,9 @@ struct PhoneNavigation: View {
     }
 
     private func line(_ tabs: ArraySlice<Item>, active: String?, captions: Bool) -> some View {
-        HStack(spacing: 2) {
+        let floating = appearance.floating
+        let iconSide: CGFloat = captions ? (floating ? 21 : 19) : (floating ? 26 : 24)
+        return HStack(spacing: 2) {
             ForEach(tabs) { item in
                 let selected = item.id == active
                 Button {
@@ -337,21 +369,21 @@ struct PhoneNavigation: View {
                     else if item.id == "settings" { settings() }
                     else { requests() }
                 } label: {
-                    VStack(spacing: 3) {
-                        AppGlyph(name: item.icon).frame(width: captions ? 21 : 26, height: captions ? 21 : 26)
+                    VStack(spacing: floating ? 3 : 2) {
+                        AppGlyph(name: item.icon).frame(width: iconSide, height: iconSide)
                         if captions {
                             Text(language[item.label]).font(.caption2.weight(selected ? .bold : .semibold))
                                 .lineLimit(2).minimumScaleFactor(0.82)
                         }
-                    }.padding(.top, 4).padding(.bottom, 8)
-                        .frame(minWidth: 44, maxWidth: .infinity, minHeight: 50)
+                    }.padding(.top, floating ? 4 : 3).padding(.bottom, floating ? 8 : 4)
+                        .frame(minWidth: 44, maxWidth: .infinity, minHeight: floating ? 50 : 44)
                         .foregroundStyle(selected ? colors.onAction : (appearance.surface == .solid ? colors.muted : colors.text))
                         .background(selected ? colors.action : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: appearance.floating ? corners + 5 : corners * 0.8))
+                                    in: RoundedRectangle(cornerRadius: floating ? corners + 5 : min(corners * 0.65, 8)))
                         .overlay(alignment: .bottom) {
                             if selected {
                                 Capsule().fill(colors.onAction).frame(width: 15, height: 2)
-                                    .padding(.bottom, 3).accessibilityHidden(true)
+                                    .padding(.bottom, floating ? 3 : 2).accessibilityHidden(true)
                             }
                         }
                         .contentShape(Rectangle())

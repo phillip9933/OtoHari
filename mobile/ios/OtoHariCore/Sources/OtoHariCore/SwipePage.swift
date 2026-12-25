@@ -90,11 +90,18 @@ package enum PlayerScroll: Equatable {
 /// later bends sideways must never turn into a page change.
 public enum SwipeOrigin: Equatable, Sendable {
     package static let threshold: Double = 12
-    case browsing, settings, page(SwipePage), player(PlayerPane)
+    case browsing, settings, section(SwipePage), page(SwipePage), player(PlayerPane)
 
     public var vertical: Bool {
         if case .player = self { return true }
         return false
+    }
+
+    package var avoidsInteractiveControls: Bool {
+        switch self {
+        case .browsing, .settings, .section: return true
+        case .page, .player: return false
+        }
     }
 
     // UIKit may report a zero translation when recognition begins. Use
@@ -120,7 +127,7 @@ public enum SwipeOrigin: Equatable, Sendable {
         switch self {
         case .browsing: return direction == 1 ? direction : nil
         case .settings: return direction == -1 ? direction : nil
-        case .page(let page): return page.allows(direction) ? direction : nil
+        case .section(let page), .page(let page): return page.allows(direction) ? direction : nil
         case .player: return nil
         }
     }
@@ -128,6 +135,9 @@ public enum SwipeOrigin: Equatable, Sendable {
     // A page refill may change the opposite edge without invalidating a turn.
     public func accepts(_ origin: Self?, step: Int) -> Bool {
         if case .page(let current) = self, case .page(let start)? = origin {
+            return current.accepts(origin: start.id, step: step) && start.allows(step)
+        }
+        if case .section(let current) = self, case .section(let start)? = origin {
             return current.accepts(origin: start.id, step: step) && start.allows(step)
         }
         return origin == self

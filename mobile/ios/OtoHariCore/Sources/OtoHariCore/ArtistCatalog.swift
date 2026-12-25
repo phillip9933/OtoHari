@@ -14,7 +14,7 @@ public struct CatalogArtist: Sendable, Identifiable {
     public let local: Pin?
     public var radio: Pin { Pin(.radio, "artist:" + id, name, "Library radio") }
 
-    init?(id: String, name: String, detail: String, local: Pin?) {
+    public init?(id: String, name: String, detail: String, local: Pin?) {
         guard let uuid = UUID(uuidString: id), !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         self.id = uuid.uuidString.lowercased()
         self.name = name
@@ -55,6 +55,15 @@ public struct ArtistEntry: Sendable {
     public let albumID: String?
     public let song: Track?
     public internal(set) var place: AlbumPlace? = nil
+    public internal(set) var year: String? = nil
+
+    public func withRequested(_ requested: Bool = true) -> ArtistEntry {
+        let updated = CatalogItem(kind: sample.kind, title: sample.title, artist: sample.artist,
+                                  context: sample.context, requested: requested, group: sample.group,
+                                  requestable: !requested && !owned)
+        return ArtistEntry(sample: updated, group: group, owned: owned, albumID: albumID,
+                           song: song, place: place, year: year)
+    }
 
     fileprivate static func album(_ row: Row, artist: CatalogArtist, chart: Bool) -> ArtistEntry? {
         let title = row.label("title")
@@ -68,7 +77,174 @@ public struct ArtistEntry: Sendable {
         let sample = CatalogItem(kind: .album, title: title, artist: credit.isEmpty ? artist.name : credit,
                                  context: context, requested: row["requested"] as? Bool == true, group: group,
                                  requestable: row["in_library"] as? Bool == false && row["requested"] as? Bool == false)
-        return ArtistEntry(sample: sample, group: group, owned: local && (group != nil || album != nil), albumID: album, song: nil, place: row.albumPlace)
+        return ArtistEntry(sample: sample, group: group, owned: local && (group != nil || album != nil),
+                           albumID: album, song: nil, place: row.albumPlace, year: year)
+    }
+}
+
+public enum DiscographyBucket: String, CaseIterable, Sendable {
+    case albums = "Albums"
+    case eps = "EPs"
+    case singles = "Singles"
+
+    public var label: InterfaceLabel {
+        switch self {
+        case .albums: return .navAlbums
+        case .eps: return .artistEPs
+        case .singles: return .artistSingles
+        }
+    }
+
+    var jsonKey: String { rawValue.lowercased() }
+}
+
+public struct ArtistDiscography: Sendable {
+    public let albums: [ArtistEntry]
+    public let eps: [ArtistEntry]
+    public let singles: [ArtistEntry]
+    public let nextOffset: Int?
+    public let warming: Bool
+
+    public init(albums: [ArtistEntry], eps: [ArtistEntry], singles: [ArtistEntry],
+                nextOffset: Int? = nil, warming: Bool = false) {
+        self.albums = albums
+        self.eps = eps
+        self.singles = singles
+        self.nextOffset = nextOffset
+        self.warming = warming
+    }
+
+    public func entries(for bucket: DiscographyBucket) -> [ArtistEntry] {
+        switch bucket {
+        case .albums: return albums
+        case .eps: return eps
+        case .singles: return singles
+        }
+    }
+
+    public var isEmpty: Bool { albums.isEmpty && eps.isEmpty && singles.isEmpty }
+
+    public func merging(_ next: ArtistDiscography) -> ArtistDiscography {
+        func merge(_ first: [ArtistEntry], _ second: [ArtistEntry]) -> [ArtistEntry] {
+            var seen = Set<String>()
+            var combined = [ArtistEntry]()
+            for entry in first + second {
+                let key = entry.group ?? "title:\(entry.sample.title.lowercased()):\(entry.year ?? "")"
+                if seen.insert(key).inserted { combined.append(entry) }
+            }
+            return combined
+        }
+        return ArtistDiscography(albums: merge(albums, next.albums),
+                                 eps: merge(eps, next.eps),
+                                 singles: merge(singles, next.singles),
+                                 nextOffset: next.nextOffset,
+                                 warming: warming || next.warming)
+    }
+
+    public func markingRequested(_ group: String) -> ArtistDiscography {
+        let target = UUID(uuidString: group)?.uuidString.lowercased() ?? group.lowercased()
+        func update(_ list: [ArtistEntry]) -> [ArtistEntry] {
+            list.map { entry in
+                guard let id = entry.group?.lowercased(), id == target else { return entry }
+                return entry.withRequested(true)
+            }
+        }
+        return ArtistDiscography(albums: update(albums), eps: update(eps), singles: update(singles),
+                                 nextOffset: nextOffset, warming: warming)
+    }
+
+    public static func decode(data: Data, artist: CatalogArtist, expectedOffset: Int = 0) throws -> ArtistDiscography {
+        guard let row = try JSONSerialization.jsonObject(with: data) as? Row else { throw DNError.invalidResponse }
+        return try decode(row: row, artist: artist, expectedOffset: expectedOffset)
+    }
+
+    fileprivate static func decode(row: Row, artist: CatalogArtist, expectedOffset: Int) throws -> ArtistDiscography {
+        guard (row["offset"] as? Int ?? expectedOffset) == expectedOffset else { throw DNError.invalidResponse }
+        func parse(_ key: String) throws -> [ArtistEntry] {
+            guard let rows = row[key] as? [Row] else { throw DNError.invalidResponse }
+            var seen = Set<String>()
+            return rows.compactMap { ArtistEntry.album($0, artist: artist, chart: false) }.filter { entry in
+                guard let group = entry.group else { return true }
+                return seen.insert(group).inserted
+            }
+        }
+        var next: Int?
+        if row["has_more"] as? Bool == true {
+            guard let cursor = row["next_offset"] as? Int, cursor > expectedOffset else { throw DNError.invalidResponse }
+            next = cursor
+        }
+        return ArtistDiscography(albums: try parse("albums"), eps: try parse("eps"), singles: try parse("singles"),
+                                 nextOffset: next, warming: row["warming"] as? Bool == true)
+    }
+}
+
+/// Caches the initial page of each artist's discography JSON per account and artist ID.
+public actor ArtistDiscographyCache {
+    public static let shared = ArtistDiscographyCache()
+    private let root: URL?
+    private let maxBytes = 8_388_608
+
+    public init(directory: URL? = nil) {
+        if let directory {
+            self.root = directory
+        } else {
+            self.root = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+                .appendingPathComponent("artist-discography-v1", isDirectory: true)
+        }
+    }
+
+    private func fileURL(account: String, artistID: String, createDirectory: Bool) -> URL? {
+        guard let root,
+              !account.isEmpty, account.count <= 128,
+              account.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }),
+              let artist = UUID(uuidString: artistID)?.uuidString.lowercased() else { return nil }
+        var folder = root.appendingPathComponent(account, isDirectory: true)
+        if createDirectory {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            #if os(iOS)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try? folder.setResourceValues(values)
+            #endif
+        }
+        return folder.appendingPathComponent(artist + ".json", isDirectory: false)
+    }
+
+    public func load(account: String, artistID: String) -> Data? {
+        guard let url = fileURL(account: account, artistID: artistID, createDirectory: false),
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              values.isRegularFile == true,
+              let size = values.fileSize, (1...maxBytes).contains(size),
+              let data = try? Data(contentsOf: url),
+              data.count == size else { return nil }
+        return data
+    }
+
+    public func save(data: Data, account: String, artistID: String) {
+        guard !data.isEmpty, data.count <= maxBytes,
+              let url = fileURL(account: account, artistID: artistID, createDirectory: true) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    public func markRequested(group: String, account: String, artistID: String) {
+        guard let target = UUID(uuidString: group)?.uuidString.lowercased(),
+              let data = load(account: account, artistID: artistID),
+              var json = try? JSONSerialization.jsonObject(with: data) as? Row else { return }
+        var changed = false
+        for bucket in DiscographyBucket.allCases.map(\.jsonKey) {
+            guard var rows = json[bucket] as? [Row] else { continue }
+            var bucketChanged = false
+            for index in rows.indices {
+                if rows[index].catalogID("id") == target, rows[index]["requested"] as? Bool != true {
+                    rows[index]["requested"] = true
+                    bucketChanged = true
+                    changed = true
+                }
+            }
+            if bucketChanged { json[bucket] = rows }
+        }
+        guard changed, let updated = try? JSONSerialization.data(withJSONObject: json) else { return }
+        save(data: updated, account: account, artistID: artistID)
     }
 }
 
@@ -138,6 +314,38 @@ public extension DroppedNeedle.LibrarySession {
               file["release_group_mbid"] == nil || file["release_group_mbid"] is NSNull || file.catalogID("release_group_mbid") == group
         else { throw DNError.invalidResponse }
         return album
+    }
+
+    private var discographyAccountKey: String {
+        #if canImport(CryptoKit)
+        return offlineScope
+        #else
+        return sessionScope.uuidString.lowercased()
+        #endif
+    }
+
+    func cachedDiscography(_ artist: CatalogArtist, cache: ArtistDiscographyCache = .shared) async -> ArtistDiscography? {
+        guard let data = await cache.load(account: discographyAccountKey, artistID: artist.id) else { return nil }
+        return try? ArtistDiscography.decode(data: data, artist: artist, expectedOffset: 0)
+    }
+
+    func fetchDiscography(_ artist: CatalogArtist, offset: Int = 0, cache: ArtistDiscographyCache = .shared) async throws -> ArtistDiscography {
+        guard offset >= 0 else { throw DNError.invalidResponse }
+        try Task.checkCancellation()
+        let reply = try await client.fetch(request("artists/" + artist.id + "/releases", query: [
+            .init(name: "offset", value: String(offset)), .init(name: "limit", value: "100")
+        ]), 8_388_608)
+        if reply.status == 401 { throw DNError.signedOut }
+        guard reply.status == 200 else { throw DNError.invalidResponse }
+        let discography = try ArtistDiscography.decode(data: reply.data, artist: artist, expectedOffset: offset)
+        if offset == 0 {
+            await cache.save(data: reply.data, account: discographyAccountKey, artistID: artist.id)
+        }
+        return discography
+    }
+
+    func markDiscographyRequested(artist: CatalogArtist, group: String, cache: ArtistDiscographyCache = .shared) async {
+        await cache.markRequested(group: group, account: discographyAccountKey, artistID: artist.id)
     }
 
     func artistPage(_ artist: CatalogArtist, section: Discography, offset: Int = 0) async throws -> ArtistPage {

@@ -17,6 +17,11 @@ struct ArtistHeader: View {
     @State private var profile: ArtistProfile?
     @State private var reading = false
     private var summary: String {
+        if let albumCount = profile?.albumCount, let trackCount = profile?.trackCount {
+            let a = albumCount == 1 ? "album" : "albums"
+            let t = trackCount == 1 ? "track" : "tracks"
+            return "\(albumCount) \(a) · \(trackCount) \(t) in your library"
+        }
         guard let text = profile?.summary, !text.isEmpty else { return artist.detail }
         return text
     }

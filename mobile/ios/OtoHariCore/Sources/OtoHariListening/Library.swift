@@ -14,6 +14,19 @@ private struct LibraryContent<Content: View>: View {
     var body: some View { make() }
 }
 
+#if os(iOS)
+private struct PhoneDockStack<Controls: View>: View {
+    @Environment(\.phoneAppearance) private var appearance
+    @ViewBuilder let controls: Controls
+
+    var body: some View {
+        VStack(spacing: appearance.floating ? 5 : 0) {
+            controls
+        }
+    }
+}
+#endif
+
 private struct LoadingPlaylistRow: View {
     let number: Int
     let track: Track
@@ -558,18 +571,126 @@ struct Library: View {
     #endif
 
     #if os(iOS)
+    private var dockSwipeTabs: [PhoneNavigation.Item] {
+        PhoneNavigation.swipeTabs(for: player.preferences.interfaceAppearance,
+                                  offline: session.offlineOnly || savedHome == true,
+                                  downloads: player.downloads != nil)
+    }
+
+    private var activeDockID: String? {
+        if requests { return "requests" }
+        if fromSearch { return "search" }
+        guard detail == nil, source.section == nil, !source.returnHome else { return nil }
+        return dockSwipeTabs.first(where: { $0.route == tab })?.id
+    }
+
+    private func dockSwipePage(split: Bool) -> SwipePage? {
+        guard !expanded, !playlistDiscovery, byEar == nil, !exploring, guide == nil, !catalog,
+              recap == nil, detail == nil, sequence == nil, !quickQueue, !source.isQueue,
+              actions == nil, !split, !quickFilters, fileSearch == nil,
+              !editing, !editingPlaylist, !phoneSelection.isSelecting,
+              source.section == nil, !source.returnHome,
+              (!onBoard || (board.block == nil && board.selected == nil && board.deviceQuery == nil)),
+              let currentID = activeDockID,
+              let index = dockSwipeTabs.firstIndex(where: { $0.id == currentID }) else { return nil }
+        let previous = index > 0
+        let next = index + 1 < dockSwipeTabs.count
+        guard previous || next else { return nil }
+        return SwipePage(id: "dock:" + currentID, label: currentID, previous: previous, next: next)
+    }
+
+    private func dockTarget(step: Int) -> PhoneNavigation.Item? {
+        guard let currentID = activeDockID,
+              let index = dockSwipeTabs.firstIndex(where: { $0.id == currentID }) else { return nil }
+        let targetIndex = index + step
+        guard dockSwipeTabs.indices.contains(targetIndex) else { return nil }
+        return dockSwipeTabs[targetIndex]
+    }
+
+    private func selectDockItem(_ item: PhoneNavigation.Item) {
+        if let route = item.route { selectRoot(route) }
+        else if item.id == "settings" { settings = true }
+        else { openRequestsTab() }
+    }
+
+    private var settingsDirectoryPreview: some View {
+        PhoneSettingsDirectory(session: session, player: player, query: .constant(""), offline: player.preferences.offlineOnly || session.offlineOnly,
+            matches: SettingsTopic.matching("", downloads: player.downloads != nil,
+                online: !player.preferences.offlineOnly, cache: session.viewedMedia != nil,
+                listener: player.preferences.hasListener, history: player.offlineHistory != nil),
+            back: {}, navigate: { _ in }, layoutEditor: model.canEdit ? { _ in } : nil,
+            downloadOptions: downloadSettingsAction, signOut: {}, open: { _ in })
+            .padding(screenInset)
+    }
+
+    @ViewBuilder private var libraryBoardPreview: some View {
+        let layout = model.library
+        let sections = model.filters.onBoard(false)
+        let directory = layout.directory && sections.isEmpty
+        let keys = sections.sectionKeys(layout.visible.map(\.rawValue), home: false)
+        ForEach(keys.prefix(directory ? layout.toolsIndex : 7), id: \.self) { key in
+            if let block = LibraryBlock(rawValue: key) {
+                if directory {
+                    DirectoryLink(label: layout.label(block, language), icon: block.directoryGlyph, category: block.category) {}
+                } else {
+                    LibrarySectionLabel(title: layout.label(block, language), block: block)
+                }
+            } else if let section = sections.first(where: { $0.key == key }) {
+                DirectoryLink(label: section.name, icon: "sliders_horizontal") {}
+            }
+        }
+    }
+
+    @ViewBuilder private var homePreviewRows: some View {
+        let pins = Array(model.layout.pins.prefix(7))
+        let sample = picks.isEmpty ? tracks.prefix(7).map(\.pin) : picks.prefix(7).map(\.pin)
+        let rows = Array((pins + sample).prefix(7))
+        if !pins.isEmpty { Text(language[.homePinned]).font(.headline) }
+        ForEach(rows.indices, id: \.self) { i in
+            let pin = rows[i]
+            HStack {
+                AppGlyph(name: i < pins.count ? "pin" : (pin.kind == .artist ? "user_round" : "disc_3"))
+                    .frame(width: 26, height: 26).foregroundStyle(uiColors.muted)
+                VStack(alignment: .leading) {
+                    Text(pin.title).font(.headline)
+                    Text(pin.detail).foregroundStyle(uiColors.muted).font(.subheadline)
+                }.lineLimit(1)
+            }
+        }
+    }
+
     // A drag preview must not launch a second library query, consume a queue
     // continuation, begin a waveform decode or change the listener's settings.
     @ViewBuilder private func swipePreview(_ origin: SwipeOrigin, step: Int) -> some View {
         switch origin {
         case .browsing:
-            PhoneSettingsDirectory(session: session, player: player, query: .constant(""), offline: player.preferences.offlineOnly || session.offlineOnly,
-                matches: SettingsTopic.matching("", downloads: player.downloads != nil,
-                    online: !player.preferences.offlineOnly, cache: session.viewedMedia != nil,
-                    listener: player.preferences.hasListener, history: player.offlineHistory != nil),
-                back: {}, navigate: { _ in }, layoutEditor: model.canEdit ? { _ in } : nil,
-                downloadOptions: downloadSettingsAction, signOut: {}, open: { _ in })
-                .padding(screenInset)
+            settingsDirectoryPreview
+        case .section:
+            if let target = dockTarget(step: step) {
+                if target.id == "settings" {
+                    settingsDirectoryPreview
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if target.id == "home" {
+                            PhoneHeader(offline: session.offlineOnly || savedHome == true, settings: {})
+                            if !downloadedHome { yearBanner }
+                        } else {
+                            Text(language[target.label])
+                                .font(.title2.bold()).foregroundStyle(uiColors.heading)
+                        }
+                        if target.id == "library" {
+                            libraryBoardPreview
+                        } else if target.id == "requests" {
+                            Divider()
+                        } else if target.id == "home" && !downloadedHome {
+                            homePreviewRows
+                        }
+                        Spacer(minLength: 0)
+                        phoneDock(split: false, previewTab: target.route, previewRequests: target.id == "requests")
+                            .padding(.horizontal, player.preferences.interfaceAppearance.floating ? 0 : -screenInset)
+                    }.padding([.top, .horizontal], screenInset).foregroundStyle(uiColors.text)
+                }
+            }
         case .player(.mini), .player(.queue):
             if let track = player.current {
                 PhonePlayerPreview(player: player, session: session, song: track)
@@ -581,47 +702,23 @@ struct Library: View {
             }.padding(screenInset)
         case .player(.playing), .settings:
             VStack(alignment: .leading, spacing: 12) {
-                PhoneHeader(offline: session.offlineOnly || savedHome == true, settings: {})
-                if home && !requests && fileSearch == nil && !downloadedHome { yearBanner }
-                Text(requests ? language[.requests] : detail?.title ?? navigationLabel(tab))
-                    .font(.largeTitle.bold()).foregroundStyle(uiColors.heading)
+                if home && !requests && fileSearch == nil {
+                    PhoneHeader(offline: session.offlineOnly || savedHome == true, settings: {})
+                    if !downloadedHome { yearBanner }
+                } else {
+                    Text(requests ? language[.requests] : detail?.title ?? navigationLabel(tab))
+                        .font(.title2.bold()).foregroundStyle(uiColors.heading)
+                }
                 if requests || fileSearch != nil {
                     Divider()
                 } else if onBoard {
-                    let layout = model.library
-                    let sections = model.filters.onBoard(false)
-                    let directory = layout.directory && sections.isEmpty
-                    let keys = sections.sectionKeys(layout.visible.map(\.rawValue), home: false)
-                    ForEach(keys.prefix(directory ? layout.toolsIndex : 7), id: \.self) { key in
-                        if let block = LibraryBlock(rawValue: key) {
-                            if directory {
-                                DirectoryLink(label: layout.label(block, language), icon: block.directoryGlyph, category: block.category) {}
-                            } else {
-                                LibrarySectionLabel(title: layout.label(block, language), block: block)
-                            }
-                        } else if let section = sections.first(where: { $0.key == key }) {
-                            DirectoryLink(label: section.name, icon: "sliders_horizontal") {}
-                        }
-                    }
+                    libraryBoardPreview
                 } else {
-                    let pins = home && !downloadedHome ? Array(model.layout.pins.prefix(7)) : []
-                    let sample = picks.isEmpty ? tracks.prefix(7).map(\.pin) : picks.prefix(7).map(\.pin)
-                    let rows = Array((pins + sample).prefix(7))
-                    if !pins.isEmpty { Text(language[.homePinned]).font(.headline) }
-                    ForEach(rows.indices, id: \.self) { i in
-                        let pin = rows[i]
-                        HStack {
-                            AppGlyph(name: i < pins.count ? "pin" : (pin.kind == .artist ? "user_round" : "disc_3"))
-                                .frame(width: 26, height: 26).foregroundStyle(uiColors.muted)
-                            VStack(alignment: .leading) {
-                                Text(pin.title).font(.headline)
-                                Text(pin.detail).foregroundStyle(uiColors.muted).font(.subheadline)
-                            }.lineLimit(1)
-                        }
-                    }
+                    homePreviewRows
                 }
                 Spacer(minLength: 0)
                 phoneDock(split: false)
+                    .padding(.horizontal, player.preferences.interfaceAppearance.floating ? 0 : -screenInset)
             }.padding([.top, .horizontal], screenInset).foregroundStyle(uiColors.text)
         case .page:
             EmptyView()
@@ -1495,9 +1592,11 @@ struct Library: View {
             ZStack {
                 LibraryContent { self.phoneBrowser(split: split) }
                     .onAppear { if player.current == nil { playerOrigin = nil } }
-                    .settingsSwipe(open: true, enabled: !expanded && !playlistDiscovery && byEar == nil && !exploring && guide == nil && !catalog && recap == nil && sequence == nil && !quickQueue && !source.isQueue &&
-                                   actions == nil && !split && !quickFilters && fileSearch == nil &&
-                                   (!onBoard || board.selected == nil)) { settings = true }
+                    .sectionSwipe(dockSwipePage(split: split)) { step in
+                        if let target = dockTarget(step: step) {
+                            selectDockItem(target)
+                        }
+                    }
                     .background { playlistActionTarget }
                     .opacity(quickQueue ? 0 : 1)
                     .disabled(quickQueue || expanded)
@@ -2764,7 +2863,7 @@ struct Library: View {
 
     @ViewBuilder private var discoverHeader: some View {
         HStack {
-            if television { heading(language[.discover]) } else { Text(language[.discover]).font(.largeTitle.bold()).foregroundStyle(uiColors.heading) }
+            if television { heading(language[.discover]) } else { Text(language[.discover]).font(.title2.bold()).foregroundStyle(uiColors.heading) }
             Spacer()
             if television && (!loading || reloadingBoard) {
                 PageAction(label: language[loading || loadingShelves ? .discoverRefresh : .refresh], icon: "refresh_cw", action: refreshBoard)
@@ -3225,29 +3324,24 @@ struct Library: View {
 
     @ViewBuilder private var homePins: some View {
         let pins = model.layout.pins
+        #if os(tvOS)
         HStack {
-            if !television {
-                Text(language[.home]).font(.largeTitle.bold()).foregroundStyle(uiColors.heading)
-                Spacer()
-            } else if pins.isEmpty { heading(language[.homePinned]) }
+            if pins.isEmpty { heading(language[.homePinned]) }
             else { sectionHeading(language[.homePinned], ShelfDisplay.pins) }
-            if television && model.canEdit && (!requested.isEmpty || model.layout.recent || model.filters.contains(where: { $0.home != nil }) || pinCoverRefresh != nil) {
+            if model.canEdit && (!requested.isEmpty || model.layout.recent || model.filters.contains(where: { $0.home != nil }) || pinCoverRefresh != nil) {
                 PageAction(label: language[.homeRefreshButton], icon: "refresh_cw", action: refreshBoard)
                 .disabled(loading || loadingShelves)
             }
-            if television && model.canEdit {
+            if model.canEdit {
                 PageAction(label: language[.savedEditHome], icon: "pencil") { editing = true }
                     .font(.caption).focused($pinShortcut, equals: .edit)
-                #if os(tvOS)
                 if model.canPin && !pins.isEmpty {
                     Button(language[.pinArrange]) { arrangingPins = true; editing = true }
                         .font(.caption).focused($pinShortcut, equals: .pins)
                         .prefersDefaultFocus(returnToPins, in: pinTools)
                 }
-                #endif
             } else if !model.canEdit && !loading { Button(language[.pinRetry]) { refresh(reset: true) } }
         }
-        #if os(tvOS)
         .focusScope(pinTools)
         .task(id: returnToPins) {
             // A cancelled draft remounts the whole shelf. Wait for the focus
@@ -3259,10 +3353,11 @@ struct Library: View {
             returnToPins = false
         }
         #else
-        .task {
-            guard returnToPins else { return }
-            pinShortcut = model.canPin && !pins.isEmpty ? .pins : .edit
-            returnToPins = false
+        if !model.canEdit && !loading {
+            HStack {
+                Spacer()
+                Button(language[.pinRetry]) { refresh(reset: true) }
+            }
         }
         #endif
         if reloadingBoard, let refreshNotice { Text(language[refreshNotice]).font(.caption).foregroundStyle(.secondary) }
@@ -3555,14 +3650,13 @@ struct Library: View {
                 Button(language[.playQueue]) { quickQueue = true }
             } label: {
                 HStack(spacing: 6) {
-                    AppGlyph(name: page.directoryGlyph).frame(width: 22, height: 22)
-                    Text(language[page.heading]).font(.title.bold()).foregroundStyle(uiColors.accent).lineLimit(1)
+                    AppGlyph(name: page.directoryGlyph).frame(width: 20, height: 20)
+                    Text(language[page.heading]).font(.title2.bold()).foregroundStyle(uiColors.accent).lineLimit(1)
                         .minimumScaleFactor(0.8)
                     Image(systemName: "chevron.down").font(.caption)
                 }.frame(minHeight: 44)
             }.buttonStyle(.plain).accessibilityHint(language[.sortCategory]).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
-            PageAction(label: language[.settings], icon: "menu") { settings = true }
         }
     }
 
@@ -4411,7 +4505,9 @@ struct Library: View {
 
     @ViewBuilder private var browseHeader: some View {
         #if os(iOS)
-        if recap != nil || (albumPin != nil && !requests && fileSearch == nil) {
+        if home && !requests && fileSearch == nil {
+            PhoneHeader(offline: session.offlineOnly || savedHome == true, settings: { settings = true })
+        } else if recap != nil || (albumPin != nil && !requests && fileSearch == nil) {
             // The recap and phone album header carries Back and Settings over its artwork.
             EmptyView()
         } else if phoneArtist, let artist = detail, !requests, fileSearch == nil {
@@ -4420,7 +4516,6 @@ struct Library: View {
                 Text(artist.title).font(.title2.bold()).foregroundStyle(uiColors.accent).lineLimit(2)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                PageAction(label: language[.settings], icon: "menu") { settings = true }
             }
         } else if let shelf = source.historyShelf, !requests, fileSearch == nil {
             HStack(spacing: 6) {
@@ -4428,7 +4523,6 @@ struct Library: View {
                 Text(model.layout.title(shelf, language)).font(.title2.bold()).foregroundStyle(uiColors.accent)
                     .lineLimit(2).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                PageAction(label: language[.settings], icon: "menu") { settings = true }
             }
         } else if let page = phoneLibraryPage, page != .playlists, !requests, fileSearch == nil {
             categoryHeader(page)
@@ -4437,14 +4531,13 @@ struct Library: View {
                 PhoneAlbumButton(label: language[.back], icon: "chevron_left", raised: false) {
                     if source.returnHome { leaveSection() } else { go(.collection) }
                 }
-                AppGlyph(name: "list_music").frame(width: 22, height: 22)
-                Text(language[.navPlaylists]).font(.title.bold()).foregroundStyle(uiColors.accent)
+                AppGlyph(name: "list_music").frame(width: 20, height: 20)
+                Text(language[.navPlaylists]).font(.title2.bold()).foregroundStyle(uiColors.accent)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                PageAction(label: language[.settings], icon: "menu") { settings = true }
             }
         } else {
-            PhoneHeader(offline: session.offlineOnly || savedHome == true, settings: { settings = true })
+            EmptyView()
         }
         #else
         HStack {
@@ -4521,7 +4614,7 @@ struct Library: View {
     }
 
     private func browsing(split: Bool) -> some View {
-        VStack(spacing: television ? 24 : 10) {
+        VStack(spacing: television ? 24 : 6) {
             LibraryContent { self.browseHeader }
             HStack(spacing: 36) {
                 VStack {
@@ -4563,13 +4656,14 @@ struct Library: View {
                 visible.category?.rawValue ?? "", requests ? "requests" : "", recap.map { String($0) } ?? ""]
     }
 
-    private func phoneDock(split: Bool) -> some View {
-        VStack(spacing: 5) {
+    private func phoneDock(split: Bool, previewTab: Destination? = nil, previewRequests: Bool = false) -> some View {
+        let activeTab: Destination? = previewRequests ? nil : (previewTab ?? (requests ? nil : (fromSearch || fileSearch != nil ? .all : tab)))
+        return PhoneDockStack {
             if !split {
                 MiniPlayer(session: session, player: player, prefs: player.preferences,
                            expand: { expanded = true }, quickQueue: $quickQueue, playerOrigin: $playerOrigin)
             }
-            PhoneNavigation(tab: requests ? nil : (fromSearch || fileSearch != nil ? .all : tab), offline: session.offlineOnly || savedHome == true,
+            PhoneNavigation(tab: activeTab, offline: session.offlineOnly || savedHome == true,
                             downloads: player.downloads != nil, corners: CGFloat(theme.style?.corners ?? 12),
                             requests: openRequestsTab, settings: { settings = true }, go: selectRoot)
         }

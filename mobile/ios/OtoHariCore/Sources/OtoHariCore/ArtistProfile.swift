@@ -20,6 +20,21 @@ public struct ArtistProfile: Sendable {
     public let radio: Pin?
     public let catalog: CatalogArtist?
     public let portrait: PortraitLink?
+    public let albumCount: Int?
+    public let trackCount: Int?
+
+    public init(summary: String, tags: [String], biography: String, radio: Pin?,
+                catalog: CatalogArtist?, portrait: PortraitLink?,
+                albumCount: Int? = nil, trackCount: Int? = nil) {
+        self.summary = summary
+        self.tags = tags
+        self.biography = biography
+        self.radio = radio
+        self.catalog = catalog
+        self.portrait = portrait
+        self.albumCount = albumCount
+        self.trackCount = trackCount
+    }
 }
 
 extension DroppedNeedle.LibrarySession {
@@ -95,8 +110,10 @@ extension DroppedNeedle.LibrarySession {
         let identity = info.text("disambiguation")
         let hint = local.text("disambiguation")
         var parts = [identity.isEmpty ? (hint.isEmpty ? catalog?.detail ?? "" : hint) : identity, info.text("type"), info.text("country")]
-        for name in ["album", "track"] {
-            if let count = local[name + "_count"] as? Int, count >= 0 {
+        let albumCount = (local["album_count"] as? Int).flatMap { $0 >= 0 ? $0 : nil }
+        let trackCount = (local["track_count"] as? Int).flatMap { $0 >= 0 ? $0 : nil }
+        for (name, count) in [("album", albumCount), ("track", trackCount)] {
+            if let count {
                 parts.append(String(count) + " " + name + (count == 1 ? "" : "s"))
             }
         }
@@ -105,7 +122,8 @@ extension DroppedNeedle.LibrarySession {
             .filter { !$0.isEmpty && seen.insert($0).inserted }
         return ArtistProfile(summary: parts.filter { !$0.isEmpty }.joined(separator: " · "), tags: tags,
                              biography: extended.text("description").trimmingCharacters(in: .whitespacesAndNewlines),
-                             radio: catalog?.radio, catalog: catalog, portrait: PortraitLink(extended.text("image")))
+                             radio: catalog?.radio, catalog: catalog, portrait: PortraitLink(extended.text("image")),
+                             albumCount: albumCount, trackCount: trackCount)
     }
 
     func artistCollections(_ pin: Pin, section: ArtistSection, cursor: String?) async throws -> BrowsePage {

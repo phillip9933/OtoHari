@@ -280,7 +280,7 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
     private var yieldsToEdgeBack: Bool {
         guard edgeBackActive else { return false }
         switch source {
-        case .settings, .page: return true
+        case .settings, .page, .section: return true
         default: return false
         }
     }
@@ -294,9 +294,9 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
         guard bounds.contains(localStart) else { return false }
         let globalStart = convert(localStart, to: nil)
         if yieldsToEdgeBack && isLeadingEdge(globalStart) { return false }
-        // A settings pan can coexist with a vertical SwiftUI scroll. Never
-        // take a horizontal gesture away from an embedded picker or slider.
-        if source == .settings || source == .browsing {
+        // A settings or section pan can coexist with a vertical SwiftUI scroll. Never
+        // take a horizontal gesture away from an embedded picker, text field, or horizontal carousel.
+        if source.avoidsInteractiveControls {
             var view = window?.hitTest(globalStart, with: nil)
             while let child = view {
                 if child is UISlider || child is UITextField || child is UITextView { return false }
@@ -766,6 +766,11 @@ extension View {
     #if os(iOS)
     func settingsSwipe(open: Bool, enabled: Bool, move: @escaping () -> Void) -> some View {
         modifier(PhoneDrag(source: open ? .browsing : .settings, enabled: enabled) { _ in move() })
+    }
+
+    func sectionSwipe(_ page: SwipePage?, move: @escaping (Int) -> Void) -> some View {
+        modifier(PhoneDrag(source: .section(page ?? SwipePage(id: "", label: "", previous: false, next: false)),
+                           enabled: page != nil, move: move))
     }
 
     func edgeBackSwipe(action: (() -> Void)?) -> some View {

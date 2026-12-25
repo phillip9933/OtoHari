@@ -72,15 +72,35 @@ struct ArtistCatalog: View {
         VStack(alignment: .leading, spacing: television ? 24 : 10) {
             #if os(iOS)
             if !television {
-                HStack(spacing: 4) {
-                    PhoneAlbumButton(label: language[.back], icon: "arrow_left", raised: false) {
-                        if choosing { selection?.close() } else { close() }
-                    }.environment(\.choosingMusic, false)
-                    Text(artist.name).font(.title2.bold()).foregroundStyle(uiColors.accent).lineLimit(2)
-                    Spacer()
-                    CatalogPinAction(pin: artist.homePin)
-                    PhoneAlbumButton(label: language[.refresh], icon: "refresh_cw", raised: false) { revision += 1 }
-                        .disabled(changing || choosing)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 14) {
+                            phoneHeroHeader(proxy)
+                            if view == .releases && !highlights.isEmpty {
+                                ArtistHighlights(session: session, player: player, albums: highlights, expired: expired, open: open) {
+                                    view = .albums
+                                    focusedSection = .topAlbums
+                                }
+                            }
+                            filters
+                                .id("full-discography")
+                            if view == .releases {
+                                ArtistDiscographySection(
+                                    session: session,
+                                    player: player,
+                                    artist: artist,
+                                    profileLoaded: true,
+                                    revision: revision,
+                                    expired: expired,
+                                    openAlbum: open,
+                                    playAlbum: { songs, index, _ in play(songs, index) }
+                                )
+                            } else {
+                                ArtistResults(session: session, player: player, artist: artist, section: section, expired: expired,
+                                              open: open, play: play).id(section.rawValue + String(revision))
+                            }
+                        }.padding(12)
+                    }
                 }
             } else {
                 HStack {
@@ -89,6 +109,20 @@ struct ArtistCatalog: View {
                     Spacer()
                     Button(language[.refresh]) { revision += 1 }.disabled(changing)
                     CatalogPinAction(pin: artist.homePin)
+                }
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 30) {
+                        header
+                        if view == .releases && !highlights.isEmpty {
+                            ArtistHighlights(session: session, player: player, albums: highlights, expired: expired, open: open) {
+                                view = .albums
+                                focusedSection = .topAlbums
+                            }
+                        }
+                        filters
+                        ArtistResults(session: session, player: player, artist: artist, section: section, expired: expired,
+                                      open: open, play: play).id(section.rawValue + String(revision))
+                    }.padding(36)
                 }
             }
             #else
@@ -99,7 +133,6 @@ struct ArtistCatalog: View {
                 Button(language[.refresh]) { revision += 1 }.disabled(changing)
                 CatalogPinAction(pin: artist.homePin)
             }
-            #endif
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: television ? 30 : 14) {
                     header
@@ -114,6 +147,7 @@ struct ArtistCatalog: View {
                                   open: open, play: play).id(section.rawValue + String(revision))
                 }.padding(television ? 36 : 12)
             }
+            #endif
         }
         #if os(iOS)
         .onDisappear { selection?.close() }
@@ -211,44 +245,108 @@ struct ArtistCatalog: View {
     #if os(iOS)
     @ViewBuilder private var selectors: some View {
         PhoneSettingsChoice(label: language[.artistView], options: ArtistView.allCases, selection: $view, name: { language[$0.chart?.label ?? .artistReleases] })
-        if view == .releases {
-            PhoneSettingsChoice(label: language[.artistReleaseType], options: [.all, .albums, .eps, .singles],
-                                selection: $release, name: { language[$0.label] })
+    }
+
+    @ViewBuilder
+    private func phoneHeroHeader(_ proxy: ScrollViewProxy) -> some View {
+        let summary = (profile?.summary ?? "").isEmpty ? artist.detail : (profile?.summary ?? "")
+        let bio = profile?.biography ?? ""
+        let tags = profile?.tags.prefix(5).joined(separator: " · ") ?? ""
+        VStack(spacing: 10) {
+            ZStack(alignment: .top) {
+                ArtistHeroPortrait(session: session, artist: artist.local, tile: "artist:" + artist.id)
+                    .padding(.horizontal, -12)
+                HStack(spacing: 8) {
+                    Button {
+                        if choosing { selection?.close() } else { close() }
+                    } label: {
+                        ArtistHeroCircleIcon(name: "arrow_left")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(language[.back]))
+                    .environment(\.choosingMusic, false)
+                    Spacer()
+                    CatalogPinAction(pin: artist.homePin)
+                    Menu {
+                        Button(language[.refresh]) { revision += 1 }
+                            .disabled(changing || choosing)
+                        if !summary.isEmpty || !bio.isEmpty || !tags.isEmpty {
+                            Button(language[.artistReadAbout]) { about = true }
+                        }
+                        if showLibrary, let local = artist.local {
+                            Button(language[.exploreOwnedBadge]) { open(local) }
+                        }
+                        Button(language[.artistRadio]) { open(artist.radio) }
+                    } label: {
+                        ArtistHeroCircleIcon(name: "ellipsis_vertical")
+                    }
+                    .accessibilityLabel("Artist actions")
+                }
+                .padding(.top, 8)
+            }
+            .overlay(alignment: .bottom) {
+                VStack(spacing: 4) {
+                    Text(artist.name)
+                        .font(.title.bold())
+                        .foregroundStyle(uiColors.text)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .accessibilityAddTraits(.isHeader)
+                    if !summary.isEmpty {
+                        Text(summary)
+                            .font(.subheadline)
+                            .foregroundStyle(uiColors.muted)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 4)
+            }
+            Button {
+                view = .releases
+                withAnimation { proxy.scrollTo("full-discography", anchor: .top) }
+            } label: {
+                HStack(spacing: 6) {
+                    AppGlyph(name: "disc_3").frame(width: 15, height: 15)
+                    Text("Full discography").font(.caption.weight(.semibold))
+                    AppGlyph(name: "chevron_right").frame(width: 12, height: 12)
+                }
+                .foregroundStyle(uiColors.accent)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 36)
+                .phoneSurface(uiColors.surface, in: Capsule(), role: .control)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if !bio.isEmpty || !tags.isEmpty {
+                Button { about = true } label: {
+                    Text(bio.isEmpty ? tags : bio)
+                        .font(.caption)
+                        .foregroundStyle(uiColors.muted)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .padding(.horizontal, 12)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint(language[.artistReadAbout])
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { phoneActions }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(maxWidth: .infinity)
+                VStack(spacing: 8) { phoneActions }
+                    .frame(maxWidth: .infinity)
+            }
+            if let warning { Text(language[warning]).foregroundStyle(uiColors.muted) }
+            Divider().background(uiColors.line)
         }
     }
     #endif
 
     @ViewBuilder private var header: some View {
-        #if os(iOS)
-        if !television {
-            let summary = (profile?.summary ?? "").isEmpty ? artist.detail : (profile?.summary ?? "")
-            let bio = profile?.biography ?? ""
-            let tags = profile?.tags.prefix(5).joined(separator: " · ") ?? ""
-            HStack(alignment: .center, spacing: 12) {
-                ArtistPicture(session: session, name: artist.name, side: 98,
-                              link: profile?.portrait, tile: "artist:" + artist.id)
-                if !summary.isEmpty || !bio.isEmpty || !tags.isEmpty {
-                    Button { about = true } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            if !summary.isEmpty { Text(summary).font(.footnote).lineLimit(bio.isEmpty ? 2 : 1) }
-                            if !bio.isEmpty || !tags.isEmpty { Text(bio.isEmpty ? tags : bio).lineLimit(3) }
-                        }.multilineTextAlignment(.leading).foregroundStyle(uiColors.muted)
-                            .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityHint(language[.artistReadAbout])
-                }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { phoneActions }.fixedSize(horizontal: true, vertical: false)
-                VStack(alignment: .leading, spacing: 8) { phoneActions }
-            }
-            if let warning { Text(language[warning]).foregroundStyle(uiColors.muted) }
-            Divider().background(uiColors.line)
-        } else {
-            tvHeader
-        }
-        #else
         tvHeader
-        #endif
     }
 
     @ViewBuilder private var tvHeader: some View {
@@ -285,22 +383,16 @@ struct ArtistCatalog: View {
                 HStack(spacing: 6) {
                     AppGlyph(name: "library_big").frame(width: 17, height: 17)
                     Text(language[.exploreOwnedBadge])
-                }.font(.subheadline.bold()).foregroundStyle(uiColors.onAction).padding(.horizontal, 14)
+                }.font(.subheadline.bold()).foregroundStyle(uiColors.onAction).padding(.horizontal, 16)
                     .frame(minHeight: 44).phoneSurface(uiColors.action, in: Capsule(), role: .action)
             }.buttonStyle(.plain)
-            Button { open(artist.radio) } label: {
-                HStack(spacing: 6) {
-                    AppGlyph(name: "radio").frame(width: 17, height: 17)
-                    Text(language[.artistRadio])
-                }.font(.subheadline.weight(.medium)).foregroundStyle(uiColors.text).padding(.horizontal, 12)
-                    .frame(minHeight: 44).phoneSurface(uiColors.raised, in: Capsule(), role: .control)
-            }.buttonStyle(.plain)
+            PhoneAlbumButton(label: language[.artistRadio], icon: "radio") { open(artist.radio) }
         } else {
             Button { open(artist.radio) } label: {
                 HStack(spacing: 6) {
                     AppGlyph(name: "radio").frame(width: 17, height: 17)
                     Text(language[.artistRadio])
-                }.font(.subheadline.bold()).foregroundStyle(uiColors.onAction).padding(.horizontal, 14)
+                }.font(.subheadline.bold()).foregroundStyle(uiColors.onAction).padding(.horizontal, 16)
                     .frame(minHeight: 44).phoneSurface(uiColors.action, in: Capsule(), role: .action)
             }.buttonStyle(.plain)
         }

@@ -371,4 +371,24 @@ final class DetailSequenceTests: XCTestCase {
         XCTAssertFalse(player.commits(1, dx: 1, dy: 90, velocity: 0))
         XCTAssertTrue(player.commits(-1, dx: 1, dy: 90, velocity: 0))
     }
+
+    func testDockSectionSwipeFollowsNeighborBoundsAndHorizontalAxis() {
+        let first = SwipeOrigin.section(SwipePage(id: "dock:home", label: "home", previous: false, next: true))
+        let middle = SwipeOrigin.section(SwipePage(id: "dock:library", label: "library", previous: true, next: true))
+        let last = SwipeOrigin.section(SwipePage(id: "dock:requests", label: "requests", previous: true, next: false))
+
+        XCTAssertEqual(first.step(dx: -16, dy: 2), 1)
+        XCTAssertNil(first.step(dx: 16, dy: 2))
+        XCTAssertEqual(middle.step(dx: 16, dy: 2), -1)
+        XCTAssertEqual(middle.step(dx: -16, dy: 2), 1)
+        XCTAssertNil(middle.step(dx: -12, dy: 14))
+        XCTAssertEqual(last.step(dx: 16, dy: 2), -1)
+        XCTAssertNil(last.step(dx: -16, dy: 2))
+
+        XCTAssertTrue(middle.commits(-1, dx: 60, dy: 4, velocity: 0))
+        XCTAssertTrue(middle.commits(1, dx: -36, dy: 2, velocity: -500))
+        XCTAssertFalse(first.commits(-1, dx: 60, dy: 4, velocity: 0))
+        XCTAssertTrue(middle.accepts(middle, step: -1))
+        XCTAssertFalse(last.accepts(middle, step: 1))
+    }
 }

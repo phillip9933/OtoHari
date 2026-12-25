@@ -313,4 +313,146 @@ final class ArtistCatalogClientTests: ClientFixture {
         XCTAssertTrue(empty.notice.contains("configured"))
         XCTAssertTrue(calls.allSatisfy { $0.url?.host == "music.example" })
     }
+
+    func testArtistProfileExposesLibraryCountsWhilePreservingSummary() async throws {
+        let client = try fixture(providers, challenge, token,
+            #"{"id":"a","artist_mbid":"\#(band.id)","album_count":4,"track_count":42}"#,
+            #"{"country":"GB","tags":["alternative"]}"#,
+            #"{"description":"Bio"}"#)
+        let session = try await client.link(name: "Phone") { _ in }
+        let pin = Pin(.artist, "a", "Radiohead", radioID: band.id)
+        let profile = try await session.artistProfile(pin)
+        XCTAssertEqual(profile.albumCount, 4)
+        XCTAssertEqual(profile.trackCount, 42)
+        XCTAssertEqual(profile.summary, "GB · 4 albums · 42 tracks")
+        XCTAssertEqual(profile.catalog?.id, band.id)
+    }
+
+    func testDiscographyDecodesBucketsYearOwnedPendingAndMergesPages() throws {
+        let otherGroup = "cccccccc-1111-2222-3333-444455556666"
+        let thirdGroup = "dddddddd-1111-2222-3333-444455556666"
+        let page1 = """
+        {
+          "offset": 0,
+          "albums": [
+            {"id":"\(group)","title":"OK Computer","year":1997,"in_library":true,"local_album_id":"alb1","requested":false},
+            {"id":"\(otherGroup)","title":"In Rainbows","year":2007,"in_library":false,"requested":false}
+          ],
+          "eps": [
+            {"id":"\(thirdGroup)","title":"Airbag / How Am I Driving?","year":1998,"in_library":false,"requested":true}
+          ],
+          "singles": [],
+          "has_more": true,
+          "next_offset": 100,
+          "warming": false
+        }
+        """
+        let page2 = """
+        {
+          "offset": 100,
+          "albums": [
+            {"id":"\(otherGroup)","title":"In Rainbows","year":2007,"in_library":false,"requested":false}
+          ],
+          "eps": [],
+          "singles": [
+            {"id":"\(thirdGroup)","title":"Creep","year":1992,"in_library":false,"requested":false}
+          ],
+          "has_more": false,
+          "warming": true
+        }
+        """
+        let first = try ArtistDiscography.decode(data: Data(page1.utf8), artist: band, expectedOffset: 0)
+        XCTAssertEqual(first.albums.count, 2)
+        XCTAssertTrue(first.albums[0].owned)
+        XCTAssertEqual(first.albums[0].albumID, "alb1")
+        XCTAssertEqual(first.albums[0].year, "1997")
+        XCTAssertFalse(first.albums[1].owned)
+        XCTAssertTrue(first.albums[1].sample.requestable)
+        XCTAssertFalse(first.albums[1].sample.requested)
+        XCTAssertEqual(first.eps.first?.year, "1998")
+        XCTAssertTrue(first.eps.first?.sample.requested == true)
+        XCTAssertFalse(first.eps.first?.sample.requestable == true)
+        XCTAssertEqual(first.nextOffset, 100)
+
+        let second = try ArtistDiscography.decode(data: Data(page2.utf8), artist: band, expectedOffset: 100)
+        let merged = first.merging(second)
+        XCTAssertEqual(merged.albums.count, 2)
+        XCTAssertEqual(merged.eps.count, 1)
+        XCTAssertEqual(merged.singles.count, 1)
+        XCTAssertNil(merged.nextOffset)
+        XCTAssertTrue(merged.warming)
+    }
+
+    func testDiscographyDiskCacheIsAccountScopedAndSupportsSilentRefreshAndRequestUpdate() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("discography-cache-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let cache = ArtistDiscographyCache(directory: dir)
+
+        let initialJSON = """
+        {
+          "offset": 0,
+          "albums": [
+            {"id":"\(group)","title":"Missing Album","year":2001,"in_library":false,"requested":false}
+          ],
+          "eps": [],
+          "singles": [],
+          "has_more": false
+        }
+        """
+        let refreshedJSON = """
+        {
+          "offset": 0,
+          "albums": [
+            {"id":"\(group)","title":"Missing Album","year":2001,"in_library":true,"local_album_id":"alb9","requested":false}
+          ],
+          "eps": [],
+          "singles": [],
+          "has_more": false
+        }
+        """
+        let secondToken = #"{"credential_kind":"device_session","token_type":"Bearer","access_token":"other-user"}"#
+        let api1 = try fixture(providers, challenge, token, initialJSON, refreshedJSON, "lost-network")
+        let session1 = try await api1.link(name: "Phone") { _ in }
+        let api2 = try fixture(providers, challenge, secondToken)
+        let session2 = try await api2.link(name: "Phone") { _ in }
+
+        let empty = await session1.cachedDiscography(band, cache: cache)
+        XCTAssertNil(empty)
+
+        let fetched = try await session1.fetchDiscography(band, offset: 0, cache: cache)
+        XCTAssertEqual(fetched.albums.first?.sample.title, "Missing Album")
+        XCTAssertFalse(fetched.albums.first?.owned ?? true)
+
+        let cached = await session1.cachedDiscography(band, cache: cache)
+        XCTAssertEqual(cached?.albums.first?.sample.title, "Missing Album")
+        XCTAssertTrue(cached?.albums.first?.sample.requestable == true)
+
+        // Separate account must not read session1's cached discography.
+        let otherCached = await session2.cachedDiscography(band, cache: cache)
+        XCTAssertNil(otherCached)
+
+        // Marking a release requested updates the disk cache immediately.
+        await session1.markDiscographyRequested(artist: band, group: group, cache: cache)
+        let requestedCached = await session1.cachedDiscography(band, cache: cache)
+        XCTAssertEqual(requestedCached?.albums.first?.sample.requested, true)
+        XCTAssertEqual(requestedCached?.albums.first?.sample.requestable, false)
+
+        // Silent background refresh replaces the cached data with the latest server state.
+        let refreshed = try await session1.fetchDiscography(band, offset: 0, cache: cache)
+        XCTAssertEqual(refreshed.albums.first?.owned, true)
+        XCTAssertEqual(refreshed.albums.first?.albumID, "alb9")
+
+        // Failed refresh preserves the previously cached data.
+        do {
+            _ = try await session1.fetchDiscography(band, offset: 0, cache: cache)
+            XCTFail("Expected network error")
+        } catch {}
+        let preserved = await session1.cachedDiscography(band, cache: cache)
+        XCTAssertEqual(preserved?.albums.first?.owned, true)
+
+        // Corrupt JSON on disk fails gracefully without throwing.
+        await cache.save(data: Data("{not valid".utf8), account: session1.offlineScope, artistID: band.id)
+        let corrupt = await session1.cachedDiscography(band, cache: cache)
+        XCTAssertNil(corrupt)
+    }
 }

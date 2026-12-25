@@ -1,5 +1,8 @@
 import XCTest
 import OtoHariCore
+#if os(iOS)
+@testable import OtoHariListening
+#endif
 
 final class InterfaceAppearanceTests: XCTestCase {
     func testPhoneNavigationReorderingAndOfflineVisibility() {
@@ -61,4 +64,23 @@ final class InterfaceAppearanceTests: XCTestCase {
         XCTAssertEqual(InterfaceAppearance(#"{"blur":2.5}"#).blur, 14)
         XCTAssertEqual(InterfaceAppearance(#"{"tabs":[]}"#).tabs, [])
     }
+
+    #if os(iOS)
+    func testDockSwipeTabsPreserveCustomOrderAndFilterOfflineTargets() {
+        var appearance = InterfaceAppearance()
+        appearance.tabs = ["discover", "playlists", "home", "offline", "requests"]
+        XCTAssertEqual(
+            PhoneNavigation.swipeTabs(for: appearance, offline: false, downloads: true).map(\.id),
+            ["discover", "playlists", "home", "offline", "requests"]
+        )
+        XCTAssertEqual(
+            PhoneNavigation.swipeTabs(for: appearance, offline: false, downloads: false).map(\.id),
+            ["discover", "playlists", "home", "requests"]
+        )
+        XCTAssertEqual(
+            PhoneNavigation.swipeTabs(for: appearance, offline: true, downloads: true).map(\.id),
+            ["playlists", "home", "offline"]
+        )
+    }
+    #endif
 }
