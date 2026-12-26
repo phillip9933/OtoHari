@@ -1,3 +1,6 @@
+> **Historical reference**
+> For OtoHari 2.1, use the [native beta checklist](../docs/BETA_READINESS.md). The older build and submission instructions below do not apply to 2.1.
+
 # OtoHari Android: prepare for Google Play
 
 This checklist applies only to the Android Play build. It does not authorize changes to an app listing, a tag, signing keys, GitHub releases, TestFlight, or Google Play.

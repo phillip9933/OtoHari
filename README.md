@@ -1,5 +1,7 @@
 # OtoHari
 
+**2.1 development** · See the [native beta checklist](docs/BETA_READINESS.md) for build commands and device checks. The download links below point to existing releases.
+
 OtoHari is an independent native Android, Android TV, iOS, iPadOS, and tvOS music player for your own DroppedNeedle server. Browse your library, build a queue, save music offline, and customize Now Playing.
 
 <a href="https://apps.apple.com/app/id6837913736"><img src="docs/badges/app-store.svg" alt="Download OtoHari on the App Store" height="40"></a>

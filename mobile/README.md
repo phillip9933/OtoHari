@@ -1,3 +1,6 @@
+> **Historical reference**
+> For OtoHari 2.1, use the [native beta checklist](../docs/BETA_READINESS.md). The older build and submission instructions below do not apply to 2.1.
+
 # OtoHari
 
 <picture>

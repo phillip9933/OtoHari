@@ -9,3 +9,7 @@
 local.properties
 .gradle/
 node_modules/
+
+# Python test caches
+__pycache__/
+*.py[cod]
