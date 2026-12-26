@@ -46,10 +46,67 @@ internal class CarCatalog(private val context: Context, private val account: Dro
     private val starting = Mutex()
     val bitmapLoader get() = audio.bitmapLoader
     private val handles = CarRows()
+    // A pin can predate the phone's first visit to Playlists. Share one summary
+    // request per shelf per visit to Pins, only for covers missing from the gallery.
+    private val pinCovers = mutableMapOf<HomeShelf, Deferred<Map<String, CollectionArt>>>()
+
+    private suspend fun pinArt(pin: Pin): List<String> {
+        val shelf = when (pin.kind) {
+            Kind.Playlist -> HomeShelf.Playlists
+            Kind.Smart -> HomeShelf.Smart
+            else -> return emptyList()
+        }
+        val read = pinCovers.getOrPut(shelf) {
+            scope.async {
+                if (account.offlineOnly || carLayout.offlineOnly || !carLayout.showArtwork) return@async emptyMap()
+                withTimeoutOrNull(3_000) {
+                    account.homeBoard(listOf(shelf)).picks.associate { it.pin.key to it.art }
+                }.orEmpty()
+            }
+        }
+        return read.await()[pin.key]?.parts.orEmpty()
+    }
+
+    private suspend fun thumbnail(row: QuickRow): android.graphics.Bitmap? {
+        val local = carLayout.offlineOnly || account.offlineOnly || row.folder?.isDownloadedCollection == true
+        row.selection?.let { return audio.queueThumbnail(it.song, cacheOnly = local || it.downloaded) }
+        val pin = row.homePin
+        if (pin != null && pin.kind == Kind.Album) return audio.albumThumbnail(pin.id, cacheOnly = local)
+        val owner = home.storageKey
+        val custom = PlaylistArtwork.key(owner, pin) ?: ArtistPortrait.key(owner, pin, null)
+        if (owner != null && custom != null) {
+            audio.collectionThumbnail("device:$custom", cacheOnly = true) {
+                Portraits(context, owner).read(custom)
+            }?.let { return it }
+        }
+        if (pin != null && pin.kind == Kind.Artist) {
+            return audio.collectionThumbnail("artist:${pin.id}", local) { offline ->
+                if (offline || carLayout.offlineOnly) account.cachedArtwork("", pin, null)
+                else account.artistImage(pin)
+            }
+        }
+        val parts = row.art.parts.ifEmpty { pin?.let { home.gallery.art(it.key).parts }.orEmpty() }
+            .ifEmpty { if (!local && pin != null) pinArt(pin) else emptyList() }
+        // One good tile is enough for the small car display. Never load the playlist's songs.
+        for (part in parts.take(4)) {
+            val cacheOnly = local || carLayout.offlineOnly
+            val image = if (part.startsWith("album:")) {
+                audio.albumThumbnail(part.removePrefix("album:"), cacheOnly)
+            } else audio.collectionThumbnail(part, cacheOnly) { offline ->
+                audio.downloads?.cover("/art/$part") ?: if (offline || carLayout.offlineOnly)
+                    account.cachedArtwork("", null, part) else account.artwork(part)
+            }
+            if (image != null) return image
+        }
+        return null
+    }
+
     val artwork = CarArtwork(scope, handles) { row ->
-        val song = row.selection?.song
-        if (song != null) audio.queueThumbnail(song)
-        else audio.albumThumbnail(requireNotNull(row.homePin).id)
+        val cover = try {
+            if (carLayout.showArtwork) withTimeoutOrNull(8_000) { thumbnail(row) } else null
+        } catch (cancel: CancellationException) { throw cancel }
+          catch (_: java.io.IOException) { null }
+        cover ?: withContext(Dispatchers.Default) { context.carPlaceholder(row) }
     }
     private var sequence = 0L
     private var pending: Pending? = null
@@ -181,6 +238,7 @@ internal class CarCatalog(private val context: Context, private val account: Dro
             QuickMusic.carRoots(limit, audio.downloads != null, account.offlineOnly, layout)
         } else {
             val folder = requireNotNull(handles[id]?.folder)
+            if (folder === QuickMusic.Pins) pinCovers.clear()
             if (folder === QuickMusic.Queue) {
                 QuickMusic.queueRows(audio.queue, audio.player.currentMediaItemIndex)
             } else {

@@ -400,15 +400,25 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
         }
     }
 
-    suspend fun albumThumbnail(albumId: String) = withContext(Dispatchers.Main.immediate) {
+    suspend fun albumThumbnail(albumId: String, cacheOnly: Boolean = false) = withContext(Dispatchers.Main.immediate) {
         if (albumId.isBlank() || '/' in albumId) return@withContext null
-        val local = session.offlineOnly
+        val local = cacheOnly || session.offlineOnly
         queueCovers.get(thumbnailKey(albumId, local)) {
-            val bytes = downloads?.cover(albumId) ?: if (local || session.offlineOnly)
+            val bytes = downloads?.cover(albumId) ?: downloads?.cover("/art/album:$albumId") ?: if (local || session.offlineOnly)
                 session.cachedArtwork(albumId, null, null) else session.cover(albumId)
             decodeArtwork(bytes, maxEdge = 160)
         }
     }
+
+    // Share the queue's small LRU and its two decode slots. A local-only request must
+    // never join a live network read for the same key.
+    suspend fun collectionThumbnail(key: String, cacheOnly: Boolean, read: suspend (local: Boolean) -> ByteArray?) =
+        withContext(Dispatchers.Main.immediate) {
+            val local = cacheOnly || session.offlineOnly
+            queueCovers.get(thumbnailKey("/collection/$key", local)) {
+                decodeArtwork(read(local || session.offlineOnly), maxEdge = 160)
+            }
+        }
 
     private val artwork = PlaybackArtwork(scope, "${context.applicationContext.packageName}.car-art", { current?.artworkId }) { id ->
         current?.takeIf { it.artworkId == id }?.let { readCover(it) }

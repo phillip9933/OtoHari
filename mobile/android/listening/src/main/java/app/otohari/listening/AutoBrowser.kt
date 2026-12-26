@@ -3,13 +3,11 @@ package app.otohari.listening
 import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
-import android.media.MediaDescription
 import android.media.browse.MediaBrowser.MediaItem
 import android.os.Bundle
 import android.os.IBinder
 import android.service.media.MediaBrowserService
 import androidx.media3.session.MediaConstants
-import app.otohari.core.QuickRow
 import kotlinx.coroutines.*
 
 /** Only verified Auto callers can browse or resolve the associated artwork handles. */
@@ -60,28 +58,6 @@ internal class AutoBrowser : MediaBrowserService() {
         return BrowserRoot(root, extras)
     }
 
-    private fun describe(id: String, row: QuickRow, layout: app.otohari.core.CarLayout): MediaItem {
-        val extras = Bundle()
-        if (row.folder != null) {
-            val useGrid = layout.gridBrowse && (
-                row.folder === app.otohari.core.QuickMusic.Lists ||
-                row.folder === app.otohari.core.QuickMusic.Pins ||
-                row.folder === app.otohari.core.QuickMusic.Discover
-            )
-            extras.putInt(
-                CONTENT_STYLE_BROWSABLE_HINT,
-                if (useGrid) CONTENT_STYLE_GRID_ITEM else CONTENT_STYLE_LIST_ITEM,
-            )
-            extras.putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST_ITEM)
-        }
-        val desc = MediaDescription.Builder()
-            .setMediaId(id).setTitle(row.title.take(256)).setSubtitle(row.detail.take(256))
-            .setExtras(extras)
-            .apply { if (layout.showArtwork && row.hasCarArt) setIconUri(CarArtworkProvider.uri(packageName, id)) }
-            .build()
-        return MediaItem(desc, if (row.folder != null) MediaItem.FLAG_BROWSABLE else MediaItem.FLAG_PLAYABLE)
-    }
-
     private fun active(): CarCatalog? = owner?.catalog
 
     override fun onLoadChildren(parentId: String, result: Result<MutableList<MediaItem>>) {
@@ -94,7 +70,10 @@ internal class AutoBrowser : MediaBrowserService() {
         scope.launch {
             val layout = browser.carLayout
             val rows = try {
-                browser.children(parentId, root, limit).mapTo(mutableListOf()) { (id, row) -> describe(id, row, layout) }
+                val parent = browser.item(parentId)?.folder
+                browser.children(parentId, root, limit).mapTo(mutableListOf()) { (id, row) ->
+                    carMediaItem(id, row, layout, parent)
+                }
             } catch (cancel: CancellationException) { throw cancel }
               catch (_: Exception) { null }
             result.sendResult(rows?.takeIf { active() === browser })
@@ -103,7 +82,7 @@ internal class AutoBrowser : MediaBrowserService() {
 
     override fun onLoadItem(itemId: String, result: Result<MediaItem>) {
         val browser = active()
-        result.sendResult(browser?.item(itemId)?.let { describe(itemId, it, browser.carLayout) })
+        result.sendResult(browser?.item(itemId)?.let { carMediaItem(itemId, it, browser.carLayout) })
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -125,6 +104,5 @@ internal class AutoBrowser : MediaBrowserService() {
         private const val CONTENT_STYLE_BROWSABLE_HINT = "android.media.browse.CONTENT_STYLE_BROWSABLE_HINT"
         private const val CONTENT_STYLE_PLAYABLE_HINT = "android.media.browse.CONTENT_STYLE_PLAYABLE_HINT"
         private const val CONTENT_STYLE_LIST_ITEM = 1
-        private const val CONTENT_STYLE_GRID_ITEM = 2
     }
 }

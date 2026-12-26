@@ -13,6 +13,7 @@ import android.os.ParcelFileDescriptor
 import android.os.Process
 import app.otohari.core.Kind
 import app.otohari.core.QuickRow
+import app.otohari.core.isCollection
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
@@ -20,21 +21,25 @@ import java.io.IOException
 import java.util.concurrent.Semaphore
 import kotlinx.coroutines.*
 
-internal val QuickRow.hasCarArt get() = selection != null || homePin?.kind == Kind.Album
+internal val QuickRow.hasCarArt get() = selection != null || art.parts.isNotEmpty() ||
+    homePin?.let { it.kind == Kind.Album || it.kind == Kind.Artist || it.isCollection } == true
 
 /** Only the signed-in catalog owns the row map. Access it on its main dispatcher. */
 internal class CarArtwork(private val scope: CoroutineScope, private val rows: CarRows,
                           private val thumbnail: suspend (QuickRow) -> Bitmap?) {
-    suspend fun jpeg(id: String): ByteArray? {
-        val row = rows[id]?.takeIf { it.hasCarArt } ?: return null
-        val image = thumbnail(row) ?: return null
-        if (image.width !in 1..160 || image.height !in 1..160) return null
+    // The provider enters on a Binder thread. Even a lookup mutates the access-ordered row map.
+    // Retain the caller's timeout while hopping to the catalog dispatcher.
+    suspend fun jpeg(id: String): ByteArray? = withContext(scope.coroutineContext.minusKey(Job)) {
+        if (!scope.isActive) return@withContext null
+        val row = rows[id]?.takeIf { it.hasCarArt } ?: return@withContext null
+        val image = thumbnail(row) ?: return@withContext null
+        if (image.width !in 1..160 || image.height !in 1..160) return@withContext null
         val bytes = withContext(Dispatchers.Default) {
             val output = ByteArrayOutputStream()
             if (image.compress(Bitmap.CompressFormat.JPEG, 85, output) && output.size() in 1..65536)
                 output.toByteArray() else null
         }
-        return bytes?.takeIf { scope.isActive && rows[id] === row }
+        bytes?.takeIf { scope.isActive && rows[id] === row }
     }
 }
 

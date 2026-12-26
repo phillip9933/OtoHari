@@ -1,5 +1,6 @@
 package app.otohari.core
 
+import app.otohari.core.QuickMusic.CarIcon
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -879,6 +880,37 @@ class QuickMusicTest {
         assertFalse(QuickMusic.carRoots(8, false).any { it.folder is QuickMusic.Files })
     }
 
+    @Test fun carIconsFollowTheRouteEvenWhenTitlesAreReused() = runBlocking {
+        val session = client()
+        val tabs = CarLayout(tabs = listOf(CarTab.Playlists, CarTab.Pinned, CarTab.Library, CarTab.Discover))
+        val roots = QuickMusic.carRoots(4, true, layout = tabs)
+        assertEquals(listOf(CarIcon.Playlists, CarIcon.Pinned, CarIcon.Library, CarIcon.Discover),
+            roots.map { it.folder?.carIcon })
+        assertEquals(CarIcon.Playlists, QuickMusic.Lists.load(session, layout).first().folder?.carIcon)
+        assertEquals(CarIcon.Playlists, QuickMusic.Pins.load(session, layout).single().folder?.carIcon)
+        assertEquals(CarIcon.Radio, QuickMusic.Shelf(HomeShelf.Stations, "Library").carIcon)
+        assertEquals(CarIcon.Artists, QuickMusic.fromPin(Pin(Kind.Artist, "a", "Library")).carIcon)
+        val library = QuickMusic.Library.load(session, layout)
+        assertTrue(library.any { it.folder?.carIcon == CarIcon.Home })
+        assertTrue(library.any { it.folder?.carIcon == CarIcon.Albums })
+        assertEquals(CarIcon.Discover, QuickMusic.Discover.load(session, layout).first().folder?.carIcon)
+        assertTrue(calls.isEmpty())
+    }
+
+    @Test fun carPlaylistsKeepTypedCoverKeysWithoutOpeningThePlaylist() = runBlocking {
+        val session = client("""{"playlists":[
+            {"id":"list","name":"Music","custom_cover_url":"https://example.invalid/custom?token=ignore"},
+            {"id":"two","name":"Second","cover_urls":["https://example.invalid/art","/api/v3/covers/album/a?token=ignore",
+                "/api/v3/covers/release-group/g","/api/v3/library/albums/a/artwork"]}]}""")
+        val folder = QuickMusic.Lists.load(session, layout).first().folder!!
+        val rows = folder.load(session, layout)
+        assertEquals(listOf("playlist:list"), rows.first().art.parts)
+        assertEquals(listOf("album:a", "group:g"), rows.last().art.parts)
+        assertEquals(QuickMusic.Pins.load(session, layout).single().homePin?.key, rows.first().homePin?.key)
+        assertFalse(rows.first().folder!!.isDownloadedCollection)
+        assertEquals(listOf("/dn/api/v3/playlists"), calls.map { it.url.encodedPath })
+    }
+
     @Test fun pinKeepsPlaylistOccurrencesAcrossHostPages() = runBlocking {
         val session = client("""{"id":"list","tracks":[
             {"source_type":"local","track_source_id":"a"},{"source_type":"local","track_source_id":"b"},
@@ -909,6 +941,10 @@ class QuickMusicTest {
         val session = client()
         val saved = DownloadedLibrary(listOf(Track("a","Song","Band","Album","x")), null, FeedbackLedger())
         val album = QuickMusic.Files(LibraryBlock.Albums).load(session, layout, saved).single()
+        assertEquals(listOf("album:x"), album.art.parts)
+        assertNull(album.homePin)
+        assertEquals(CarIcon.Albums, album.folder?.carIcon)
+        assertTrue(album.folder!!.isDownloadedCollection)
         val selection = album.folder!!.load(session, layout, saved).single().selection!!
         assertFalse(selection.available(emptySet()))
         assertTrue(selection.available(setOf("a")))

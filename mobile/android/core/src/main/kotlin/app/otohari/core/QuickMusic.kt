@@ -53,7 +53,7 @@ class QuickRow internal constructor(val title: String, val detail: String = "", 
                                     val selection: QuickSelection? = null, val homePin: Pin? = null,
                                     private val offerExplore: Boolean = false, val sample: CatalogItem? = null,
                                     val weekly: WeeklyAlbum? = null, private val mixSeed: Track? = null,
-                                    private val weeklyArtist: CatalogArtist? = null) {
+                                    private val weeklyArtist: CatalogArtist? = null, val art: CollectionArt = CollectionArt()) {
     val exploreLabel get() = when {
         weeklyArtist != null -> "Artist"
         mixSeed != null -> "Sound mix"
@@ -108,7 +108,7 @@ sealed class QuickMusic(val title: String) {
                         val offset: Int = 0) : QuickMusic(title)
     private class Board(val order: DiscoverLayout, val replace: Boolean = false) : QuickMusic("My Discover")
     private class Credits(val song: Track) : QuickMusic("Library credits")
-    private class Group(title: String, val entries: List<QuickRow>) : QuickMusic(title)
+    private class Group(title: String, val entries: List<QuickRow>, val icon: CarIcon = CarIcon.Discover) : QuickMusic(title)
     private class SongOptions(val choice: QuickSelection) : QuickMusic(choice.song.title)
     private class GenrePicks(val genre: Pin, val offset: Int = 0) : QuickMusic("Discover · " + genre.title)
     private class CollectionOptions(val pin: Pin) : QuickMusic(pin.title)
@@ -154,8 +154,65 @@ sealed class QuickMusic(val title: String) {
     private class NextPick(title: String) : QuickMusic(title)
     private class Arrival(val album: WeeklyAlbum) : QuickMusic(album.title)
     private class Browse(title: String, val source: BrowseSource, val cursor: String? = null) : QuickMusic(title)
-    private class Songs(title: String, val tracks: List<Track>, val downloaded: Boolean) : QuickMusic(title)
+    private class Songs(title: String, val tracks: List<Track>, val downloaded: Boolean, val kind: Kind) : QuickMusic(title)
     private class More(val remaining: List<QuickRow>) : QuickMusic("More")
+
+    val isDownloadedCollection get() = this is Songs && downloaded
+
+    // Titles can be translated or renamed by the listener. Identify each car folder by its route.
+    enum class CarIcon { Home, Library, Playlists, Pinned, Discover, Queue, Downloads, Favorites, Recent,
+        Albums, Artists, Tracks, Genres, Rated, Shuffle, Mixes, Radio, More }
+
+    val carIcon: CarIcon get() = when (this) {
+        Library -> CarIcon.Library
+        Pins -> CarIcon.Pinned
+        Lists, is PlaylistChoices -> CarIcon.Playlists
+        Queue -> CarIcon.Queue
+        is Group -> icon
+        is More, is Later, is PinWindow -> CarIcon.More
+        is Files -> block?.destination?.icon() ?: if (block == null) CarIcon.Downloads else CarIcon.Recent
+        is Songs -> kind.icon()
+        is Browse -> if (cursor != null) CarIcon.More else source.detail?.kind?.icon() ?: source.destination.icon()
+        is Shelf -> when (shelf) {
+            HomeShelf.Playlists, HomeShelf.Smart -> CarIcon.Playlists
+            HomeShelf.Played, HomeShelf.Listens, HomeShelf.Added -> CarIcon.Recent
+            HomeShelf.Favorites, HomeShelf.Artists, HomeShelf.Loved -> CarIcon.Favorites
+            HomeShelf.Rated -> CarIcon.Rated
+            HomeShelf.Shuffle -> CarIcon.Shuffle
+            HomeShelf.Mixes, HomeShelf.SavedMixes -> CarIcon.Mixes
+            HomeShelf.Stations -> CarIcon.Radio
+            HomeShelf.LibraryAlbums, HomeShelf.Top, HomeShelf.Popular, HomeShelf.Latest -> CarIcon.Albums
+            HomeShelf.LibraryArtists, HomeShelf.Trending -> CarIcon.Artists
+            HomeShelf.LibraryGenres, HomeShelf.Genres -> CarIcon.Genres
+            HomeShelf.Tracks -> CarIcon.Tracks
+            else -> CarIcon.Discover
+        }
+        else -> CarIcon.Discover
+    }
+
+    private fun Kind.icon() = when (this) {
+        Kind.Album, Kind.CatalogAlbum -> CarIcon.Albums
+        Kind.Artist, Kind.CatalogArtist -> CarIcon.Artists
+        Kind.Playlist, Kind.Smart, Kind.LocalSmart -> CarIcon.Playlists
+        Kind.Radio -> CarIcon.Radio
+        Kind.Mix, Kind.CustomMix -> CarIcon.Mixes
+        Kind.Genre -> CarIcon.Genres
+        Kind.Track, Kind.Similar -> CarIcon.Tracks
+    }
+
+    private fun Destination.icon() = when (this) {
+        Destination.Albums -> CarIcon.Albums
+        Destination.Artists -> CarIcon.Artists
+        Destination.Playlists -> CarIcon.Playlists
+        Destination.Favorites -> CarIcon.Favorites
+        Destination.Genres -> CarIcon.Genres
+        Destination.Tracks -> CarIcon.Tracks
+        Destination.Added, Destination.Home -> CarIcon.Recent
+        Destination.Downloads -> CarIcon.Downloads
+        Destination.Discover -> CarIcon.Discover
+        Destination.Queue -> CarIcon.Queue
+        Destination.Library, Destination.All -> CarIcon.Library
+    }
 
     // Record only the first page of a submitted TV search, never a selected collection or continuation.
     val searchHint: SearchHint? get() = when {
@@ -405,27 +462,29 @@ sealed class QuickMusic(val title: String) {
             val pin = pick.pin
             val subtitle = pin.detail.ifBlank { pin.label }
             val direct = pin.directTrack
+            val art = if (pick.art.parts.isEmpty() && pick.tracks.isNotEmpty()) CollectionArt.from(pick.tracks) else pick.art
             when {
-                direct != null -> QuickRow(pin.title, subtitle, selection = QuickSelection(listOf(direct), 0, null, null, downloaded), offerExplore = true)
+                direct != null -> QuickRow(pin.title, subtitle, selection = QuickSelection(listOf(direct), 0, null, null, downloaded),
+                    offerExplore = true, art = art)
                 includeSamples && !downloaded && pick.mix != null -> {
                     val rows = mixRows(pick.mix)
                     if (rows.isEmpty()) null else QuickRow(pin.title, pick.mix.summary, Group(pin.title, rows),
-                        homePin = pin.takeIf { it.id.isNotBlank() && it.title.isNotBlank() })
+                        homePin = pin.takeIf { it.id.isNotBlank() && it.title.isNotBlank() }, art = art)
                 }
-                pick.tracks.isNotEmpty() -> QuickRow(pin.title, subtitle, Songs(pin.title, pick.tracks, downloaded),
-                    homePin = pin.takeIf { !downloaded && it.id.isNotBlank() && it.title.isNotBlank() })
+                pick.tracks.isNotEmpty() -> QuickRow(pin.title, subtitle, Songs(pin.title, pick.tracks, downloaded, pin.kind),
+                    homePin = pin.takeIf { !downloaded && it.id.isNotBlank() && it.title.isNotBlank() }, art = art)
                 downloaded || pick.mix != null -> null
                 pin.catalogOnly && !includeSamples -> null
-                pin.kind == Kind.CatalogAlbum -> QuickRow(pin.title, subtitle, sample = pin.catalogAlbum, homePin = pin)
-                pin.kind == Kind.CatalogArtist -> QuickRow(pin.title, subtitle, artistMenu(requireNotNull(pin.catalogArtist)), homePin = pin)
-                else -> collection(pin, subtitle)
+                pin.kind == Kind.CatalogAlbum -> QuickRow(pin.title, subtitle, sample = pin.catalogAlbum, homePin = pin, art = art)
+                pin.kind == Kind.CatalogArtist -> QuickRow(pin.title, subtitle, artistMenu(requireNotNull(pin.catalogArtist)), homePin = pin, art = art)
+                else -> collection(pin, subtitle, art)
             }
         }
 
         fun fromPin(pin: Pin): QuickMusic = Browse(pin.title, BrowseSource(Destination.Library, detail = pin))
 
-        private fun collection(pin: Pin, subtitle: String) = QuickRow(pin.title, subtitle, fromPin(pin),
-            homePin = pin.takeIf { it.id.isNotBlank() && it.title.isNotBlank() }, offerExplore = true)
+        private fun collection(pin: Pin, subtitle: String, art: CollectionArt = CollectionArt()) = QuickRow(pin.title, subtitle, fromPin(pin),
+            homePin = pin.takeIf { it.id.isNotBlank() && it.title.isNotBlank() }, offerExplore = true, art = art)
 
         private fun weeklyRow(album: WeeklyAlbum, includeSamples: Boolean): QuickRow? {
             val detail = listOf(album.artist, album.heading, album.status).filter(String::isNotBlank).joinToString(" · ")
@@ -520,7 +579,7 @@ sealed class QuickMusic(val title: String) {
             when {
                 item.canPlay || item.canLookUp || item.album?.owned == true ->
                     QuickRow(item.title, if (item.canLookUp) "Find in library · " + item.subtitle else item.subtitle,
-                        Recommendation(item))
+                        Recommendation(item), art = CollectionArt(listOfNotNull(item.tile)))
                 interactive && item.artist != null -> QuickRow(item.title, item.subtitle, artistMenu(item.artist))
                 item.local != null -> collection(item.local, item.local.detail.ifBlank { item.local.label })
                 else -> null
@@ -956,7 +1015,7 @@ sealed class QuickMusic(val title: String) {
         val rows = when (this) {
             Library -> if (libraryLayout != null) remoteLibrary(libraryLayout, filters) else folders(buildList {
                 val home = homeRows(layout, filters, displays, includeFallback = false)
-                if (home.any { it.folder !== Pins }) add(Group("Home", home))
+                if (home.any { it.folder !== Pins }) add(Group("Home", home, CarIcon.Home))
                 add(Pins)
                 addAll(recent.map(::Shelf))
                 add(Discover)
@@ -1150,7 +1209,10 @@ sealed class QuickMusic(val title: String) {
                 val history = board.history ?: board.albumHistory
                 if (history != null) {
                     val choices = history.listens.filter { it.canResolve }
-                        .map { QuickRow(it.title, it.detail, Replay(it)) }
+                        .map { listen ->
+                            val key = listen.albumID?.let { "album:$it" } ?: listen.tile
+                            QuickRow(listen.title, listen.detail, Replay(listen), art = CollectionArt(listOfNotNull(key)))
+                        }
                     return QuickRead(window(choices, limit))
                 }
                 val tracks = board.songs(shelf)
