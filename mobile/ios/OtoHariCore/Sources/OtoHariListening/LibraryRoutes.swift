@@ -1419,41 +1419,61 @@ extension Library {
     }
 
     #if os(iOS)
+    // Keep the optional swipe callback out of SwiftUI's generic header and
+    // content builders. The player sheet can also exist with an empty queue.
+    private var phonePlayerMove: ((PlayerPane) -> Void)? {
+        guard player.current != nil else { return nil }
+        return { pane in self.playerPane(pane) }
+    }
+
+    private func immersivePlayerContent(_ activeLayout: LayoutTarget) -> some View {
+        LibraryContent { self.playerPanel(target: activeLayout) }
+            .background { playlistActionTarget }
+            .playerSwipe(.playing, enabled: player.current != nil, scroll: .bottom) { pane in self.playerPane(pane) }
+            .statusBarHidden()
+            .persistentSystemOverlays(.hidden)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Now Playing")
+            .accessibilityAction(.escape) { collapsePlayer() }
+            .accessibilityAction(named: Text("Back to music")) { collapsePlayer() }
+    }
+
+    private func phonePlayerHeader(_ grid: PlayerGrid) -> some View {
+        HStack {
+            Button(action: collapsePlayer) {
+                GridHeaderIcon(name: "chevron_down")
+            }.accessibilityLabel("Back to music")
+            Spacer()
+            if player.current != nil, grid.needsQueueShortcut {
+                Button { playerQueue = true } label: {
+                    GridHeaderIcon(name: "list_music")
+                }.accessibilityLabel(Text(language[.queue]))
+            }
+        }.buttonStyle(.plain).foregroundStyle(uiColors.text)
+    }
+
+    private func phonePlayerContent(_ activeLayout: LayoutTarget, portrait: Bool, grid: PlayerGrid) -> some View {
+        LibraryContent {
+            self.playerPanel(target: activeLayout, portrait: portrait, layout: grid)
+        }
+        .background { PlayerScreen(player: player) }
+        .background { playlistActionTarget }
+        .contextualPopoverOrSheet(item: $playerActions) { track in
+            playerActionSheet(track, target: activeLayout)
+        }
+    }
+
     @ViewBuilder func phoneExpandedPlayer(automaticLayout: LayoutTarget, activeLayout: LayoutTarget,
                                           grid: PlayerGrid, overlay: Bool) -> some View {
         // Presenting a child sheet must not replace or inset the immersive grid below it.
         if grid.immersive && player.current != nil {
-            LibraryContent { self.playerPanel(target: activeLayout) }
-                .background { playlistActionTarget }
-                .playerSwipe(.playing, enabled: player.current != nil, scroll: .bottom, move: playerPane)
-                .statusBarHidden()
-                .persistentSystemOverlays(.hidden)
-                .accessibilityElement(children: .contain)
-                .accessibilityLabel("Now Playing")
-                .accessibilityAction(.escape) { collapsePlayer() }
-                .accessibilityAction(named: Text("Back to music")) { collapsePlayer() }
+            immersivePlayerContent(activeLayout)
         } else {
-            PhoneGridFrame(grid: grid, overlay: overlay, move: player.current == nil ? nil : playerPane, header: {
-                HStack {
-                    Button(action: collapsePlayer) {
-                        GridHeaderIcon(name: "chevron_down")
-                    }.accessibilityLabel("Back to music")
-                    Spacer()
-                    if player.current != nil, grid.needsQueueShortcut {
-                        Button { playerQueue = true } label: {
-                            GridHeaderIcon(name: "list_music")
-                        }.accessibilityLabel(Text(language[.queue]))
-                    }
-                }.buttonStyle(.plain).foregroundStyle(uiColors.text)
+            let portrait = automaticLayout != .phoneLandscape && automaticLayout != .tv
+            PhoneGridFrame(grid: grid, overlay: overlay, move: phonePlayerMove, header: {
+                self.phonePlayerHeader(grid)
             }) {
-                LibraryContent {
-                    self.playerPanel(target: activeLayout, portrait: automaticLayout != .phoneLandscape && automaticLayout != .tv, layout: grid)
-                }
-                .background { PlayerScreen(player: player) }
-                .background { playlistActionTarget }
-                .contextualPopoverOrSheet(item: $playerActions) { track in
-                    playerActionSheet(track, target: activeLayout)
-                }
+                self.phonePlayerContent(activeLayout, portrait: portrait, grid: grid)
             }
         }
     }
