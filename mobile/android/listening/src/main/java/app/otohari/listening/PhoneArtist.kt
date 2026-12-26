@@ -81,6 +81,10 @@ internal class PhoneArtistPageState(
     var profileLoaded by mutableStateOf(false)
     var profileFailed by mutableStateOf(false)
     var hasHeader by mutableStateOf(false)
+    // The return animation only needs these values, never the track list or live callbacks.
+    var returnCount = 0
+    var returnShuffle = ShuffleControl.Start
+    val returnLove = mutableStateOf<ArtistLovePreview?>(null)
     var scrollToTopToken by mutableIntStateOf(0)
     var accountKey by mutableStateOf<String?>(null)
 }
@@ -158,16 +162,24 @@ internal fun ArtistHeroBackdrop(
     mbid: String?,
     topLeft: (@Composable BoxScope.() -> Unit)? = null,
     topRight: (@Composable BoxScope.() -> Unit)? = null,
+    returnPreview: Boolean = false,
     bottomContent: @Composable ColumnScope.() -> Unit
 ) {
     val store = LocalPortraits.current
     val tile = mbid?.let { "artist:$it" }
     val key = remember(store, artistPin, tile) { ArtistPortrait.key(store?.owner, artistPin, tile) }
     val revision = store?.revision(key)
-    var bitmap by remember(account, artistPin, mbid, key, revision) { mutableStateOf<Bitmap?>(null) }
+    // Both the swipe and the remounted page start with the same session-scoped artwork.
+    // Keep artist IDs separate from album IDs and invalidate any changed portrait override.
+    val previews = LocalPhoneMotion.current?.albumPreviews
+    val previewKey = artistPin?.let { "\u0000artist:$key:$revision:${it.id}" }
+    var bitmap by remember(account, artistPin, mbid, key, revision, previews) {
+        mutableStateOf(previewKey?.let { previews?.get(it) })
+    }
 
-    LaunchedEffect(account, artistPin, mbid, key, revision) {
-        bitmap = try {
+    LaunchedEffect(account, artistPin, mbid, key, revision, previews, returnPreview) {
+        if (returnPreview) return@LaunchedEffect
+        val decoded = try {
             val bytes = (if (key != null) store?.read(key) else null) ?: when {
                 account.offlineOnly -> account.cachedArtwork("", artistPin, tile)
                 artistPin != null -> account.artistImage(artistPin)
@@ -189,6 +201,10 @@ internal fun ArtistHeroBackdrop(
             throw e
         } catch (_: Exception) {
             null
+        }
+        if (decoded != null) {
+            bitmap = decoded
+            if (previewKey != null) previews?.put(previewKey, decoded)
         }
     }
 
@@ -337,10 +353,6 @@ internal fun PhoneArtistHeader(
     val effectiveSettings = titleCallbacks?.settings
 
     val profile = state.profile
-    val stats = remember(profile, count, artist.detail) {
-        artistLibraryStats(profile?.albumCount, profile?.trackCount, count.takeIf { it > 0 })
-            .ifBlank { profile?.summary.orEmpty().ifBlank { artist.detail } }
-    }
     val bio = profile?.biography.orEmpty()
     val tags = profile?.tags.orEmpty().joinToString(" · ")
     val info = listOf(profile?.summary.orEmpty().ifBlank { artist.detail }, bio, tags).filter { it.isNotBlank() }
@@ -427,8 +439,51 @@ internal fun PhoneArtistHeader(
         )
     }
 
+    SideEffect {
+        state.returnCount = count
+        state.returnShuffle = shuffleControl
+    }
+    LibraryArtistHero(
+        account, artist, state, count, shuffleControl, effectiveBack, { options = true },
+        shuffle, play, radio, expired, modifier = Modifier.bringIntoViewRequester(topBringIntoView)
+    )
+
+    if (section != ArtistSection.Songs) {
+        TextButton(onClick = { change(ArtistSection.Songs, LibraryRelease.All) }) { Text("Artist overview") }
+        if (section == ArtistSection.Albums) {
+            ArtistReleasePicker(source.release) { change(section, it) }
+            if (partial) {
+                Text("Some release types are missing. Look under Unknown.", color = muted)
+                Key("Refresh types") { change(section, source.release) }
+            }
+        } else Heading(section.label)
+    }
+}
+
+// Reuse the visible header without registering title callbacks, fetching the artist or querying favorites.
+@Composable
+internal fun ArtistReturnPreview(account: DroppedNeedle.Session, artist: Pin) {
+    val state = rememberArtistPageState(account, artist.id)
+    LibraryArtistHero(
+        account, artist, state, state.returnCount, state.returnShuffle,
+        back = {}, options = {}, shuffle = {}, play = {}, radio = {}, expired = {}, returnPreview = true
+    )
+}
+
+@Composable
+private fun LibraryArtistHero(
+    account: DroppedNeedle.Session, artist: Pin, state: PhoneArtistPageState, count: Int, shuffleControl: ShuffleControl,
+    back: (() -> Unit)?, options: () -> Unit, shuffle: () -> Unit, play: () -> Unit,
+    radio: (Pin) -> Unit, expired: () -> Unit, modifier: Modifier = Modifier, returnPreview: Boolean = false
+) {
+    val language = LocalLanguage.current.active
+    val profile = state.profile
+    val stats = remember(profile, count, artist.detail) {
+        artistLibraryStats(profile?.albumCount, profile?.trackCount, count.takeIf { it > 0 })
+            .ifBlank { profile?.summary.orEmpty().ifBlank { artist.detail } }
+    }
     Column(
-        Modifier.fillMaxWidth().bringIntoViewRequester(topBringIntoView),
+        modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         ArtistHeroBackdrop(
@@ -436,17 +491,19 @@ internal fun PhoneArtistHeader(
             name = artist.title,
             artistPin = artist,
             mbid = artist.seed?.artist ?: profile?.catalog?.id,
-            topLeft = effectiveBack?.let { onBack ->
+            returnPreview = returnPreview,
+            topLeft = back?.let { onBack ->
                 {
                     HeroFloatingButton(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, onBack)
                 }
             },
             topRight = {
-                HeroFloatingButton("More artist options", R.drawable.oh_ellipsis_vertical) { options = true }
+                HeroFloatingButton("More artist options", R.drawable.oh_ellipsis_vertical, options)
             }
         ) {
             Text(
                 artist.title,
+                modifier = Modifier.semantics { heading() },
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -491,22 +548,11 @@ internal fun PhoneArtistHeader(
                     AlbumIcon(language[InterfaceLabel.ArtistRadio], R.drawable.oh_radio) { radio(it) }
                 }
                 catalog?.let {
-                    LovedArtistButton(account, it, expired, compact = true)
+                    LovedArtistButton(account, it, expired, compact = true,
+                        lastLove = state.returnLove, returnPreview = returnPreview)
                 }
             }
         }
-
-    }
-
-    if (section != ArtistSection.Songs) {
-        TextButton(onClick = { change(ArtistSection.Songs, LibraryRelease.All) }) { Text("Artist overview") }
-        if (section == ArtistSection.Albums) {
-            ArtistReleasePicker(source.release) { change(section, it) }
-            if (partial) {
-                Text("Some release types are missing. Look under Unknown.", color = muted)
-                Key("Refresh types") { change(section, source.release) }
-            }
-        } else Heading(section.label)
     }
 }
 

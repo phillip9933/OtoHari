@@ -75,7 +75,8 @@ class PhoneArtistPageTest {
         server: JourneyServer,
         openedPins: MutableList<String> = mutableListOf(),
         playedTracks: MutableList<String> = mutableListOf(),
-        offline: Boolean = false
+        offline: Boolean = false,
+        returning: androidx.compose.runtime.State<Boolean>? = null
     ): Pair<DroppedNeedle.Session, LibraryPlayer> {
         val account = runBlocking { server.client("otohari").link("Phone") {} }
         if (offline) account.offlineOnly = true
@@ -92,6 +93,10 @@ class PhoneArtistPageTest {
                 CompositionLocalProvider(LocalLanguage provides InterfaceLanguage(AppLanguage.en, AppLanguage.en) {}) {
                     val personal = remember { mutableStateOf(ArtistSection.Favorites) }
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                        if (returning?.value == true) {
+                            DetailPreview(account, pin)
+                            return@Column
+                        }
                         ArtistTitle(pin, {}, {})
                         PhoneArtistHeader(
                             account = account,
@@ -130,6 +135,34 @@ class PhoneArtistPageTest {
             }
         }
         return account to library
+    }
+
+    @Test fun playerReturnKeepsTheArtistHeroAndDoesNotMountASecondArtistTitle() {
+        val returning = mutableStateOf(false)
+        mountArtistPage(startServer(), returning = returning)
+        val stats = "3 albums · 28 tracks in your library"
+        ui.waitUntilExactlyOneExists(hasText(stats), 5000)
+        val title = ui.onNode(hasText("Radiohead") and isHeading())
+        val loved = AppLanguage.en[InterfaceLabel.DiscoverLoved]
+        ui.waitUntilExactlyOneExists(hasContentDescription(loved), 5000)
+        val playBounds = ui.onNodeWithText("Play").fetchSemanticsNode().boundsInRoot
+        val menu = ui.onNodeWithContentDescription("More artist options")
+        val titleBounds = title.fetchSemanticsNode().boundsInRoot
+        val menuBounds = menu.fetchSemanticsNode().boundsInRoot
+
+        ui.runOnIdle { returning.value = true }
+        ui.onNodeWithText(stats).assertIsDisplayed()
+        assertEquals(titleBounds, title.fetchSemanticsNode().boundsInRoot)
+        assertEquals(menuBounds, menu.fetchSemanticsNode().boundsInRoot)
+        assertEquals(playBounds, ui.onNodeWithText("Play").fetchSemanticsNode().boundsInRoot)
+        ui.onNodeWithContentDescription(loved).assertIsDisplayed().assertIsNotEnabled()
+        ui.onNodeWithContentDescription("Back").assertIsDisplayed()
+        ui.onNodeWithText("In your library").assertDoesNotExist()
+
+        ui.runOnIdle { returning.value = false }
+        assertEquals(titleBounds, title.fetchSemanticsNode().boundsInRoot)
+        menu.performClick()
+        ui.onNodeWithText("Browse music").assertIsDisplayed()
     }
 
     @Test fun heroHeaderAndStackedDefaultLayoutRenderImmediately() {

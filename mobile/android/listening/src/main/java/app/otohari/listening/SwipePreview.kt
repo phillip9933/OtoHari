@@ -4,12 +4,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -173,7 +171,7 @@ private fun PreviewLine(account: DroppedNeedle.Session, pin: Pin) {
 }
 
 @Composable
-private fun DetailPreview(account: DroppedNeedle.Session, pin: Pin) {
+internal fun DetailPreview(account: DroppedNeedle.Session, pin: Pin) {
     if (pin.kind == Kind.Album) {
         val tracks = emptyList<Track>()
         val album = remember(pin.key) { AlbumDetails() }
@@ -187,12 +185,8 @@ private fun DetailPreview(account: DroppedNeedle.Session, pin: Pin) {
             }
         }
     } else {
-        ArtistTitle(pin, {}, {})
-        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Cover(account, "", Modifier.size(112.dp).clip(CircleShape), artist = pin)
-            Text(pin.detail, color = muted, maxLines = 4, overflow = TextOverflow.Ellipsis)
-        }
+        if (pin.kind == Kind.Artist) ArtistReturnPreview(account, pin)
+        else PreviewLine(account, pin)
     }
 }
 

@@ -36,8 +36,14 @@ private fun ConfirmPreference(decision: Decision?, cancel: () -> Unit, submit: (
         dismissButton = { Key(language[InterfaceLabel.Cancel], click = cancel) })
 }
 
+// Retain only the displayed heart for this artist, never the full list or a permission to edit.
+internal data class ArtistLovePreview(val id: String, val loved: Boolean)
+
 @Composable
-internal fun LovedArtistButton(account: DroppedNeedle.Session, artist: CatalogArtist, expired: () -> Unit, compact: Boolean = false) {
+internal fun LovedArtistButton(
+    account: DroppedNeedle.Session, artist: CatalogArtist, expired: () -> Unit, compact: Boolean = false,
+    lastLove: MutableState<ArtistLovePreview?>? = null, returnPreview: Boolean = false
+) {
     val language = LocalLanguage.current.active
     if (!artist.canLove) return
     key(account, artist.id) {
@@ -47,19 +53,32 @@ internal fun LovedArtistButton(account: DroppedNeedle.Session, artist: CatalogAr
         var message by remember { mutableStateOf("") }
         var reload by remember { mutableIntStateOf(0) }
         val scope = rememberCoroutineScope()
-        LaunchedEffect(reload) {
+        LaunchedEffect(reload, returnPreview) {
+            if (returnPreview) return@LaunchedEffect
             try {
                 val rows = account.lovedArtists()
                 ensureActive()
                 current = rows
+                if (lastLove != null) {
+                    val loved = rows[artist.id] != null
+                    lastLove.value = if (loved || !rows.full) ArtistLovePreview(artist.id, loved) else null
+                }
             } catch (e: CancellationException) { throw e }
             catch (_: SessionExpired) { expired() }
-            catch (_: Exception) { current = null }
+            catch (_: Exception) { current = null; lastLove?.value = null }
         }
         val list = current
         val previous = list?.get(artist.id)
         if (saving) Text("Saving…")
-        else if (list != null && (previous != null || !list.full)) {
+        else if (compact && (returnPreview || list == null)) {
+            lastLove?.value?.takeIf { it.id == artist.id }?.let { preview ->
+                SubpageCircleButton(
+                    language[if (preview.loved) InterfaceLabel.DiscoverLoved else InterfaceLabel.DiscoverLove],
+                    if (preview.loved) R.drawable.oh_heart_filled else R.drawable.oh_heart,
+                    active = preview.loved, enabled = false
+                ) {}
+            }
+        } else if (list != null && (previous != null || !list.full)) {
             val label = if (previous == null) language[InterfaceLabel.DiscoverLove] else language[InterfaceLabel.DiscoverLoved]
             val toggle = {
                 decision = if (previous == null) Decision(language[InterfaceLabel.DiscoverLove], artist.name + "\n\n" + language[InterfaceLabel.DiscoverLoveEffect]) {
@@ -77,6 +96,7 @@ internal fun LovedArtistButton(account: DroppedNeedle.Session, artist: CatalogAr
             decision = null
             if (saving) return@ConfirmPreference
             saving = true
+            lastLove?.value = null
             current = null
             message = ""
             scope.launch {
