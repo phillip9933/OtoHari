@@ -8,10 +8,10 @@ def playBuild = playOption == 'true'
 def playCode = providers.gradleProperty('otohari.playVersionCode')
 def playUpdate = playCode.isPresent()
 if (playUpdate && (!playBuild || !(playCode.get() ==~ /[1-9][0-9]{1,9}/) ||
-        playCode.get().toLong() <= 81 || playCode.get().toLong() > 2100000000L)) {
-    throw new GradleException('A versioned Play update needs otohari.play=true and an unused code above 81.')
+        playCode.get().toLong() <= 83 || playCode.get().toLong() > 2100000000L)) {
+    throw new GradleException('A versioned Play update needs otohari.play=true and an unused code above 83.')
 }
-def candidateVersion = '2.1.0-alpha.7'
+def candidateVersion = '2.1.0-beta.1'
 // The updater and its installer permission must never be bundled with the Play or preview APKs.
 def directOption = providers.gradleProperty('otohari.direct').getOrElse('false')
 if (!(directOption in ['true', 'false'])) throw new GradleException('otohari.direct must be true or false.')
@@ -59,7 +59,7 @@ android {
         manifestPlaceholders.phoneComponents = applicationId
         minSdk = 24
         targetSdk = rootProject.ext.targetSdkVersion
-        versionCode = 81
+        versionCode = 83
         versionName = candidateVersion
     }
     sourceSets {
@@ -91,7 +91,7 @@ android {
                 dimension = 'installation'
                 applicationId = 'app.droppedneedle.mobile'
                 manifestPlaceholders.phoneComponents = applicationId
-                versionCode = 81
+                versionCode = 83
                 versionName = candidateVersion
             }
         }
