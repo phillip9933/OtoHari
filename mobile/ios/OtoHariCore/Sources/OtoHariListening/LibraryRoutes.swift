@@ -1481,7 +1481,8 @@ extension Library {
     @ViewBuilder func phoneExpandedPlayerSheet(automaticLayout: LayoutTarget, activeLayout: LayoutTarget) -> some View {
         let grid = PlayerGrid.defaultGrid(for: activeLayout, grids: player.preferences.grids, bar: player.preferences.timeline)
         let inset = grid.immersive && player.current != nil ? CGFloat.zero : screenInset
-        let overlay = grid.overlayHeader && !inlineLyrics && playerVisual == .none
+        // Switching the content in the artwork tile must not reserve a new header row.
+        let overlay = grid.overlayHeader && !inlineLyrics
         phoneExpandedPlayer(automaticLayout: automaticLayout, activeLayout: activeLayout, grid: grid, overlay: overlay)
             .padding(overlay ? 0 : inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)

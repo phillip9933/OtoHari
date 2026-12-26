@@ -1,6 +1,6 @@
 import Foundation
 
-/// Client-side queue-shaping DJ modes inspired by Plexamp Guest DJs.
+/// Queue Mix choices. The raw values remain stable for existing queues, Shortcuts and watch commands.
 public enum GuestDJMode: String, CaseIterable, Codable, Identifiable, Sendable {
     case off
     case twofer
@@ -14,33 +14,24 @@ public enum GuestDJMode: String, CaseIterable, Codable, Identifiable, Sendable {
     public var title: String {
         switch self {
         case .off: return "Off"
-        case .twofer: return "DJ Twofer"
-        case .stretch: return "DJ Stretch"
-        case .deepCuts: return "DJ Deep Cuts"
-        case .artistMix: return "DJ Artist Journey"
-        case .offlineLocal: return "Offline Local DJ"
+        case .twofer: return "Artist Pairs"
+        case .stretch: return "Similar Sounds"
+        case .deepCuts: return "Overlooked Tracks"
+        case .artistMix: return "Related Artists"
+        case .offlineLocal: return "Offline Picks"
         }
     }
 
-    public var shortLabel: String {
-        switch self {
-        case .off: return "Off"
-        case .twofer: return "Twofer"
-        case .stretch: return "Stretch"
-        case .deepCuts: return "Deep Cuts"
-        case .artistMix: return "Artist Journey"
-        case .offlineLocal: return "Offline Local"
-        }
-    }
+    public var shortLabel: String { title }
 
     public var subtitle: String {
         switch self {
-        case .off: return "Play the queue as ordered."
-        case .twofer: return "Queues a second track by the same artist after each song."
-        case .stretch: return "Weaves 1–2 sonically similar tracks between queued songs."
-        case .deepCuts: return "Injects lesser-played or unrated tracks from the same artist or genre."
-        case .artistMix: return "Blends tracks from the current artist and closely related artists."
-        case .offlineLocal: return "Works 100% offline using downloaded and cached tracks."
+        case .off: return "Play your queue without adding songs."
+        case .twofer: return "Add another song by the same artist."
+        case .stretch: return "Add one or two songs with a similar sound."
+        case .deepCuts: return "Add a less-played or unrated song from this artist or genre."
+        case .artistMix: return "Add a song by this artist or a related artist."
+        case .offlineLocal: return "Add a song from your downloads or cache."
         }
     }
 

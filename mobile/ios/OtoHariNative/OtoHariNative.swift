@@ -193,16 +193,16 @@ enum OtoHariIntentMixModeAppEnum: String, AppEnum {
     case offlineLocal
     case off
 
-    static var typeDisplayRepresentation: TypeDisplayRepresentation { "Radio or Guest DJ Mode" }
+    static var typeDisplayRepresentation: TypeDisplayRepresentation { "Radio or Queue Mix" }
     static var caseDisplayRepresentations: [Self: DisplayRepresentation] {
         [
             .trackRadio: "Track Radio",
-            .twofer: "DJ Twofer",
-            .stretch: "DJ Stretch",
-            .deepCuts: "DJ Deep Cuts",
-            .artistMix: "DJ Artist Journey",
-            .offlineLocal: "Offline Local DJ",
-            .off: "Turn Off Guest DJ"
+            .twofer: "Artist Pairs",
+            .stretch: "Similar Sounds",
+            .deepCuts: "Overlooked Tracks",
+            .artistMix: "Related Artists",
+            .offlineLocal: "Offline Picks",
+            .off: "Off"
         ]
     }
 
@@ -302,8 +302,8 @@ struct PlayMusicOtoHariIntent: AppIntent {
 
 @available(iOS 16.0, *)
 struct StartRadioOrGuestDJIntent: AppIntent {
-    static var title: LocalizedStringResource = "Start Radio or Guest DJ"
-    static var description = IntentDescription("Start Track Radio or choose a Guest DJ mode in OtoHari.")
+    static var title: LocalizedStringResource = "Start Radio or Queue Mix"
+    static var description = IntentDescription("Start Track Radio or choose how Queue Mix adds songs in OtoHari.")
     static var openAppWhenRun: Bool = false
 
     @Parameter(title: "Mode", default: .trackRadio)

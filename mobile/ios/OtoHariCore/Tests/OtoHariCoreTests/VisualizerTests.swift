@@ -14,7 +14,7 @@ final class VisualizerTests: XCTestCase {
     func testLayoutButtonRestoresArtworkAndCyclesOnlyLiveStyles() {
         XCTAssertEqual(Visualizer.none.signal(last: .portableCD), .winampBars)
         XCTAssertEqual(Visualizer.deck.toggled(last: .radial, artwork: .none), .coronaHalo)
-        XCTAssertEqual(Visualizer.stereo.toggled(last: .history, artwork: .portableCD), .portableCD)
+        XCTAssertEqual(Visualizer.stereo.toggled(last: .history, artwork: .portableCD), .none)
         XCTAssertEqual(Visualizer.aurora.toggled(last: .mirror, artwork: .prism), .none)
         XCTAssertEqual(Visualizer.history.signal(last: .mirror), .spectrogram)
         let signals = Visualizer.activeSignals
@@ -24,6 +24,33 @@ final class VisualizerTests: XCTestCase {
         XCTAssertEqual(signals.map(\.nextSignal), Array(signals.dropFirst()) + [.winampBars])
         XCTAssertEqual(Visualizer.none.nextSignal, .winampBars)
         XCTAssertEqual(Visualizer.spectrum.nextSignal, .phosphorScope)
+    }
+
+    func testOnlySignalsCanOverrideLayoutArtwork() {
+        let playbackStyles = Set(Visualizer.activeSignals)
+        XCTAssertEqual(Visualizer.activeSignals.count, playbackStyles.count)
+        for mode in Visualizer.allCases {
+            let resolved = mode.playbackMode
+            XCTAssertTrue(resolved == .none || playbackStyles.contains(resolved))
+            if mode.audioReactive {
+                XCTAssertEqual(resolved, mode.upgraded)
+                XCTAssertEqual(mode.toggled(last: .phosphorScope), .none)
+            } else {
+                XCTAssertEqual(resolved, .none)
+                XCTAssertFalse(playbackStyles.contains(mode))
+                XCTAssertEqual(mode.toggled(last: .phosphorScope), .phosphorScope)
+            }
+        }
+        // Older global artwork selections never replace the tile, even after a toggle.
+        var artwork = GridArtwork()
+        artwork.style = "cassette"
+        artwork.cassette = "deck"
+        for deck in Visualizer.PickerGroup.artwork.styles {
+            XCTAssertEqual(Visualizer.restore(deck.rawValue).playbackMode, .none)
+            XCTAssertEqual(Visualizer.winampBars.toggled(last: .winampBars, artwork: deck), .none)
+        }
+        XCTAssertEqual(artwork.mode(nil), .deck)
+        XCTAssertTrue(playbackStyles.contains(.floatingDiscs3D))
     }
 
     func testLegacyVisualizersUpgradeAndRestoreCleanly() {

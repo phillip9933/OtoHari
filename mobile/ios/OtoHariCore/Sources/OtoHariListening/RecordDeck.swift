@@ -16,8 +16,8 @@ struct CoverDisplay: ViewModifier {
     var artwork: PlayerTile?
     var primary = false
     @AppStorage(Visualizer.preference) private var selected = Visualizer.none
-    private var layout: GridArtwork? { selected == .none ? artwork?.artwork : nil }
-    private var mode: Visualizer { layout?.mode(artwork?.playerFinish) ?? selected }
+    private var layout: GridArtwork? { selected.playbackMode == .none ? artwork?.artwork : nil }
+    private var mode: Visualizer { layout?.mode(artwork?.playerFinish) ?? selected.playbackMode }
     @AppStorage(RecordSpeed.preference) private var speedKey = RecordSpeed.normal.key
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced

@@ -347,6 +347,35 @@ final class ListeningJourney: XCTestCase {
         try tap("Back")
     }
 
+    private func checkPlayerVisualizer(_ more: XCUIElement, rail: XCUIElement) throws {
+        let before = rail.frame
+        more.tap()
+        try tap("Audio")
+        try tap("Playback visualizer")
+        try requireVisible(button("Classic peak-hold bars"), "live visual styles")
+        XCTAssertFalse(button("Turntable · Walnut").exists)
+        XCTAssertFalse(button("CD · Clear lid").exists)
+        XCTAssertFalse(button("Cassette · Original").exists)
+        try tap("Classic peak-hold bars")
+        // Use the paused fixture. Style changes should never start playback.
+        let surface = app.descendants(matching: .any)["playback-visualizer"].firstMatch
+        try requireVisible(surface, "configured visualizer on the artwork tile")
+        XCTAssertEqual(rail.frame.width, before.width, accuracy: 1)
+        XCTAssertEqual(rail.frame.minY, before.minY, accuracy: 1)
+        surface.press(forDuration: 0.8)
+        try tap("Phosphor oscilloscope")
+        try requireVisible(surface, "alternate style")
+        XCTAssertEqual(surface.label, "Phosphor oscilloscope")
+        surface.press(forDuration: 0.8)
+        try tap("Use layout or cover")
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: surface)
+        XCTAssertEqual(XCTWaiter.wait(for: [restored], timeout: 5), .completed)
+        try requireVisible(more, "back to artwork")
+        XCTAssertEqual(rail.frame.width, before.width, accuracy: 1)
+        XCTAssertEqual(rail.frame.minY, before.minY, accuracy: 1)
+        XCTAssertFalse(button("Pause").exists)
+    }
+
     private func checkPlayerAudio(_ more: XCUIElement) throws {
         let favorite = app.buttons["song-favorite"].firstMatch
         let stars = (1...5).map { button($0 == 1 ? "Rate 1 star" : "Rate \($0) stars") }
@@ -367,7 +396,7 @@ final class ListeningJourney: XCTestCase {
         XCTAssertTrue(button("Audio").isSelected)
         try tap("Back")
         try requireVisible(more, "return from audio settings to the paused player")
-        XCTAssertFalse(button("Mix & DJ").exists, "the dismissed player menu must stay closed")
+        XCTAssertFalse(button("Mix").exists, "the dismissed player menu must stay closed")
     }
 
     private func checkOfflineSwitch() throws {
@@ -1195,10 +1224,11 @@ final class ListeningJourney: XCTestCase {
         XCTAssertFalse(button("Sleep timer").exists, "Sleep timer should not be hardcoded in the Now Playing header")
         let more = app.buttons["player-more-actions"]
         try requireVisible(more, "Now Playing actions")
+        try checkPlayerVisualizer(more, rail: editedRail)
         more.tap()
         try checkPlayerAudio(more)
         more.tap()
-        try tap("Mix & DJ")
+        try tap("Mix")
         try tap("Track radio")
         try requireVisible(button("Start radio queue"), "radio preview available")
         try requireVisible(button("Radio mode"), "radio pattern picker")
@@ -1206,7 +1236,7 @@ final class ListeningJourney: XCTestCase {
         try tap("Back")
         try requireVisible(more, "back to the paused song")
         more.tap()
-        try tap("Mix & DJ")
+        try tap("Mix")
         try tap("Find similar tracks")
         let empty = app.staticTexts["No new library matches for this queue."]
         try requireVisible(empty, "both recommendations already in the queue")

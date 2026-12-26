@@ -50,6 +50,15 @@ struct PhonePlayerActions: View {
     }
 
     var body: some View {
+        if #available(iOS 16.4, *) {
+            // Keep a drag in the scrolling song list from first resizing this sheet.
+            content.presentationContentInteraction(.scrolls)
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 12) {
             // Compact track header
             HStack(spacing: 12) {
@@ -230,7 +239,7 @@ struct PhonePlayerActions: View {
         if session.offlineOnly && player.guestDJ.requiresNetwork {
             return "Offline mode · using downloaded tracks."
         }
-        return player.guestDJ.subtitle
+        return player.guestDJ.isActive ? player.guestDJ.subtitle : "Add songs between the tracks in your queue."
     }
 
     private var guestDJCard: some View {
@@ -240,7 +249,7 @@ struct PhonePlayerActions: View {
                     .frame(width: 18, height: 18)
                     .foregroundStyle(player.guestDJ.isActive ? colors.accent : colors.muted)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Guest DJ")
+                    Text("Queue Mix")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(colors.text)
                     Text(guestDJStatusLine)
@@ -318,7 +327,7 @@ struct PhonePlayerActions: View {
                         select(started ? .player : .dismiss)
                     }.padding(12)
                 } else {
-                    row("Track radio", icon: "radio", detail: "Sonic & Mood DJ") { select(.mix) }
+                    row("Track radio", icon: "radio", detail: "By sound or mood") { select(.mix) }
                 }
                 if current && player.allowsSuggestions {
                     row(language[.findSimilarTracks], icon: "list_plus") { select(.suggestions) }
@@ -361,12 +370,11 @@ struct PhonePlayerActions: View {
                 .padding(.horizontal, 12).padding(.vertical, 10)
             }
             card {
-                VStack(alignment: .leading, spacing: 12) {
-                    VisualChoices(open: { select(browsing ? .player : .dismiss) }, fullVisual: hasArtwork ? nil : { select(.visual($0)) })
-                    Divider().overlay(colors.line.opacity(0.6))
-                    ScreenSetting()
-                }
-                .padding(12)
+                VisualChoices(open: { select(browsing ? .player : .dismiss) }, menuRow: true,
+                              fullVisual: hasArtwork ? nil : { select(.visual($0)) })
+            }
+            card {
+                ScreenSetting().padding(12)
             }
         }
         card {

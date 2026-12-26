@@ -845,7 +845,7 @@ public final class PhoneWatchSessionBridge: NSObject, WatchCommandExecutor {
 
         case .setGuestDJ(let rawMode):
             guard let mode = GuestDJMode(rawValue: rawMode), let intentMix = Self.intentMixMode(for: mode) else {
-                outcome = WatchCommandOutcome(succeeded: false, message: "Unsupported Guest DJ mode.", snapshot: currentWatchSnapshot())
+                outcome = WatchCommandOutcome(succeeded: false, message: "This Queue Mix option is unavailable.", snapshot: currentWatchSnapshot())
                 break
             }
             let intentOutcome = await player.executeIntentCommand(.startRadioOrGuestDJ(mode: intentMix))

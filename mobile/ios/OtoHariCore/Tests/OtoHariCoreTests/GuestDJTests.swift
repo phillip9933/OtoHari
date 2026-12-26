@@ -4,6 +4,7 @@ import Foundation
 import FoundationNetworking
 #endif
 @testable import OtoHariCore
+import OtoHariPlayback
 
 private final class FailingOfflineTransport: @unchecked Sendable {
     private let lock = NSLock()
@@ -32,6 +33,19 @@ final class GuestDJTests: XCTestCase {
         if let recording { row["recording_mbid"] = recording }
         if !row.isEmpty { song.seed = RadioSeed(row) }
         return song
+    }
+
+    func testQueueMixLabelsKeepExistingCommandIDs() {
+        let titles = ["Off", "Artist Pairs", "Similar Sounds", "Overlooked Tracks", "Related Artists", "Offline Picks"]
+        XCTAssertEqual(GuestDJMode.allCases.map(\.title), titles)
+        XCTAssertEqual(GuestDJMode.allCases.map(\.shortLabel), titles)
+        XCTAssertEqual(GuestDJMode.allCases.map(\.rawValue), ["off", "twofer", "stretch", "deepCuts", "artistMix", "offlineLocal"])
+        XCTAssertEqual(CarPlayButtonKind.guestDJ(mode: .offlineLocal, active: true, enabled: true).accessibilityLabel,
+                       "Queue Mix, Offline Picks")
+        XCTAssertEqual(CarPlayButtonKind.guestDJ(mode: .offlineLocal, active: false, enabled: true).accessibilityLabel,
+                       "Start Queue Mix")
+        let languages: [AppLanguage] = [.en, .fr, .es, .de, .it, .ja]
+        XCTAssertEqual(languages.map { $0[.menuTabMix] }, ["Mix", "Mix", "Mezcla", "Mix", "Mix", "ミックス"])
     }
 
     func testModeMetadataAndCodableRoundTrip() throws {

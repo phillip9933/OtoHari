@@ -44,6 +44,9 @@ public enum Visualizer: String, CaseIterable, Sendable, Identifiable {
         }
     }
     public var audioReactive: Bool { self != .none && !turntable && !cassette && !disc }
+    // Playback can replace the artwork with a live signal. Decks belong to a
+    // saved artwork tile, even on devices with an old global deck preference.
+    public var playbackMode: Visualizer { audioReactive ? upgraded : .none }
     public static var activeSignals: [Visualizer] {
         allCases.filter { $0.audioReactive && !$0.isLegacy }
     }
@@ -219,9 +222,9 @@ public enum Visualizer: String, CaseIterable, Sendable, Identifiable {
         return .winampBars
     }
 
-    public func toggled(last: Visualizer, artwork: Visualizer) -> Visualizer {
-        if audioReactive { return artwork.audioReactive ? .none : artwork }
-        return signal(last: last)
+    public func toggled(last: Visualizer, artwork _: Visualizer = .none) -> Visualizer {
+        // Clearing an override always gives control back to the current layout.
+        audioReactive ? .none : signal(last: last)
     }
 
     public var nextSignal: Visualizer {

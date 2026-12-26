@@ -563,7 +563,7 @@ struct QueueView: View {
                     AppGlyph(name: player.guestDJ.glyph)
                         .frame(width: 16, height: 16)
                         .foregroundStyle(colors.accent)
-                    Text("Guest DJ · \(player.guestDJ.title)")
+                    Text("Queue Mix · \(player.guestDJ.title)")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(colors.text)
                         .lineLimit(1)
@@ -580,7 +580,7 @@ struct QueueView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text("Guest DJ"))
+            .accessibilityLabel(Text("Queue Mix"))
             .accessibilityValue(Text(player.guestDJ.title))
             Spacer(minLength: 4)
             Button {
@@ -593,7 +593,7 @@ struct QueueView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text("Turn off Guest DJ"))
+            .accessibilityLabel(Text("Turn off Queue Mix"))
         }
         .padding(.leading, 12)
         .padding(.trailing, 4)
@@ -604,14 +604,14 @@ struct QueueView: View {
         )
         #else
         HStack(spacing: 10) {
-            Label("Guest DJ · \(player.guestDJ.title)", systemImage: "music.note.list")
+            Label("Queue Mix · \(player.guestDJ.title)", systemImage: "music.note.list")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.tint)
                 .lineLimit(1)
             Spacer()
             Button("Change") { showingGuestDJ = true }
                 .font(.caption)
-                .confirmationDialog("Guest DJ", isPresented: $showingGuestDJ, titleVisibility: .visible) {
+                .confirmationDialog("Queue Mix", isPresented: $showingGuestDJ, titleVisibility: .visible) {
                     ForEach(GuestDJMode.allCases) { mode in
                         Button(mode == player.guestDJ ? "✓ \(mode.title)" : mode.title) {
                             player.setGuestDJ(mode)

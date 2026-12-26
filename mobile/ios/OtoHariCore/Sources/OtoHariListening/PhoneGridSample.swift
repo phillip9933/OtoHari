@@ -153,12 +153,13 @@ struct GridHeaderIcon: View {
 }
 
 struct GridCoverFade: ViewModifier {
+    var enabled = true
     @Environment(\.listeningColors) private var colors
 
     func body(content: Content) -> some View {
         content.overlay(LinearGradient(colors: [.clear, colors.canvas.opacity(0.95)],
                                        startPoint: UnitPoint(x: 0.5, y: 0.64), endPoint: .bottom)
-            .allowsHitTesting(false))
+            .opacity(enabled ? 1 : 0).allowsHitTesting(false))
             .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }

@@ -35,44 +35,44 @@ struct WatchGuestDJOption: Identifiable, Equatable {
     static let all: [WatchGuestDJOption] = [
         WatchGuestDJOption(
             id: "offlineLocal",
-            title: "Offline Mix",
+            title: "Offline Picks",
             subtitle: "Downloaded & cached tracks only",
             systemImage: "internaldrive"
         ),
         WatchGuestDJOption(
             id: "twofer",
-            title: "DJ Twofer",
-            subtitle: "Queues a second track by the artist",
+            title: "Artist Pairs",
+            subtitle: "Another song by this artist",
             systemImage: "repeat"
         ),
         WatchGuestDJOption(
             id: "stretch",
-            title: "DJ Stretch",
-            subtitle: "Sonically similar bridge tracks",
+            title: "Similar Sounds",
+            subtitle: "Songs with a similar sound",
             systemImage: "waveform"
         ),
         WatchGuestDJOption(
             id: "deepCuts",
-            title: "DJ Deep Cuts",
-            subtitle: "Lesser-played & unrated tracks",
+            title: "Overlooked Tracks",
+            subtitle: "Less-played or unrated songs",
             systemImage: "record.circle"
         ),
         WatchGuestDJOption(
             id: "artistMix",
-            title: "DJ Artist Journey",
-            subtitle: "Blends related artists",
+            title: "Related Artists",
+            subtitle: "This artist and similar artists",
             systemImage: "person.2"
         ),
         WatchGuestDJOption(
             id: "off",
-            title: "Guest DJ Off",
+            title: "Off",
             subtitle: "Play the queue as ordered",
             systemImage: "sliders.horizontal.3"
         )
     ]
 
     static func title(for mode: String) -> String {
-        all.first(where: { $0.id == mode })?.title ?? "Guest DJ"
+        all.first(where: { $0.id == mode })?.title ?? "Queue Mix"
     }
 }
 

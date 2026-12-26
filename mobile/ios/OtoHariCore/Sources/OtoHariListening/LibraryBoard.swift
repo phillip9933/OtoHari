@@ -1205,7 +1205,7 @@ private struct OfflineHomeSummaryCard: View {
             }
 
             if player.guestDJ == .offlineLocal {
-                Text("Offline Local DJ is active for your Up Next queue.")
+                Text("Offline Picks is adding songs to Up Next.")
                     .font(.subheadline)
                     .foregroundStyle(uiColors.accent)
             } else {
@@ -1231,7 +1231,7 @@ private struct OfflineHomeSummaryCard: View {
                     }
                 } label: {
                     Label(
-                        "Start Offline DJ",
+                        "Start Offline Picks",
                         systemImage: player.guestDJ == .offlineLocal ? "checkmark.circle.fill" : "hifispeaker"
                     )
                 }

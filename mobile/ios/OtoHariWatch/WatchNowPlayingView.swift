@@ -231,7 +231,7 @@ struct WatchNowPlayingView: View {
                     .foregroundStyle(snapshot.guestDJMode != "off" ? WatchTheme.accent : WatchTheme.text)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Radio and Guest DJ")
+            .accessibilityLabel("Radio and Queue Mix")
         }
     }
 
@@ -245,7 +245,7 @@ struct WatchNowPlayingView: View {
                 .font(.headline)
                 .foregroundStyle(WatchTheme.text)
 
-            Text(store.statusMessage ?? "Play music on your iPhone or start Offline Mix.")
+            Text(store.statusMessage ?? "Play music on your iPhone or start Offline Picks.")
                 .font(.caption2)
                 .foregroundStyle(WatchTheme.muted)
                 .multilineTextAlignment(.center)
@@ -341,7 +341,7 @@ private struct WatchQuickMixSheet: View {
                 }
             }
 
-            Section("Guest DJ") {
+            Section("Queue Mix") {
                 ForEach(WatchGuestDJOption.all) { option in
                     Button {
                         onSelectGuestDJ(option.id)

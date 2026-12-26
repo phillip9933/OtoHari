@@ -384,13 +384,13 @@ extension LibraryPlayer: OtoHariIntentExecutor {
             if djMode.requiresNetwork && offline {
                 return OtoHariIntentOutcome(
                     succeeded: false,
-                    message: "\(djMode.title) needs a server connection. Try Offline Local DJ instead."
+                    message: "Connect to your server to use \(djMode.title), or try Offline Picks."
                 )
             }
             setGuestDJ(djMode)
             return OtoHariIntentOutcome(
                 succeeded: true,
-                message: djMode == .off ? "Turned Guest DJ off." : "Guest DJ set to \(djMode.title)."
+                message: djMode == .off ? "Queue Mix is off." : "Queue Mix is set to \(djMode.title)."
             )
         }
         guard let track = current, let pin = track.pin.libraryRadio else {

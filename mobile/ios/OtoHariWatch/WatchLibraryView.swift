@@ -3,7 +3,7 @@ import SwiftUI
 import OtoHariPlayback
 #endif
 
-/// Quick mixes, Offline Local DJ, Track Radio, and WatchConnectivity status view.
+/// Quick mixes, Offline Picks, Track Radio, and WatchConnectivity status view.
 struct WatchLibraryView: View {
     @ObservedObject var store: WatchSessionStore
 
@@ -19,7 +19,7 @@ struct WatchLibraryView: View {
                         HStack {
                             Label {
                                 VStack(alignment: .leading, spacing: 1) {
-                                    Text("Offline Mix")
+                                    Text("Offline Picks")
                                         .font(.caption.weight(.semibold))
                                     Text("Cached & downloaded tracks")
                                         .font(.caption2)
@@ -64,7 +64,7 @@ struct WatchLibraryView: View {
                     )
                 }
 
-                Section("Guest DJ Modes") {
+                Section("Queue Mix") {
                     ForEach(WatchGuestDJOption.all) { option in
                         Button {
                             store.setGuestDJ(option.id)
@@ -119,7 +119,7 @@ struct WatchLibraryView: View {
             }
             .scrollContentBackground(.hidden)
             .background(WatchTheme.canvas.ignoresSafeArea())
-            .navigationTitle("Radio & DJ")
+            .navigationTitle("Radio & Queue Mix")
             #if os(watchOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

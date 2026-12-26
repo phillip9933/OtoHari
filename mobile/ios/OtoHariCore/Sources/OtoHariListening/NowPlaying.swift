@@ -55,7 +55,6 @@ struct NowPlaying: View {
     let soundMix: (Track) -> Void
     let fullVisual: (Visualizer) -> Void
     @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.spectrum
-    @AppStorage(Visualizer.artworkPreference) private var previousArtwork = Visualizer.none
     var feedbackRevision = 0
     @FocusState private var splitFocus: PlayerField?
     @State private var embeddedTransport = false
@@ -578,8 +577,8 @@ struct NowPlaying: View {
         case .clock: PlayerClock(tile: tile, active: phase == .active && !artworkOpen)
         case .artwork:
             #if os(iOS)
-            if tile.phoneCoverFade && visual == .none && !inlineLyrics {
-                artwork(track, onGrid: true, bleed: true).modifier(GridCoverFade())
+            if tile.phoneCoverFade && !inlineLyrics {
+                artwork(track, onGrid: true, bleed: true).modifier(GridCoverFade(enabled: !visual.audioReactive))
             } else { artwork(track, onGrid: true) }
             #else
             artwork(track, onGrid: true)
@@ -691,14 +690,14 @@ struct NowPlaying: View {
                 if grid?.item(.artwork) == nil {
                     fullVisual(visual.signal(last: lastSignal))
                 } else {
-                    let next = visual.toggled(last: lastSignal, artwork: previousArtwork)
-                    if visual.audioReactive { lastSignal = visual } else { previousArtwork = visual }
+                    let next = visual.toggled(last: lastSignal)
+                    if visual.audioReactive { lastSignal = visual.upgraded }
                     inlineLyrics = false
                     visual = next
                 }
             } label: { gridSymbol("waveform", tile: tile, primary: false) }
             .accessibilityLabel(language[.playbackVisual])
-            .accessibilityValue(Text(grid?.item(.artwork) == nil ? language[.fullScreen] : visual.label(language)))
+            .accessibilityValue(Text(grid?.item(.artwork) == nil ? language[.fullScreen] : visual.playbackMode.label(language)))
         default:
             metadata(track, field: tile.field) {
                 StyledDeckCaption(tile: tile, text: gridCaption(track, tile), hearth: grid?.item(.fireplace) != nil)

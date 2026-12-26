@@ -6,49 +6,35 @@ import OtoHariCore
 struct VisualChoices: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
-    @Environment(\.dynamicTypeSize) private var textSize
     var open: (() -> Void)? = nil
-    var phoneTools = false
+    var menuRow = false
     var fullVisual: ((Visualizer) -> Void)? = nil
     @State private var pendingSignal: Visualizer?
-    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.winampBars
-    @AppStorage(Visualizer.artworkPreference) private var previousArtwork = Visualizer.none
     @AppStorage(Visualizer.preference) private var mode = Visualizer.none
     @State private var selecting = false
-    @AppStorage(Visualizer.spinCDKey) private var spinCD = true
-    @State private var speeds = false
-    @State private var chosen = false
-    @AppStorage(RecordSpeed.preference) private var speedKey = RecordSpeed.normal.key
-    @AppStorage(VisualPalette.preference) private var palette = VisualPalette.auto
-    @AppStorage(VisualSpeed.preference) private var motionSpeed = VisualSpeed.normal
-    @FocusState private var focusedSpeed: String?
 
-    private var groups: [Visualizer.PickerGroup] {
-        fullVisual != nil ? [.vibes, .retro, .modern] : Visualizer.PickerGroup.allCases
-    }
-
-    private func styles(in group: Visualizer.PickerGroup) -> [Visualizer] {
-        group.styles.filter { fullVisual == nil || $0.audioReactive }
-    }
-
-    private func choose(_ style: Visualizer) {
-        if fullVisual != nil {
-            pendingSignal = style
-            lastSignal = style
-        } else {
-            if style.audioReactive {
-                if !mode.audioReactive { previousArtwork = mode }
-                lastSignal = style
-            } else if mode.audioReactive { lastSignal = mode.upgraded }
-            mode = style
-            chosen = true
-        }
-        selecting = false
-    }
+    private var value: String { fullVisual != nil ? language[.fullScreen] : mode.playbackMode.label(language) }
 
     var body: some View {
         Group {
-            if open != nil {
+            if menuRow {
+                Button { selecting = true } label: {
+                    HStack(spacing: 14) {
+                        AppGlyph(name: "audio_lines").frame(width: 20, height: 20).foregroundStyle(colors.accent)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(language[.playbackVisual]).foregroundStyle(colors.text)
+                            Text(value).font(.caption).foregroundStyle(colors.muted)
+                        }
+                        .multilineTextAlignment(.leading)
+                        Spacer(minLength: 8)
+                        AppGlyph(name: "chevron_right").frame(width: 18, height: 18).foregroundStyle(colors.muted)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else if open != nil {
                 Button { selecting = true } label: {
                     Label(language[.playbackVisual], systemImage: "waveform")
                 }
@@ -57,72 +43,58 @@ struct VisualChoices: View {
                 #endif
             } else {
                 Button { selecting = true } label: {
-                    if phoneTools {
-                        Label { Text(language[.playbackVisual]) } icon: {
-                            AppGlyph(name: "audio_lines").frame(width: 22, height: 22)
-                        }
-                        .labelStyle(.iconOnly).frame(width: 48, height: 48).contentShape(Rectangle())
-                    } else {
-                        Label(language[.playbackVisual], systemImage: "waveform")
-                            .labelStyle(.iconOnly).frame(minWidth: 36, minHeight: 44)
-                    }
+                    Label(language[.playbackVisual], systemImage: "waveform")
+                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
                 }
             }
         }
-        .accessibilityValue(Text(mode.upgraded.label(language)))
+        .accessibilityLabel(Text(language[.playbackVisual]))
+        .accessibilityValue(Text(value))
         .sheet(isPresented: $selecting, onDismiss: {
-            speeds = false
-            if let style = pendingSignal {
-                pendingSignal = nil
-                fullVisual?(style)
-            } else if chosen { chosen = false; open?() }
+            guard let style = pendingSignal else { return }
+            pendingSignal = nil
+            if let fullVisual { fullVisual(style) } else { open?() }
         }) {
-            sheetContent
-                .listeningSheetSurface()
-                #if os(iOS)
-                .presentationDragIndicator(.visible)
-                #else
-                .onExitCommand {
-                    if speeds { speeds = false } else { selecting = false }
-                }
-                #endif
+            VisualStylePicker(current: fullVisual == nil ? mode.playbackMode : nil,
+                              fullScreen: fullVisual != nil, selecting: $selecting) { pendingSignal = $0 }
         }
     }
+}
 
-    private var sheetContent: some View {
+/// The Audio menu and a long press on a live visual use the same style catalogue.
+/// Full-screen playback never changes the layout's artwork override.
+private struct VisualStylePicker: View {
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.dynamicTypeSize) private var textSize
+    @AppStorage(Visualizer.preference) private var mode = Visualizer.none
+    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.winampBars
+    @AppStorage(VisualPalette.preference) private var palette = VisualPalette.auto
+    @AppStorage(VisualSpeed.preference) private var motionSpeed = VisualSpeed.normal
+    let current: Visualizer?
+    let fullScreen: Bool
+    @Binding var selecting: Bool
+    let selected: (Visualizer) -> Void
+
+    private func choose(_ style: Visualizer) {
+        selecting = false
+        if style.audioReactive { lastSignal = style }
+        else if mode.audioReactive { lastSignal = mode.upgraded }
+        if !fullScreen { mode = style }
+        selected(style)
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: television ? 24 : 14) {
-            sheetHeader
-            if speeds {
-                speedPickerBody
-            } else {
-                pickerBody
-            }
-        }
-        .padding(television ? 60 : 20)
-    }
-
-    @ViewBuilder private var sheetHeader: some View {
-        if speeds {
-            #if os(iOS)
-            SubpageHeader(title: language[.visualSpeed], eyebrow: language[.playbackVisual],
-                          backLabel: language[.back]) { speeds = false }
-            #else
-            HStack {
-                Button(language[.back]) { speeds = false }
-                Text(language[.visualSpeed]).font(.headline)
-                Spacer()
-            }
-            #endif
-        } else {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(language[.playbackVisual])
                         .font(.title2.bold())
                         .foregroundStyle(colors.heading)
                         .accessibilityAddTraits(.isHeader)
-                    if fullVisual != nil {
+                    if fullScreen {
                         Text(language[.visualFull]).font(.caption).foregroundStyle(colors.muted)
-                    } else if mode != .none {
+                    } else if mode.audioReactive {
                         Text(language[.visualReplace]).font(.caption).foregroundStyle(colors.muted)
                     }
                 }
@@ -133,163 +105,58 @@ struct VisualChoices: View {
                 Button(language[.close]) { selecting = false }
                 #endif
             }
-        }
-    }
-
-    private var speedPickerBody: some View {
-        ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: television ? 16 : 8) {
-                    ForEach(RecordSpeed.choices, id: \.key) { speed in
-                        let active = speedKey == speed.key
-                        Button {
-                            speedKey = speed.key
-                            chosen = true
-                            selecting = false
-                        } label: {
-                            HStack(spacing: 12) {
-                                Text(speed.title)
-                                    .font(.body.weight(active ? .semibold : .regular))
-                                    .foregroundStyle(active ? colors.accent : colors.text)
-                                Spacer()
-                                if active {
-                                    Image(systemName: "checkmark")
-                                        .font(.subheadline.bold())
-                                        .foregroundStyle(colors.accent)
-                                }
-                            }
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: 48)
-                            .background {
-                                RoundedRectangle(cornerRadius: 12)
-                                    .fill(active ? colors.accent.opacity(0.14) : colors.surface)
-                            }
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 12)
-                                    .strokeBorder(active ? colors.accent : (colors.controlEdge ?? colors.line).opacity(0.45),
-                                                  lineWidth: active ? 1.5 : 1)
-                            }
-                            .contentShape(RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: television ? 26 : 18) {
+                    if !fullScreen && mode.audioReactive {
+                        Button { choose(.none) } label: {
+                            Label(language[.visualNone], systemImage: "photo")
                         }
-                        .id(speed.key)
-                        .focused($focusedSpeed, equals: speed.key)
-                        .accessibilityAddTraits(active ? .isSelected : [])
                         #if os(iOS)
-                        .buttonStyle(.plain)
-                        #else
-                        .buttonStyle(.card)
+                        .listeningSecondary()
                         #endif
                     }
-                }
-                .padding(.vertical, 4)
-            }
-            .task {
-                let key = RecordSpeed.restore(speedKey).key
-                proxy.scrollTo(key, anchor: .center)
-                await Task.yield()
-                if television && !Task.isCancelled { focusedSpeed = key }
-            }
-        }
-    }
-
-    private var pickerBody: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: television ? 26 : 18) {
-                if fullVisual == nil && (mode.disc || mode.turntable) {
-                    contextualControlsCard
-                }
-                paletteAndSpeedCard
-                let columns = Array(
-                    repeating: GridItem(.flexible(minimum: 0), spacing: television ? 18 : 10, alignment: .top),
-                    count: television ? 3 : (textSize.isAccessibilitySize ? 1 : 2)
-                )
-                ForEach(groups, id: \.self) { group in
-                    let items = styles(in: group)
-                    if !items.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(group.title)
-                                .font(.headline)
-                                .foregroundStyle(colors.heading)
-                                .accessibilityAddTraits(.isHeader)
-                            LazyVGrid(columns: columns, spacing: television ? 18 : 10) {
-                                ForEach(items, id: \.self) { style in
-                                    let active = fullVisual == nil && mode.upgraded == style
-                                    VisualChoiceCard(style: style, label: style.label(language), palette: palette, active: active) {
-                                        choose(style)
-                                    }
-                                }
+                    #if os(iOS)
+                    DisclosureGroup(language[.visualOptions]) {
+                        paletteAndSpeedCard
+                    }.font(.subheadline.weight(.semibold)).tint(colors.accent)
+                    #else
+                    paletteAndSpeedCard
+                    #endif
+                    let columns = Array(
+                        repeating: GridItem(.flexible(minimum: 0), spacing: television ? 18 : 10, alignment: .top),
+                        count: television ? 3 : (textSize.isAccessibilitySize ? 1 : 2)
+                    )
+                    LazyVGrid(columns: columns, spacing: television ? 18 : 10) {
+                        ForEach(Visualizer.activeSignals) { style in
+                            VisualChoiceCard(style: style, label: style.label(language), palette: palette, active: current == style) {
+                                choose(style)
                             }
                         }
                     }
                 }
-            }
-            .padding(.bottom, 12)
-        }
-    }
-
-    private var contextualControlsCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if mode.disc {
-                Toggle(isOn: $spinCD) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(language[.visualSpin])
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(colors.text)
-                        Text(mode.label(language))
-                            .font(.caption)
-                            .foregroundStyle(colors.muted)
-                    }
-                }
-                #if os(iOS)
-                .toggleStyle(PhoneSwitchStyle())
-                #endif
-                .frame(minHeight: 44)
-            }
-            if mode.turntable {
-                Button { speeds = true } label: {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(language[.visualSpeed])
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(colors.text)
-                            Text(RecordSpeed.restore(speedKey).title)
-                                .font(.caption)
-                                .foregroundStyle(colors.accent)
-                        }
-                        Spacer(minLength: 8)
-                        AppGlyph(name: "chevron_right")
-                            .frame(width: 18, height: 18)
-                            .foregroundStyle(colors.muted)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                #if os(iOS)
-                .buttonStyle(.plain)
-                #else
-                .buttonStyle(.card)
-                #endif
+                .padding(.bottom, 12)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14)
-                .strokeBorder((colors.controlEdge ?? colors.line).opacity(0.48), lineWidth: 1)
-        }
+        .padding(television ? 60 : 20)
+        .listeningSheetSurface()
+        #if os(iOS)
+        .presentationDragIndicator(.visible)
+        #else
+        .onExitCommand { selecting = false }
+        #endif
     }
 
     private var paletteAndSpeedCard: some View {
         VStack(alignment: .leading, spacing: television ? 14 : 10) {
-            Text("Palette & Speed")
+            #if os(tvOS)
+            Text(language[.visualOptions])
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(colors.heading)
                 .accessibilityAddTraits(.isHeader)
+            #endif
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Color palette")
+                Text(language[.visualPaletteName])
                     .font(.caption.weight(.medium))
                     .foregroundStyle(colors.muted)
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -305,7 +172,7 @@ struct VisualChoices: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("Motion speed")
+                Text(language[.visualMotionSpeed])
                     .font(.caption.weight(.medium))
                     .foregroundStyle(colors.muted)
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -397,18 +264,10 @@ private struct VisualChoiceCard: View {
                                 .padding(6)
                         }
                     }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(label)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(active ? colors.accent : colors.text)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Text(style.tagline)
-                        .font(.caption)
-                        .foregroundStyle(colors.muted)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(label)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(active ? colors.accent : colors.text)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(10)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -425,7 +284,7 @@ private struct VisualChoiceCard: View {
         .buttonStyle(.card)
         #endif
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(Text(label + ", " + style.tagline))
+        .accessibilityLabel(Text(label))
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
@@ -685,14 +544,13 @@ struct FullVisual: View {
             VStack {
                 ZStack {
                     Color.black
-                    if player.rendering && !player.failed {
-                        PlayerVisual(player: player, overrideMode: style)
-                    } else if let track = player.current {
+                    if (!player.rendering || player.failed), let track = player.current {
                         GeometryReader { bounds in
                             AlbumThumbnail(session: session, id: track.artworkKey,
                                            side: min(bounds.size.width, bounds.size.height), currentPlayer: player)
                         }
                     }
+                    PlayerVisual(player: player, overrideMode: style, change: change)
                 }.aspectRatio(1, contentMode: .fit)
                 if let track = player.current {
                     Text(track.title).font(.title3.bold()).lineLimit(1)
@@ -706,8 +564,13 @@ struct FullVisual: View {
                     let next = style.nextSignal
                     lastSignal = next
                     change(next)
-                } label: { Label(style.upgraded.label(language), systemImage: "chevron.right") }
-                .accessibilityHint(language[.visualNext])
+                } label: {
+                    Label(language[.visualNext], systemImage: "chevron.right")
+                        #if os(iOS)
+                        .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                        #endif
+                }
+                .accessibilityValue(Text(style.upgraded.label(language)))
                 Spacer()
                 Button(action: player.toggle) {
                     Label(player.playing ? language[.pause] : language[.play],
@@ -807,10 +670,14 @@ struct PlayerVisual: View {
     @Environment(\.listeningColors) private var colors
     @ObservedObject var player: LibraryPlayer
     var overrideMode: Visualizer? = nil
+    var change: ((Visualizer) -> Void)? = nil
+    #if os(iOS)
+    @State private var selecting = false
+    #endif
     @AppStorage(Visualizer.preference) private var selected = Visualizer.none
     @AppStorage(VisualPalette.preference) private var palette = VisualPalette.auto
     @AppStorage(VisualSpeed.preference) private var speed = VisualSpeed.normal
-    private var mode: Visualizer { (overrideMode ?? selected).upgraded }
+    private var mode: Visualizer { (overrideMode ?? selected).playbackMode }
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var strokes = [LightPath]()
@@ -818,34 +685,51 @@ struct PlayerVisual: View {
     @State private var unavailable = false
 
     var body: some View {
-        if mode.audioReactive && phase == .active && player.rendering && !player.failed {
+        if mode.audioReactive && phase == .active {
+            let label = player.rendering && unavailable ? language[.visualMissing] : mode.label(language)
             ZStack {
-                if unavailable {
-                    Text(language[.visualMissing]).font(.caption)
-                        .padding(8).background(.black.opacity(0.8), in: Capsule())
-                } else if mode.usesLiveCanvas {
-                    TimelineView(.animation(minimumInterval: reduced ? 0.5 : 1.0 / 60.0, paused: unavailable)) { timeline in
-                        LiveVisualizerCanvas(mode: mode, buffer: liveBuffer, date: timeline.date,
-                                             accent: colors.accent, palette: palette, speed: speed, reduced: reduced)
-                    }
-                    Text(mode.label(language)).font(.caption).foregroundStyle(.white.opacity(0.85))
-                        .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 12)
-                } else {
-                    Color(red: 0.028, green: 0.044, blue: 0.082)
-                    LightCanvas(strokes: strokes, palette: palette)
-                    if mode == .stereo {
-                        GeometryReader { bounds in
-                            Text("L").position(x: bounds.size.width * 0.085, y: bounds.size.height * 0.395)
-                            Text("R").position(x: bounds.size.width * 0.085, y: bounds.size.height * 0.605)
-                        }.font(.caption.monospaced())
-                    }
-                    Text(mode.label(language)).font(.caption).foregroundStyle(.white.opacity(0.85))
-                        .frame(maxHeight: .infinity, alignment: .bottom).padding(.bottom, 12)
+                // Preserve the touch surface when paused, while releasing the audio observer.
+                Color.clear
+                if player.rendering && !player.failed {
+                    canvas.task(id: mode) { await observe() }
                 }
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(unavailable ? language[.visualMissing] : mode.label(language)))
-            .task(id: mode) { await observe() }
+            .accessibilityLabel(Text(label))
+            #if os(iOS)
+            .contentShape(Rectangle())
+            .onLongPressGesture { selecting = true }
+            .accessibilityIdentifier("playback-visualizer")
+            .accessibilityAction(named: Text(language[.playbackVisual])) { selecting = true }
+            .contextualPopoverOrSheet(isPresented: $selecting) {
+                VisualStylePicker(current: mode, fullScreen: overrideMode != nil, selecting: $selecting) { style in
+                    change?(style)
+                }
+            }
+            #endif
+        }
+    }
+
+    private var canvas: some View {
+        ZStack {
+            if unavailable {
+                Text(language[.visualMissing]).font(.caption)
+                    .padding(8).background(.black.opacity(0.8), in: Capsule())
+            } else if mode.usesLiveCanvas {
+                TimelineView(.animation(minimumInterval: reduced ? 0.5 : 1.0 / 60.0, paused: unavailable)) { timeline in
+                    LiveVisualizerCanvas(mode: mode, buffer: liveBuffer, date: timeline.date,
+                                         accent: colors.accent, palette: palette, speed: speed, reduced: reduced)
+                }
+            } else {
+                Color(red: 0.028, green: 0.044, blue: 0.082)
+                LightCanvas(strokes: strokes, palette: palette)
+                if mode == .stereo {
+                    GeometryReader { bounds in
+                        Text("L").position(x: bounds.size.width * 0.085, y: bounds.size.height * 0.395)
+                        Text("R").position(x: bounds.size.width * 0.085, y: bounds.size.height * 0.605)
+                    }.font(.caption.monospaced())
+                }
+            }
         }
     }
 

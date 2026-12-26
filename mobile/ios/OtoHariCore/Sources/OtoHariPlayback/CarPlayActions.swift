@@ -34,7 +34,7 @@ public enum CarPlayButtonKind: Equatable, Sendable {
         case .trackRadio(let active, _):
             return active ? "Track Radio active" : "Start Track Radio"
         case .guestDJ(let mode, let active, _):
-            return active ? "Guest DJ: \(mode.shortLabel)" : "Start Guest DJ"
+            return active ? "Queue Mix, \(mode.shortLabel)" : "Start Queue Mix"
         case .rating(let stars, _):
             return CarPlayRatingOption.buttonLabel(for: stars)
         case .speed:

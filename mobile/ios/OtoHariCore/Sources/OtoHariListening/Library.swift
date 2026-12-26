@@ -372,7 +372,6 @@ struct Library: View {
     @State var queueFromArtwork = false
     @State var lyrics = false
     @State var inlineLyrics = false
-    @AppStorage(Visualizer.preference) var playerVisual = Visualizer.none
     @State var requests = false
     @State var downloadDraft: DownloadPolicy?
     @State var editions = false
