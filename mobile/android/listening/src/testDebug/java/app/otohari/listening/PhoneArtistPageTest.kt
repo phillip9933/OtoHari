@@ -184,7 +184,10 @@ class PhoneArtistPageTest {
         ui.onAllNodesWithText("Full discography").onFirst().performScrollTo().performClick()
 
         ui.waitUntilExactlyOneExists(hasText("In Rainbows"), 5000)
-        ui.onNodeWithText("In library").performScrollTo().assertIsDisplayed()
+        // The shortcut itself must reveal releases, not just the section heading.
+        ui.waitForIdle()
+        ui.onNode(hasText("Full discography") and isHeading()).assertIsDisplayed()
+        ui.onNodeWithText("In library").assertIsDisplayed()
         ui.onNodeWithContentDescription("Play OK Computer").assertIsDisplayed()
         ui.onNodeWithText("2007").performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("Request album In Rainbows").assertIsDisplayed()

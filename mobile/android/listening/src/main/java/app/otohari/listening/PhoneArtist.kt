@@ -28,11 +28,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -630,9 +632,13 @@ internal fun PhoneArtistOverview(
     }
 
     val discographyVisible = !state.libraryOnly && state.layout.isVisible(ArtistWidget.FullDiscography)
+    val window = LocalWindowInfo.current
     LaunchedEffect(state.scrollToDiscographyToken, discographyVisible) {
         if (state.scrollToDiscographyToken > 0 && discographyVisible) {
-            discographyBringIntoView.bringIntoView()
+            // Request a viewport starting at the heading. Requesting only the
+            // heading leaves the first release hidden behind the mini-player.
+            val height = window.containerSize.height.coerceAtLeast(1).toFloat()
+            discographyBringIntoView.bringIntoView(Rect(0f, 0f, 1f, height))
         }
     }
 
