@@ -5,7 +5,10 @@ apply plugin: 'org.jetbrains.kotlin.plugin.compose'
 android {
     namespace = 'app.otohari.listening'
     compileSdk = rootProject.ext.compileSdkVersion
-    defaultConfig { minSdk = 24 }
+    defaultConfig {
+        minSdk = 24
+        consumerProguardFiles 'consumer-rules.pro'
+    }
     buildFeatures { compose = true }
     testOptions { unitTests.includeAndroidResources = true }
     // Reuse the shipping decoder's synthetic samples only on the host test classpath.

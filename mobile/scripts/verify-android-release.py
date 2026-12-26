@@ -64,6 +64,9 @@ def inspect(apk, play, mapping):
     app = "app.droppedneedle.mobile."
     decoder = "androidx.media3.decoder.ffmpeg."
     required = {
+        # The 2.1 alpha 2 optimizer merged this composable into a playback class,
+        # which ART rejected on signed-in cold starts. Check the shipped DEX.
+        "app.otohari.listening.WeeklyPicksKt": {"WeeklyPicks"},
         app + "GoogleCastOptions": {"<init>"},
         decoder + "FfmpegLibrary": {"ffmpegGetVersion", "ffmpegHasDecoder", "ffmpegGetInputBufferPaddingSize"},
         decoder + "FfmpegAudioDecoder": {"growOutputBuffer", "ffmpegInitialize", "ffmpegDecode",
