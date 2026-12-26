@@ -231,10 +231,12 @@ struct PlaybackSettings: View {
 
     // The directory remains visible underneath an interactive pop. Only the
     // pushed route renders a category, and both views share the same pop policy
-    // because SwiftUI can refresh either one while the sheet is open.
-    private var canSwipeBack: Bool {
-        !navPath.isEmpty && !confirm && !profile && !access && !listening
+    // because SwiftUI can refresh either one during navigation.
+    private var navigationAvailable: Bool {
+        !confirm && !profile && !access && !listening
     }
+
+    private var canSwipeBack: Bool { !navPath.isEmpty && navigationAvailable }
 
     private var directory: some View {
         PhoneSettingsDirectory(session: session, player: player, query: $query, tab: $settingsTab,
@@ -252,6 +254,7 @@ struct PlaybackSettings: View {
                 .padding(.top, 12)
                 .background(settingsColors.canvas.ignoresSafeArea())
                 .toolbar(.hidden, for: .navigationBar)
+                .settingsEdgeBack(enabled: swipeBack && navPath.isEmpty && navigationAvailable, root: true, back: back)
                 .interactivePop(enabled: canSwipeBack)
                 .navigationDestination(for: SettingsRoute.self) { route in
                     Group {
@@ -282,6 +285,13 @@ struct PlaybackSettings: View {
                     .padding(.top, 12)
                     .background(settingsColors.canvas.ignoresSafeArea())
                     .toolbar(.hidden, for: .navigationBar)
+                    .settingsEdgeBack(enabled: swipeBack && canSwipeBack && navPath.last == route) {
+                        guard canSwipeBack, navPath.last == route else { return }
+                        switch route {
+                        case .category: popCategory()
+                        case .topic: popTopic()
+                        }
+                    }
                     .interactivePop(enabled: canSwipeBack)
                 }
         }

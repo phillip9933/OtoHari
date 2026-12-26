@@ -553,8 +553,8 @@ struct Library: View {
             .sheet(isPresented: Binding(get: { quickQueue && !expanded }, set: { if !$0 { quickQueue = false } })) {
                 phoneQueueSheet(fromPlayer: false, activeLayout: activeLayout)
             }
-            .sheet(isPresented: Binding(get: { settings && !expanded }, set: { if !$0 { closeSettings() } })) {
-                phoneSettingsSheet(automaticLayout: automaticLayout)
+            .settingsPage(presented: settings && !expanded) {
+                phoneSettings(automaticLayout: automaticLayout)
             }
             .sheet(item: Binding(get: { !expanded && !quickQueue ? actions : nil }, set: { if $0 == nil { actions = nil } })) { track in
                 phoneTrackActionsSheet(track, target: activeLayout)

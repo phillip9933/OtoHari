@@ -112,8 +112,19 @@ private final class SlideState: ObservableObject {
             guard let self, !Task.isCancelled, self.drag?.owner == owner else { return }
             let action = self.pendingMove
             self.settling = nil
-            self.reset()
-            action?()
+            if drag.source == .settings, let action {
+                // The drag has moved Settings offscreen. Removing it must not
+                // play the Back button's transition a second time.
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    self.reset()
+                    action()
+                }
+            } else {
+                self.reset()
+                action?()
+            }
         }
     }
 }
@@ -181,6 +192,35 @@ struct PhoneSlideLayers<Preview: View>: ViewModifier {
     }
 }
 
+// Present Settings above the whole library (including the iPad rail) or
+// player. Keep the previous view mounted as the edge swipe reveals it.
+private struct PhoneSettingsPage<Page: View>: ViewModifier {
+    let presented: Bool
+    @ViewBuilder let page: () -> Page
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.phoneAppearance) private var appearance
+
+    func body(content: Content) -> some View {
+        let duration = appearance.motion.duration
+        content
+            .disabled(presented)
+            .allowsHitTesting(!presented)
+            .accessibilityHidden(presented)
+            .overlay {
+                ZStack {
+                    if presented {
+                        page()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .modifier(PhoneSlideLayers(route: "settings", revealsUnderlay: true) { _, _ in EmptyView() })
+                            .transition(.move(edge: .trailing))
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .animation(reduced || duration == 0 ? nil : .easeInOut(duration: duration), value: presented)
+            }
+    }
+}
+
 // UIKit-backed pan recognizer that cancels child Button touches as soon as a directional
 // swipe begins, preventing Settings/detail swipes from firing accidental row clicks.
 @MainActor
@@ -199,6 +239,16 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
     private var owner = UUID()
     private var origin: SwipeOrigin?
     private var direction: Int?
+
+    // Only the Settings sheet follows the interface's leading edge. Track and
+    // section swipes keep their existing physical directions.
+    private var mirrorSettings: Bool {
+        source == .settings && effectiveUserInterfaceLayoutDirection == .rightToLeft
+    }
+
+    private func horizontal(_ value: CGFloat) -> Double {
+        mirrorSettings ? -Double(value) : Double(value)
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -242,6 +292,21 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
         return best
     }
 
+    private var settingsNavigation: UINavigationController? {
+        guard source == .settings, let controller = hostView?.next as? UIViewController else { return nil }
+        return controller.navigationController
+    }
+
+    // Prefer the native interactive pop. If UIKit rejects the start,
+    // the same leading-edge swipe as the directory can take one step back.
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRequireFailureOf otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard let nav = settingsNavigation else { return false }
+        return otherGestureRecognizer === nav.interactivePopGestureRecognizer
+    }
+
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard enabled, let pan = gestureRecognizer as? UIPanGestureRecognizer,
               let host = hostView, window != nil else { return false }
@@ -249,6 +314,11 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
         let displacement = pan.translation(in: self)
         let localStart = CGPoint(x: point.x - displacement.x, y: point.y - displacement.y)
         guard bounds.contains(localStart) else { return false }
+        if source == .settings {
+            guard settingsNavigation?.transitionCoordinator == nil,
+                  SwipeOrigin.leadingEdge(x: Double(localStart.x), width: Double(bounds.width),
+                                          rtl: mirrorSettings) else { return false }
+        }
         let globalStart = convert(localStart, to: nil)
         // A section pan can coexist with a vertical SwiftUI scroll. Never
         // take a horizontal gesture away from an embedded picker, text field, or horizontal carousel.
@@ -265,8 +335,8 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
         if reserved.contains(where: { $0.contains(globalStart) }) { return false }
         let vel = pan.velocity(in: host)
         let trans = pan.translation(in: host)
-        let (dx, dy) = SwipeOrigin.vector(x: Double(trans.x), y: Double(trans.y),
-                                         vx: Double(vel.x), vy: Double(vel.y))
+        let (dx, dy) = SwipeOrigin.vector(x: horizontal(trans.x), y: Double(trans.y),
+                                         vx: horizontal(vel.x), vy: Double(vel.y))
         guard let step = source.step(dx: dx, dy: dy), scroll.allows(step) else { return false }
         return true
     }
@@ -286,6 +356,7 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
         guard let host = hostView else { return }
         let trans = pan.translation(in: host)
         let vel = pan.velocity(in: host)
+        let delta = CGSize(width: mirrorSettings ? -trans.x : trans.x, height: trans.y)
         switch pan.state {
         case .began:
             if slide?.interruptPage(source) == true {
@@ -294,27 +365,27 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
             }
             owner = UUID()
             origin = source
-            let (dx, dy) = SwipeOrigin.vector(x: Double(trans.x), y: Double(trans.y),
-                                             vx: Double(vel.x), vy: Double(vel.y))
+            let (dx, dy) = SwipeOrigin.vector(x: horizontal(trans.x), y: Double(trans.y),
+                                             vx: horizontal(vel.x), vy: Double(vel.y))
             guard enabled, let step = source.step(dx: dx, dy: dy), scroll.allows(step) else {
                 direction = nil
                 return
             }
             direction = step
             if duration > 0 {
-                slide?.update(owner, source: source, step: step, delta: CGSize(width: trans.x, height: trans.y))
+                slide?.update(owner, source: source, step: step, delta: delta)
             }
         case .changed:
             guard enabled, duration > 0, let direction, source.accepts(origin, step: direction) else { return }
-            slide?.update(owner, source: source, step: direction, delta: CGSize(width: trans.x, height: trans.y))
+            slide?.update(owner, source: source, step: direction, delta: delta)
         case .ended:
             defer { direction = nil; origin = nil }
             guard enabled, let direction, source.accepts(origin, step: direction) else {
                 slide?.finish(owner, duration: duration)
                 return
             }
-            let velocity = source.vertical ? Double(vel.y) : Double(vel.x)
-            let commit = source.commits(direction, dx: Double(trans.x), dy: Double(trans.y), velocity: velocity)
+            let velocity = source.vertical ? Double(vel.y) : horizontal(vel.x)
+            let commit = source.commits(direction, dx: horizontal(trans.x), dy: Double(trans.y), velocity: velocity)
             if let slide, slide.drag != nil {
                 slide.finish(owner, duration: duration, commit: commit ? { self.move(direction) } : nil)
             } else if commit {
@@ -372,6 +443,7 @@ private struct PhoneDrag: ViewModifier {
     let source: SwipeOrigin
     let enabled: Bool
     var scroll: PlayerScroll = .fits
+    var followsSettingsRoot = false
     let move: (Int) -> Void
     @Environment(\.routeSlide) private var routeSlide
     @Environment(\.pageSlide) private var pageSlide
@@ -384,6 +456,7 @@ private struct PhoneDrag: ViewModifier {
     private var slide: SlideState? {
         if case .page = source { return pageSlide }
         if case .player = source { return nil }
+        if source == .settings && !followsSettingsRoot { return nil }
         return routeSlide
     }
 
@@ -675,6 +748,14 @@ extension View {
     func sectionSwipe(_ page: SwipePage?, move: @escaping (Int) -> Void) -> some View {
         modifier(PhoneDrag(source: .section(page ?? SwipePage(id: "", label: "", previous: false, next: false)),
                            enabled: page != nil, move: move))
+    }
+
+    func settingsPage<Page: View>(presented: Bool, @ViewBuilder page: @escaping () -> Page) -> some View {
+        modifier(PhoneSettingsPage(presented: presented, page: page))
+    }
+
+    func settingsEdgeBack(enabled: Bool, root: Bool = false, back: @escaping () -> Void) -> some View {
+        modifier(PhoneDrag(source: .settings, enabled: enabled, followsSettingsRoot: root) { _ in back() })
     }
 
     func interactivePop(enabled: Bool = true) -> some View {

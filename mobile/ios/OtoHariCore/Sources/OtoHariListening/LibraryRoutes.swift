@@ -284,7 +284,7 @@ extension Library {
     }
 
     private func dockSwipePage(split: Bool) -> SwipePage? {
-        guard !expanded, !playlistDiscovery, byEar == nil, !exploring, guide == nil, !catalog,
+        guard !settings, !expanded, !playlistDiscovery, byEar == nil, !exploring, guide == nil, !catalog,
               recap == nil, detail == nil, sequence == nil, !quickQueue, !source.isQueue,
               actions == nil, !split, !quickFilters, fileSearch == nil,
               !editing, !editingPlaylist, !phoneSelection.isSelecting,
@@ -1231,7 +1231,7 @@ extension Library {
         let activeLayout = player.preferences.layoutOverride ?? automaticLayout
         #if os(iOS)
         let activeRailTab: Destination? = requests ? nil : (fromSearch || fileSearch != nil ? .all : tab)
-        let popAllowed = !phoneSelection.isSelecting && !editing && !editingPlaylist && playlistWrite == nil &&
+        let popAllowed = !settings && !phoneSelection.isSelecting && !editing && !editingPlaylist && playlistWrite == nil &&
             gridTarget == nil && downloadDraft == nil && dnDraft == nil && !filtering &&
             !managingSections && sectionDraft == nil && playlistTool == nil && collections == nil && selection == nil
         let activePath = computedNavPath
@@ -1487,7 +1487,7 @@ extension Library {
             .padding(overlay ? 0 : inset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background { AlbumBackdrop() }
-            .presentationDragIndicator(.visible)
+            .presentationDragIndicator(settings ? .hidden : .visible)
             .sheet(isPresented: $playerQueue) {
                 phoneQueueSheet(fromPlayer: true, activeLayout: activeLayout)
             }
@@ -1516,10 +1516,11 @@ extension Library {
                     .listeningSheetSurface()
                     .presentationDragIndicator(.visible)
             }
-            .sheet(isPresented: $settings, onDismiss: { settingsTopic = nil; settingsTab = .audio }) {
-                phoneSettingsSheet(automaticLayout: automaticLayout)
+            .settingsPage(presented: settings) {
+                phoneSettings(automaticLayout: automaticLayout)
             }
-            .fullScreenCover(item: $gridTarget) { target in
+            .interactiveDismissDisabled(settings)
+            .fullScreenCover(item: Binding(get: { settings ? nil : gridTarget }, set: { gridTarget = $0 })) { target in
                 GridEditor(prefs: player.preferences, profile: target, screenInset: screenInset) {
                     self.gridTarget = nil
                 }
@@ -1567,7 +1568,7 @@ extension Library {
             }
     }
 
-    @ViewBuilder func phoneSettingsSheet(automaticLayout: LayoutTarget) -> some View {
+    @ViewBuilder func phoneSettings(automaticLayout: LayoutTarget) -> some View {
         let editorPresented = Binding<Bool>(
             get: { editing || gridTarget != nil || historyOpen || downloadDraft != nil },
             set: { open in
@@ -1582,9 +1583,8 @@ extension Library {
                          back: closeSettings, signOut: forget, editGrid: { gridTarget = $0 }, history: { historyOpen = true },
                          navigate: navigateFromSettings,
                          layoutEditor: layoutEditorAction,
-                         downloadOptions: downloadSettingsAction, swipeBack: false,
+                         downloadOptions: downloadSettingsAction, swipeBack: true,
                          selected: $settingsTopic, settingsTab: $settingsTab)
-            .presentationDragIndicator(.visible)
             .fullScreenCover(isPresented: editorPresented) {
                 Group {
                     if editing && onBoard {
