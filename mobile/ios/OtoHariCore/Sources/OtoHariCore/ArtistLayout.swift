@@ -5,6 +5,7 @@ public enum ArtistWidget: String, CaseIterable, Codable, Identifiable, Sendable 
     case trackSpotlight
     case fullDiscography
     case bio
+    case topSongs
     case favorites
     case rated
     case similarArtists
@@ -17,6 +18,7 @@ public enum ArtistWidget: String, CaseIterable, Codable, Identifiable, Sendable 
         case .trackSpotlight: return "Track spotlight"
         case .fullDiscography: return "Full discography"
         case .bio: return "Artist bio"
+        case .topSongs: return "Top Songs"
         case .favorites: return "My favorites"
         case .rated: return "My rated"
         case .similarArtists: return "Similar artists"
@@ -29,6 +31,7 @@ public enum ArtistWidget: String, CaseIterable, Codable, Identifiable, Sendable 
         case .trackSpotlight: return "Swipeable Top Songs, My Favorites, and My Rated"
         case .fullDiscography: return "Complete discography with request actions"
         case .bio: return "Biography and genre tags"
+        case .topSongs: return "Standalone list ranked by ListenBrainz when available"
         case .favorites: return "Standalone list of favorite tracks"
         case .rated: return "Standalone list of rated tracks"
         case .similarArtists: return "Related artists in your library"

@@ -76,7 +76,8 @@ public extension Array where Element == LyricLine {
 
 /// Keep original display indices even when translations or unsorted timestamps intervene.
 public struct LyricTimeline: Sendable {
-    private let rows: [LyricRow]
+    public let rows: [LyricRow]
+    public let syncLabel: InterfaceLabel
     private let cues: [(time: Double, index: Int)]
     public var timed: Bool { !cues.isEmpty }
 
@@ -86,6 +87,20 @@ public struct LyricTimeline: Sendable {
             guard let time = row.start, time.isFinite else { return nil }
             return (time, index)
         }.sorted { $0.time < $1.time }
+
+        // A stamp around an entire line, blank gap or zero-length cue isn't a word change.
+        if cues.isEmpty {
+            syncLabel = .plainLyrics
+        } else if rows.contains(where: { row in
+            row.phrases.lazy.filter { part in
+                guard let start = part.start, start < (part.end ?? .infinity) else { return false }
+                return part.text.contains { !$0.isWhitespace }
+            }.prefix(2).count == 2
+        }) {
+            syncLabel = .wordSynced
+        } else {
+            syncLabel = .lineSynced
+        }
     }
 
     public struct Frame: Sendable {

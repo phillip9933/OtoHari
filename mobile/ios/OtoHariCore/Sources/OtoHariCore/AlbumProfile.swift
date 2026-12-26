@@ -8,6 +8,7 @@ public struct AlbumProfile: Sendable {
     public let copyLabel: String
     public let release: String?
     public internal(set) var trackCount: Int? = nil
+    public internal(set) var place: AlbumPlace? = nil
 }
 
 public struct AlbumNotes: Sendable {
@@ -41,7 +42,7 @@ public extension DroppedNeedle.LibrarySession {
         let radio = Pin(.album, pin.key, pin.title, radioID: seed?.album).libraryRadio
         return AlbumProfile(artist: artist, stats: stats.joined(separator: " · "), group: seed?.album, radio: radio,
                             copyLabel: row.copyLabel, release: UUID(uuidString: row.text("release_mbid"))?.uuidString.lowercased(),
-                            trackCount: row["track_count"] as? Int)
+                            trackCount: row["track_count"] as? Int, place: row.albumPlace)
     }
 
     func albumNotes(_ group: String) async throws -> AlbumNotes {
@@ -62,26 +63,58 @@ public extension DroppedNeedle.LibrarySession {
     }
 
     func albumFlames(_ tracks: [Track]) async throws -> [String: Flame] {
-        let tiers = try await recordingFlames(tracks.compactMap { $0.seed?.recording })
-        var result = [String: Flame]()
+        try await albumPopularity(tracks, includeListens: false).flames
+    }
+
+    func albumPopularity(_ tracks: [Track], includeListens: Bool) async throws -> AlbumPopularity {
+        let results = try await recordingPopularity(tracks.compactMap { $0.seed?.recording }, includeListens: includeListens)
+        var album = AlbumPopularity()
         for track in tracks {
-            if let id = track.seed?.recording { result[track.id] = tiers[id] }
+            guard let id = track.seed?.recording else { continue }
+            album.flames[track.id] = results.flames[id]
+            album.listens[track.id] = results.listens[id]
         }
-        return result
+        return album
     }
 
     func editionFlames(_ songs: [EditionSong]) async throws -> [String: Flame] {
-        try await recordingFlames(songs.compactMap(\.recording))
+        try await recordingPopularity(songs.compactMap(\.recording), includeListens: false).flames
     }
 
-    private func recordingFlames(_ recordings: [String]) async throws -> [String: Flame] {
+    private func recordingPopularity(_ recordings: [String], includeListens: Bool) async throws -> AlbumPopularity {
         let ids = Set(recordings).sorted()
-        guard (2...1000).contains(ids.count) else { return [:] }
+        guard (2...1000).contains(ids.count) else { return AlbumPopularity() }
         let mode = try await read("me/appearance").text("track_popularity_flames")
-        guard mode == "all" || mode == "standouts" else { return [:] }
+        guard includeListens || mode == "all" || mode == "standouts" else { return AlbumPopularity() }
         let reply = try await feedback("albums/track-popularity", ["recording_mbids": ids], limit: 1_048_576)
         guard let data = try JSONSerialization.jsonObject(with: reply.data) as? Row else { throw DNError.invalidResponse }
-        return popularity(ids, counts: data.row("recordings"), mode: mode)
+        let counts = data.row("recordings")
+        var result = AlbumPopularity()
+        result.flames = popularity(ids, counts: counts, mode: mode)
+        for id in ids { result.listens[id] = popularityCount(counts.row(id)["listens"]) }
+        return result
+    }
+}
+
+public struct AlbumPopularity: Sendable {
+    public internal(set) var flames = [String: Flame]()
+    public internal(set) var listens = [String: Int]()
+}
+
+public enum AlbumTrackOrder: String, CaseIterable, Sendable {
+    case number = "Track number", reverse = "Reverse track number"
+    case most = "Most listens", fewest = "Fewest listens"
+
+    public var byListens: Bool { self == .most || self == .fewest }
+
+    // Stable ties preserve disc/track order. A missing recording is not a zero.
+    public func ordered(_ positions: [Int], tracks: [Track], listens: [String: Int]) -> [Int] {
+        switch self {
+        case .number: return positions
+        case .reverse: return Array(positions.reversed())
+        case .most: return positions.sorted { (listens[tracks[$0].id] ?? -1) > (listens[tracks[$1].id] ?? -1) }
+        case .fewest: return positions.sorted { (listens[tracks[$0].id] ?? Int.max) < (listens[tracks[$1].id] ?? Int.max) }
+        }
     }
 }
 
@@ -90,16 +123,17 @@ private struct Counts {
     let plays, listeners: Int
 }
 
+private func popularityCount(_ value: Any?) -> Int? {
+    guard let number = value as? NSNumber, String(cString: number.objCType) != "c",
+          let result = number as? Int, (0...9007199254740991).contains(result) else { return nil }
+    return result
+}
+
 func popularity(_ ids: [String], counts: Row, mode: String) -> [String: Flame] {
     guard ids.count > 1, mode == "all" || mode == "standouts" else { return [:] }
-    func count(_ value: Any?) -> Int? {
-        guard let number = value as? NSNumber, String(cString: number.objCType) != "c",
-              let result = number as? Int, (0...9007199254740991).contains(result) else { return nil }
-        return result
-    }
     let known = ids.compactMap { id -> Counts? in
         let row = counts.row(id)
-        guard let plays = count(row["listens"]), let listeners = count(row["listeners"]) else { return nil }
+        guard let plays = popularityCount(row["listens"]), let listeners = popularityCount(row["listeners"]) else { return nil }
         return Counts(id: id, plays: plays, listeners: listeners)
     }
     var result = [String: Flame]()

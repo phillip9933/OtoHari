@@ -13,7 +13,8 @@ struct LyricsView: View {
     let close: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var inline: Bool { expand != nil }
-    @State private var lines = [LyricRow]()
+    @State private var timeline = LyricTimeline([])
+    private var lines: [LyricRow] { timeline.rows }
     @State private var message: InterfaceLabel?
     @State private var retry = 0
     @State private var reading = true
@@ -29,7 +30,16 @@ struct LyricsView: View {
     @State private var requested: Int?
     #endif
 
-    private var timed: Bool { lines.contains { $0.start != nil } }
+    private var timed: Bool { timeline.timed }
+
+    #if os(iOS)
+    private var syncLabel: some View {
+        Text(language[timeline.syncLabel])
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(uiColors.accent)
+            .lineLimit(2)
+    }
+    #endif
 
     private func resumeFollowing() {
         follow = true
@@ -72,7 +82,7 @@ struct LyricsView: View {
         .onAppear { if !inline { focused = .screen } }
         .onChange(of: focused) { target in
             guard timed, follow, case .line = target else { return }
-            requested = LyricTimeline(lines).browseIndex(at: player.lyricPosition)
+            requested = timeline.browseIndex(at: player.lyricPosition)
             follow = false
         }
         .onExitCommand {
@@ -104,6 +114,7 @@ struct LyricsView: View {
             if let expand {
                 if timed && !follow { resume }
                 Spacer(minLength: 0)
+                if follow && !lines.isEmpty { syncLabel }
                 Button(action: expand) {
                     Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 44, height: 44)
                         .phoneSurface(uiColors.phoneRaised, in: Circle(), role: .control)
@@ -175,6 +186,9 @@ struct LyricsView: View {
                     if player.canSeek { Text(language[.seekLyric]).font(.caption).foregroundStyle(.secondary) }
                 } else { resume.layoutPriority(1) }
             }
+            #if os(iOS)
+            if follow && !lines.isEmpty { syncLabel.layoutPriority(1) }
+            #endif
         }
     }
 
@@ -193,7 +207,7 @@ struct LyricsView: View {
             message = lines.isEmpty ? .lyricsError : .lyricsRefreshError
             return
         }
-        lines = value.lyricSheet()
+        timeline = LyricTimeline(value.lyricSheet())
         if lines.isEmpty { message = .noLyrics }
         active = nil
         word = nil
@@ -205,7 +219,6 @@ struct LyricsView: View {
     }
 
     @MainActor private func followClock() async {
-        let timeline = LyricTimeline(lines)
         guard timeline.timed else { return }
         while !Task.isCancelled {
             let frame = timeline.frame(at: player.lyricPosition, rate: player.lyricSpeed)

@@ -44,12 +44,15 @@ extension Library {
         PhonePlayerActions(session: session, player: player, model: model, track: track, expired: forget, changed: {
             playerFeedbackRevision += 1
             feedbackChanged()
-        }, hasArtwork: hasArtwork(target)) { destination in
+        }, hasArtwork: hasArtwork(target), immersive: target.resolve(player.preferences.grids)?.immersive == true) { destination in
             playerActions = nil
+            actions = nil
             switch destination {
             case .visual(let style): fullVisual = style
             case .dismiss: break
             case .close: collapsePlayer()
+            case .player: playerPane(.playing)
+            case .queue: playerPane(.queue)
             case .edit: gridTarget = target
             case .suggestions: showQueueSuggestions = true
             case .playlist: playlistTool = .add([track])
@@ -68,7 +71,7 @@ extension Library {
 
     func playerPanel(target: LayoutTarget, portrait: Bool = false, layout: PlayerGrid? = nil) -> some View {
         #if os(iOS)
-        let revision = portrait ? playerFeedbackRevision : 0
+        let revision = playerFeedbackRevision
         #else
         let revision = 0
         #endif
@@ -103,15 +106,25 @@ extension Library {
 
     #if os(iOS)
     func browseTrackMenu(_ track: Track, target: LayoutTarget) -> some View {
-        PhoneTrackActions(session: session, player: player, model: model, track: track,
-                          expired: forget, changed: feedbackChanged, hasArtwork: hasArtwork(target)) { action in
+        PhonePlayerActions(session: session, player: player, model: model, track: track,
+                           expired: forget, changed: feedbackChanged, hasArtwork: hasArtwork(target), browsing: true) { action in
             actions = nil
             switch action {
-            case .close: break
+            case .dismiss, .close: break
+            case .mix: radioTrack = track
             case .playlist: playlistTool = .add([track])
-            case .visual(let style): fullVisual = style
-            case .player: expanded = true
-            case .editLayout: gridTarget = target
+            case .visual(let style):
+                quickQueue = false
+                playerPane(.playing)
+                fullVisual = style
+            case .player:
+                quickQueue = false
+                playerPane(.playing)
+            case .queue: playerPane(.queue)
+            case .edit:
+                quickQueue = false
+                if playerQueue { playerPane(.playing) }
+                gridTarget = target
             case .suggestions: showQueueSuggestions = true
             case .browse(let pin): openLinked(pin)
             case .follow(let link): follow(track, link)
@@ -247,13 +260,13 @@ extension Library {
                 smartRefresh(detail)
             }
             if detail.kind == .album {
-                if let access, !session.offlineOnly {
-                    AlbumMembership(session: session, access: access, pin: detail, expired: forget, changed: libraryChanged)
-                        .id(detail.id + String(membershipRevision))
-                }
                 #if os(iOS)
                 LibraryContent { self.phoneAlbum(candidate) }
                 #else
+                if let access, !session.offlineOnly, album.profileLoaded {
+                    AlbumMembership(session: session, access: access, pin: detail, place: album.profile?.place, expired: forget, changed: libraryChanged)
+                        .id(detail.id + String(membershipRevision))
+                }
                 AlbumHeader(tracks: tracks, paged: next != nil, session: session, pin: detail, state: album, stars: $showRatings, versions: { editions = true },
                             transfers: { albumTransfers = $0 }) { go(tab, $0) }
                 #endif
@@ -327,16 +340,21 @@ extension Library {
     }
 
     private func phoneAlbum(_ pin: Pin) -> some View {
-        PhoneAlbumHeader(session: session, pin: pin, state: album, stars: $showRatings, model: model, player: player,
+        let membership: AlbumMembership? = access.flatMap { permissions in
+            guard !session.offlineOnly, album.profileLoaded else { return nil }
+            let place = album.profile?.place
+            return AlbumMembership(session: session, access: permissions, pin: pin, place: place, expired: forget,
+                                   changed: libraryChanged, inMenu: place == .yours)
+        }
+        return PhoneAlbumHeader(session: session, pin: pin, state: album, model: model, player: player,
                          turnCover: account.albumTurn.cover(for: pin, revision: revision), tracks: tracks, paged: next != nil, serverPlays: serverPlays,
-                         missingTracksExpired: missingTracksExpiration,
+                         membership: membership, missingTracksExpired: missingTracksExpiration,
                          shuffle: { songs, natural in
             shuffleButton(songs, query: natural && more != nil && !home ? source : nil, albumStyle: true)
         }, action: { action in
             shuffling = nil
             switch action {
             case .back: backToList()
-            case .settings: settings = true
             case .queue: quickQueue = true
             case .editions: editions = true
             case .transfers(let group): albumTransfers = group
@@ -573,7 +591,20 @@ extension Library {
             }
         } else {
             #if os(iOS)
-            if detail?.kind == .radio || (phoneSearch && tab == .all) {
+            if detail?.kind == .artist && source.artistSection == .popularity {
+                let current = tracks.playingRow(in: player.queue, at: player.index)
+                ForEach(tracks.indices, id: \.self) { index in
+                    let track = tracks[index]
+                    ArtistSongRow(
+                        session: session, player: player, track: track, index: index,
+                        current: current == index, listens: listenBrainzCounts[track.id],
+                        rating: nil, play: {
+                            shuffling = nil
+                            player.play(tracks, at: index, session: session, next: more)
+                        }, more: { shuffling = nil; actions = track }
+                    ).selectSong(tracks, at: index)
+                }
+            } else if detail?.kind == .radio || (phoneSearch && tab == .all) {
                 phoneLibraryTracks(tracks, page: .tracks, metrics: metrics, split: split)
             } else if let page = phoneLibraryPage ?? searchPage, page == .tracks || page == .favorites {
                 phoneLibraryTracks(tracks, page: page, metrics: metrics, split: split)

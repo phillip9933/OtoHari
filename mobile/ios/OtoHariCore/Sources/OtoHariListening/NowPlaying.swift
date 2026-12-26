@@ -1126,6 +1126,7 @@ struct AlbumThumbnail: View {
     var turnCover: AlbumTurn<UIImage>.Cover? = nil
     var group: String? = nil
     var reportTrack: Track? = nil
+    var memoryOnly = false
     @Environment(\.portraitScope) private var portraits
     @State private var loaded: (key: String, image: UIImage)?
 
@@ -1156,6 +1157,8 @@ struct AlbumThumbnail: View {
         .frame(width: side, height: side)
         .clipShape(RoundedRectangle(cornerRadius: portraitFull || tile != nil ? 0 : artist != nil ? side / 2 : 8))
         .task(id: artID) {
+            // A navigation preview can reuse decoded artwork but must not start requests.
+            guard !memoryOnly else { return }
             let key = artID
             if let hit = (pixels <= 512 ? portraits.thumbnails?.cached(key) : nil)
                 ?? currentPlayer?.cachedCurrentArtwork(id, limit: pixels) {

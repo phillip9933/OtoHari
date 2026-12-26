@@ -301,7 +301,7 @@ struct LibraryBoard: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     #if os(iOS)
-                    Text(language[.home]).font(.largeTitle.bold()).foregroundStyle(uiColors.heading)
+                    // The parent Home header also stays visible in offline mode.
                     if !session.offlineOnly { savedNotice(showAll) }
                     if let store = player.downloads {
                         OfflineHomeSummaryCard(
@@ -439,7 +439,11 @@ struct LibraryBoard: View {
         ScrollView {
             VStack(spacing: 0) {
                 HStack {
+                    #if os(iOS)
+                    PhonePageTitle(language[.library])
+                    #else
                     Text(language[.library]).font(.largeTitle.bold()).foregroundStyle(uiColors.heading)
+                    #endif
                     Spacer()
                     libraryFilters
                     if saved { PageAction(label: language[.searchDownloads], icon: "search", action: searchDownloads) }
@@ -479,8 +483,11 @@ struct LibraryBoard: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: television ? 28 : 14) {
                     HStack {
-                        if television { Text(language[.library]).font(.headline).foregroundStyle(.tint) }
-                        else { Text(language[.library]).font(.largeTitle.bold()).foregroundStyle(uiColors.heading) }
+                        #if os(iOS)
+                        PhonePageTitle(language[.library])
+                        #else
+                        Text(language[.library]).font(.headline).foregroundStyle(.tint)
+                        #endif
                         Spacer()
                         libraryFilters
                         if !saved {

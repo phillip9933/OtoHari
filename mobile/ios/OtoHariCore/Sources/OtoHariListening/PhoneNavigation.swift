@@ -169,6 +169,24 @@ struct LibraryShortcut: View {
 }
 
 #if os(iOS)
+struct PhonePageTitle: View {
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.verticalSizeClass) private var heightClass
+    let title: String
+
+    init(_ title: String) { self.title = title }
+
+    var body: some View {
+        Text(title)
+            .font(heightClass == .compact ? .headline : (widthClass == .regular ? Font.largeTitle : Font.title2).bold())
+            .foregroundStyle(colors.heading)
+            .lineLimit(2)
+            .minimumScaleFactor(0.85)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
 struct PhoneHeader: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
@@ -182,12 +200,7 @@ struct PhoneHeader: View {
                 AppGlyph(name: "symbol").frame(width: 54, height: 34).foregroundStyle(colors.accent)
                     .accessibilityElement(children: .ignore).accessibilityLabel("OtoHari")
             }
-            Text(language[.home])
-                .font((tablet ? Font.largeTitle : Font.title2).bold())
-                .foregroundStyle(colors.heading)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .accessibilityAddTraits(.isHeader)
+            PhonePageTitle(language[.home])
             if offline {
                 Text(language[.offline]).font(.caption.weight(.medium)).foregroundStyle(colors.accent)
                     .padding(.horizontal, 10).padding(.vertical, 5)
@@ -196,8 +209,9 @@ struct PhoneHeader: View {
             Spacer(minLength: 8)
             if !tablet {
                 PageAction(label: language[.settings], icon: "menu", action: settings)
+                    .layoutPriority(1)
             }
-        }
+        }.frame(maxWidth: .infinity)
     }
 }
 

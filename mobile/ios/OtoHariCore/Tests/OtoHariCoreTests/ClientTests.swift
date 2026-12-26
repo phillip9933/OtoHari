@@ -1479,7 +1479,7 @@ extension ClientTests {
         let a = UUID().uuidString.lowercased()
         let b = UUID().uuidString.lowercased()
         let client = try fixture(providers, challenge, token,
-            #"{"id":"album","artist_id":"band","artist_name":"Band","release_group_mbid":"\#(group)","track_count":2,"year":2000}"#,
+            #"{"id":"album","artist_id":"band","artist_name":"Band","release_group_mbid":"\#(group)","track_count":2,"year":2000,"place":"waiting"}"#,
             "missing", #"{"summary":" Notes ","tags":[{"name":"pop"},"Pop"," rock "]}"#, """
             {"items":[{"id":"tr_a","title":"Song","album_id":"album","album_title":"LP","artist_name":"Band",
                 "disc_number":2,"track_number":3,"recording_mbid":"\(a)"},
@@ -1491,6 +1491,7 @@ extension ClientTests {
         let profile = try await session.albumProfile(pin)
         XCTAssertEqual(profile.artist?.key, "band")
         XCTAssertEqual(profile.stats, "2000 · 2 tracks")
+        XCTAssertEqual(profile.place, .waiting)
         let notes = try await session.albumNotes(XCTUnwrap(profile.group))
         XCTAssertTrue(calls.last?.url?.path.hasSuffix("/albums/" + group + "/lastfm") == true)
         XCTAssertEqual(notes.summary, "Notes")
@@ -1503,8 +1504,13 @@ extension ClientTests {
         let off = try await session.albumFlames(rows)
         XCTAssertTrue(off.isEmpty)
         XCTAssertTrue(calls.last?.url?.path.hasSuffix("/me/appearance") == true)
-        let all = try await session.albumFlames(rows)
-        XCTAssertEqual(all, ["tr_a": .standout])
+        let result = try await session.albumPopularity(rows, includeListens: true)
+        XCTAssertEqual(result.flames, ["tr_a": .standout])
+        XCTAssertEqual(result.listens, ["tr_a": 90, "tr_b": 400])
+        XCTAssertEqual(AlbumTrackOrder.most.ordered([0, 1], tracks: rows, listens: result.listens), [1, 0])
+        XCTAssertEqual(AlbumTrackOrder.fewest.ordered([0, 1], tracks: rows, listens: result.listens), [0, 1])
+        XCTAssertEqual(AlbumTrackOrder.most.ordered([0, 1], tracks: rows, listens: ["tr_a": 2, "tr_b": 2]), [0, 1])
+        XCTAssertEqual(AlbumTrackOrder.fewest.ordered([0, 1], tracks: rows, listens: ["tr_b": 0]), [1, 0])
         XCTAssertTrue(calls.last?.url?.path.hasSuffix("/albums/track-popularity") == true)
     }
 

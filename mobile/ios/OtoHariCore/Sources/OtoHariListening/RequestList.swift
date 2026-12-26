@@ -40,8 +40,7 @@ struct RequestPhoneHeader: View {
                         .foregroundStyle(colors.text)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel(Text(language[.back]))
-                Text(language[.requests]).font(heightClass == .compact ? .headline : .largeTitle.bold())
-                    .tracking(-1).foregroundStyle(colors.accent).accessibilityAddTraits(.isHeader)
+                PhonePageTitle(language[.requests])
                 Spacer(minLength: 0)
             }
             HStack(spacing: 4) {

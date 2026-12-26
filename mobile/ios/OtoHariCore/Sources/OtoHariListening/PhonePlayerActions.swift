@@ -8,7 +8,7 @@ import OtoHariPlayback
 /// Only live controls (seek, speed, etc.) follow the current playback state.
 struct PhonePlayerActions: View {
     enum Destination {
-        case dismiss, close, edit, suggestions, playlist, mix
+        case dismiss, close, edit, suggestions, playlist, mix, player, queue
         case visual(Visualizer)
         case browse(Pin), follow(TrackLink)
     }
@@ -35,7 +35,10 @@ struct PhonePlayerActions: View {
     let expired: () -> Void
     let changed: () -> Void
     let hasArtwork: Bool
+    var browsing = false
+    var immersive = false
     let select: (Destination) -> Void
+    @State private var timer = false
     @State private var tab: Tab = .song
     @State private var report = false
     @State private var signal = false
@@ -115,6 +118,10 @@ struct PhonePlayerActions: View {
         .sheet(isPresented: $signal) {
             SignalReport(session: session, player: player, track: track)
         }
+        .sheet(isPresented: $timer) {
+            SleepPanel(player: player) { timer = false }
+                .presentationDragIndicator(.visible)
+        }
         .sheet(isPresented: $report) {
             TrackReportSheet(session: session, player: player, track: track)
         }
@@ -191,12 +198,19 @@ struct PhonePlayerActions: View {
                     .padding(.horizontal, 12).padding(.vertical, 6)
             }
             row(language[.signalTrackDetails], icon: "info") { report = true }
-        }
-        card {
-            if player.preferences.hasListener {
-                row(language[.signalEditPlayer], icon: "pencil") { select(.edit) }
+            if browsing {
+                CopyActions(session: session, track: track, expired: expired, changed: changed).id(track.id)
             }
-            row(language[.closePlayer], icon: "chevron_down") { select(.close) }
+        }
+        if !browsing || (current && player.preferences.hasListener) {
+            card {
+                if player.preferences.hasListener {
+                    row(language[.signalEditPlayer], icon: "pencil") { select(.edit) }
+                }
+                if !browsing {
+                    row(language[.closePlayer], icon: "chevron_down") { select(.close) }
+                }
+            }
         }
     }
 
@@ -290,7 +304,7 @@ struct PhonePlayerActions: View {
     }
 
     @ViewBuilder private var mixTab: some View {
-        guestDJCard
+        if !browsing || current { guestDJCard }
         if session.offlineOnly {
             card {
                 Text("Connect to DroppedNeedle to start a radio or sonic mix.")
@@ -299,7 +313,13 @@ struct PhonePlayerActions: View {
             }
         } else {
             card {
-                row("Track radio", icon: "radio", detail: "Sonic & Mood DJ") { select(.mix) }
+                if browsing {
+                    SoundMixPicker(session: session, player: player, track: track, expired: expired) { started in
+                        select(started ? .player : .dismiss)
+                    }.padding(12)
+                } else {
+                    row("Track radio", icon: "radio", detail: "Sonic & Mood DJ") { select(.mix) }
+                }
                 if current && player.allowsSuggestions {
                     row(language[.findSimilarTracks], icon: "list_plus") { select(.suggestions) }
                 }
@@ -327,6 +347,8 @@ struct PhonePlayerActions: View {
         }
         if current {
             card {
+                if immersive { row(language[.queue], icon: "list_music") { select(.queue) } }
+                row(player.sleepLabel.map { "Sleep · " + $0 } ?? "Sleep timer", icon: "timer") { timer = true }
                 HStack(spacing: 10) {
                     HStack(spacing: 8) {
                         Button { player.seek(by: -10) } label: { Label("Back ten seconds", systemImage: "gobackward.10") }
@@ -340,7 +362,7 @@ struct PhonePlayerActions: View {
             }
             card {
                 VStack(alignment: .leading, spacing: 12) {
-                    VisualChoices(open: { select(.dismiss) }, fullVisual: hasArtwork ? nil : { select(.visual($0)) })
+                    VisualChoices(open: { select(browsing ? .player : .dismiss) }, fullVisual: hasArtwork ? nil : { select(.visual($0)) })
                     Divider().overlay(colors.line.opacity(0.6))
                     ScreenSetting()
                 }

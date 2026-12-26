@@ -903,6 +903,10 @@ final class ListeningJourney: XCTestCase {
             XCTAssertEqual(tab.frame.midY, button("Home").frame.midY, accuracy: 2, label)
         }
         try requireVisible(button("Settings"), "settings icon")
+        if app.frame.width < 768 {
+            XCTAssertGreaterThan(button("Settings").frame.midX, app.frame.minX + app.frame.width * 0.8,
+                                 "Home settings should stay at the trailing edge")
+        }
         try requireMenuGlyph()
         try tap("Settings")
         try checkIconColors()

@@ -35,6 +35,7 @@ public struct TrackPage: Decodable, Sendable {
     var approvalAlbums: [Pick] = []
     var playStats: [String: SmartStat]? = nil
     public internal(set) var serverPlays = [String: Int]()
+    public internal(set) var listenBrainzCounts = [String: Int]()
     var dailyMix: Pin? = nil
     var mix: DailyMix? = nil
     var playlistOrder: [PlaylistSlot]? = nil

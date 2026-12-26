@@ -46,6 +46,7 @@ struct ReturnPage {
     let source: BrowseSource
     var tracks: [Track]
     var serverPlays = [String: Int]()
+    var listenBrainzCounts = [String: Int]()
     var picks: [Pick]
     var next: String?
     var queueExtent: QueueExtent?
@@ -90,6 +91,7 @@ struct Library: View {
     #if os(iOS)
     @Environment(\.dynamicTypeSize) var searchTextSize
     @Environment(\.horizontalSizeClass) var horizontalSizeClass
+    @State var lastHomeSample: HomeSwipeSample?
     #endif
     let account: ListeningAccount
     var session: DroppedNeedle.LibrarySession { account.session }
@@ -133,7 +135,7 @@ struct Library: View {
     var completeAlbum: Bool {
         !loading && !failed && next == nil && !tracks.isEmpty && !source.rules.active && source.account == nil
     }
-    var stars: Bool { albumPin != nil && showRatings || source.artistSection == .rated }
+    var stars: Bool { albumPin != nil && (!television || showRatings) || source.artistSection == .rated }
     @State var access: LibraryAccess?
     @State var membershipRevision = 0
     @State var source = BrowseSource(.home)
@@ -234,6 +236,7 @@ struct Library: View {
     @State var tracks: [Track] = []
     @State var smartPreview: (revision: Int, count: Int, tracks: [Track])?
     @State var serverPlays = [String: Int]()
+    @State var listenBrainzCounts = [String: Int]()
     @State var daily: DailyMix?
     @State var playlistOrder: [PlaylistSlot]?
     @State var playlistDocument: PlaylistDocument?
@@ -773,7 +776,8 @@ struct Library: View {
         .background {
             if let detail, detail.kind == .album || source.artistSection == .rated {
                 AlbumLoader(session: session, pin: detail, tracks: tracks, complete: !loading && !failed && next == nil,
-                            stars: stars, refresh: ratingRevision, state: $albumState, expired: forget).id(detail.id)
+                            stars: stars, refresh: ratingRevision, membershipRevision: membershipRevision,
+                            state: $albumState, expired: forget).id(detail.id)
             }
         }
     }
@@ -875,7 +879,7 @@ struct Library: View {
                 // Leave focus alone if the listener has moved on while the request was in flight.
                 if television && focusedPager == shelf && opened.contains(shelf.rawValue),
                    let target = extras.focusAfterPaging(shelf, previousCount: visible.count) {
-                    restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: self.next, queueExtent: queueExtent,
+                    restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, listenBrainzCounts: listenBrainzCounts, picks: libraryPicks, next: self.next, queueExtent: queueExtent,
                                           shelf: "rows:" + shelf.title, pinID: target, guide: nil,
                                           releasePages: [], owned: nil)
                 }
@@ -906,7 +910,7 @@ struct Library: View {
         guard detail == nil, !loading, !failed, !source.usesPlayHistory, !source.hasLibraryFilters,
               source.account == nil, [.albums, .artists, .genres, .tracks].contains(tab),
               let row = viewport.row, row.index > 0 else { return nil }
-        return ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks,
+        return ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, listenBrainzCounts: listenBrainzCounts, picks: libraryPicks,
                           next: next, queueExtent: queueExtent, shelf: row.shelf, pinID: row.key, guide: nil, releasePages: [], owned: owned)
         #else
         return nil
@@ -1064,6 +1068,7 @@ struct Library: View {
             if !page.tracks.isEmpty {
                 var seen = Set(latest.tracks.map(\.id))
                 latest.serverPlays.merge(page.serverPlays) { old, _ in old }
+                latest.listenBrainzCounts.merge(page.listenBrainzCounts) { old, _ in old }
                 latest.tracks += page.tracks.filter { seen.insert($0.id).inserted }
             }
             history[history.count - 1] = latest
@@ -1087,6 +1092,7 @@ struct Library: View {
         if let page = account.albumTurn.commit(next.current, revision: revision) {
             tracks = page.tracks
             serverPlays = page.serverPlays
+            listenBrainzCounts = page.listenBrainzCounts
         }
     }
 
@@ -1116,6 +1122,7 @@ struct Library: View {
         queueExtent = parent.queueExtent
         tracks = parent.tracks
         serverPlays = parent.serverPlays
+        listenBrainzCounts = parent.listenBrainzCounts
         recentPlays = parent.recentPlays
         libraryPicks = parent.picks
         byEar = parent.byEar
@@ -1136,11 +1143,11 @@ struct Library: View {
     func leaveExplore() {
         if television, detail == nil, let genre = guide?.genre, picks.contains(where: { $0.pin.id == genre.id }) {
             let shelf = discover ? DiscoverBlock.genres.displayKey : HomeShelf.genres.title
-            restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: next, queueExtent: queueExtent,
+            restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, listenBrainzCounts: listenBrainzCounts, picks: libraryPicks, next: next, queueExtent: queueExtent,
                                   shelf: "rows:" + shelf, pinID: genre.id, guide: nil, releasePages: [], owned: nil)
         }
         if television, let station = guide?.station, let shelf = picks.first(where: { $0.pin.id == station.id })?.shelf {
-            restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: next, queueExtent: queueExtent,
+            restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, listenBrainzCounts: listenBrainzCounts, picks: libraryPicks, next: next, queueExtent: queueExtent,
                                   shelf: "rows:" + (discover ? DiscoverBlock.stations.displayKey : shelf), pinID: station.id, guide: nil, releasePages: [], owned: nil)
         }
         let affected = requested.filter { $0.explore != nil }
@@ -1154,7 +1161,7 @@ struct Library: View {
 
     func leaveCatalog() {
         if television, home, let pin = initialArtist?.homePin, model.layout.contains(pin) {
-            restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks,
+            restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, listenBrainzCounts: listenBrainzCounts, picks: libraryPicks,
                                   next: next, queueExtent: queueExtent, shelf: "pins", pinID: pin.id,
                                   guide: guide, releasePages: releasePages, owned: owned)
         }
@@ -1169,7 +1176,7 @@ struct Library: View {
 
     func browseList(_ route: BrowseSource, anchor: String) {
         guard !session.offlineOnly else { return }
-        let parent = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: next, queueExtent: queueExtent,
+        let parent = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, listenBrainzCounts: listenBrainzCounts, picks: libraryPicks, next: next, queueExtent: queueExtent,
                                 shelf: anchor, pinID: anchor, guide: guide, releasePages: releasePages,
                                 owned: owned, reload: loading || failed)
         go(route.destination)
@@ -1248,7 +1255,7 @@ struct Library: View {
         }
         if !replaceCopy, let pin, tab == section, fromSmart || (!loading && !failed) || !neighbors.isEmpty {
             if history.count == 8 { history.removeFirst() }
-            history.append(ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks,
+            history.append(ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, listenBrainzCounts: listenBrainzCounts, picks: libraryPicks,
                                       next: next, queueExtent: queueExtent, shelf: shelf, pinID: returnKey ?? pin.id, guide: guide, releasePages: releasePages, owned: owned,
                                       reload: (loading || failed) && next == nil, run: DetailSequence(pin, pins: neighbors, source: source, picks: libraryPicks, cursor: next),
                                       guides: guides, progress: progress, soundSeed: soundSeed, daily: daily, playlistOrder: playlistOrder,
@@ -1352,6 +1359,7 @@ struct Library: View {
             owned = nil
             tracks = []
             serverPlays = [:]
+            listenBrainzCounts = [:]
             daily = nil
             playlistOrder = nil
             playlistDocument = nil
@@ -1468,6 +1476,7 @@ struct Library: View {
             }
             if discover { soundSeed = result.soundSeed; guides = result.guides; progress = result.progress }
             recentPlays = result.recentPlays
+            if next == nil { listenBrainzCounts = result.listenBrainzCounts }
             if next == nil { serverPlays = result.serverPlays }
             else { serverPlays.merge(result.serverPlays) { old, _ in old } }
             owned = result.owned

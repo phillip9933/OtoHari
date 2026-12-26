@@ -75,7 +75,7 @@ struct ArtistCatalog: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 14) {
-                            phoneHeroHeader(proxy)
+                            phoneHeroHeader
                                 .id("artist-top")
                             if view == .releases && !highlights.isEmpty {
                                 ArtistHighlights(session: session, player: player, albums: highlights, expired: expired, open: open) {
@@ -271,7 +271,7 @@ struct ArtistCatalog: View {
     }
 
     @ViewBuilder
-    private func phoneHeroHeader(_ proxy: ScrollViewProxy) -> some View {
+    private var phoneHeroHeader: some View {
         let summary = (profile?.summary ?? "").isEmpty ? artist.detail : (profile?.summary ?? "")
         let bio = profile?.biography ?? ""
         let tags = profile?.tags.prefix(5).joined(separator: " · ") ?? ""
@@ -291,15 +291,15 @@ struct ArtistCatalog: View {
                     Spacer()
                     CatalogPinAction(pin: artist.homePin)
                     Menu {
-                        Button(language[.refresh]) { revision += 1 }
+                        Button { revision += 1 } label: { Label(language[.refresh], systemImage: "arrow.clockwise") }
                             .disabled(changing || choosing)
                         if !summary.isEmpty || !bio.isEmpty || !tags.isEmpty {
-                            Button(language[.artistReadAbout]) { about = true }
+                            Button { about = true } label: { Label(language[.artistReadAbout], systemImage: "info.circle") }
                         }
                         if showLibrary, let local = artist.local {
-                            Button(language[.exploreOwnedBadge]) { open(local) }
+                            Button { open(local) } label: { Label(language[.exploreOwnedBadge], systemImage: "books.vertical") }
                         }
-                        Button(language[.artistRadio]) { open(artist.radio) }
+                        Button { open(artist.radio) } label: { Label(language[.artistRadio], systemImage: "dot.radiowaves.left.and.right") }
                     } label: {
                         ArtistHeroCircleIcon(name: "ellipsis_vertical")
                     }
@@ -333,24 +333,6 @@ struct ArtistCatalog: View {
                 VStack(spacing: 8) { phoneActions }
                     .frame(maxWidth: .infinity)
             }
-            Button {
-                view = .releases
-                withAnimation { proxy.scrollTo("full-discography", anchor: .top) }
-            } label: {
-                HStack(spacing: 6) {
-                    AppGlyph(name: "disc_3").frame(width: 15, height: 15)
-                    Text("Full discography").font(.subheadline.weight(.semibold))
-                    Image(systemName: "arrow.down").font(.caption.weight(.bold))
-                }
-                .foregroundStyle(uiColors.accent)
-                .padding(.horizontal, 14)
-                .frame(minHeight: 38)
-                .phoneSurface(uiColors.surface, in: Capsule(), role: .control)
-                .overlay(Capsule().strokeBorder(uiColors.accent.opacity(0.35), lineWidth: 1))
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
             if !bio.isEmpty || !tags.isEmpty {
                 Button { about = true } label: {
                     Text(bio.isEmpty ? tags : bio)
@@ -726,6 +708,9 @@ private struct ArtistResults: View {
                                 Text(language[.artistOpening]).font(.caption).foregroundStyle(colors.accent)
                             } else if !detail.isEmpty {
                                 Text(detail).font(.caption).foregroundStyle(colors.muted).lineLimit(1)
+                            }
+                            if let listens = entry.listenBrainzCount {
+                                Text(artistListensLabel(listens)).font(.caption).foregroundStyle(colors.muted)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading)
                     }.contentShape(Rectangle())

@@ -336,7 +336,7 @@ extension Library {
         let change: (ArtistSection, LibraryRelease) -> Void = { changeArtistSection(artist, section: $0, release: $1) }
         #if os(iOS)
         if phoneArtist {
-            PhoneArtistOverview(model: model, session: session, artist: artist, canPlay: !tracks.isEmpty,
+            PhoneArtistOverview(model: model, player: player, session: session, artist: artist, canPlay: !tracks.isEmpty,
                                 revision: ratingRevision, current: player.current?.id, expired: forget, play: {
                 shuffling = nil
                 player.play(tracks, at: 0, session: session, next: more)
@@ -398,9 +398,7 @@ extension Library {
         #if os(iOS)
         .safeAreaInset(edge: .top, spacing: 0) {
             if detail?.kind == .album && !phoneSelection.isSelecting {
-                PhoneAlbumBar(pinned: true, back: { shuffling = nil; backToList() }) {
-                    PhoneAlbumButton(label: language[.settings], icon: "menu") { shuffling = nil; settings = true }
-                }
+                PhoneAlbumBar(pinned: true, back: { shuffling = nil; backToList() }) { EmptyView() }
             }
         }
         .disabled(playlistWrite != nil && (detail?.kind == .playlist || source.isSmartPlaylist))
@@ -575,7 +573,7 @@ extension Library {
         if tab == .all && detail == nil && !tracks.isEmpty { heading(phoneSearch ? (access == nil ? "Songs in your library" : "Songs on the server") : "Tracks") }
         if source.artistSection == .appearances && !tracks.isEmpty { heading("Guest tracks") }
         if detail?.kind == .artist && source.artistSection == .popularity && !tracks.isEmpty {
-            Text("ListenBrainz top 50 first when available. Other songs stay in library order.")
+            Text(listenBrainzCounts.isEmpty ? "In your library · ListenBrainz chart unavailable" : "In your library · ListenBrainz top 50 first")
                 .font(.callout).foregroundStyle(.secondary)
         }
         if phoneArtist { Text("All songs").font(.headline).frame(maxWidth: .infinity, alignment: .leading).id("artist-songs") }

@@ -6,6 +6,12 @@ import OtoHariHome
 import OtoHariPlayback
 
 #if os(iOS)
+struct HomeSwipeSample: Equatable {
+    let owner: String
+    let shelf: HomeShelf
+    let pins: [Pin]
+}
+
 enum LibraryNavRoute: Hashable {
     case category(Destination)
     case section(key: String, returnHome: Bool, historyIndex: Int)
@@ -316,6 +322,29 @@ extension Library {
             .padding(screenInset)
     }
 
+    private var libraryRootPreview: some View {
+        let saved = player.downloads.map { session.offlineOnly || (board.saved ?? !$0.online) } ?? false
+        let directory = model.library.directory && model.filters.onBoard(false).isEmpty
+        return VStack(alignment: .leading, spacing: directory ? 0 : 14) {
+            HStack {
+                PhonePageTitle(language[.library])
+                Spacer()
+                if player.downloads != nil && !session.offlineOnly {
+                    SubpageIconBadge(icon: "filter", active: saved)
+                }
+                if directory && saved {
+                    PageAction(label: language[.searchDownloads], icon: "search", action: {})
+                } else if !directory && !saved {
+                    PageAction(label: language[.refresh], icon: "refresh_cw", action: {})
+                }
+                if model.canEdit {
+                    PageAction(label: language[.savedEditLibrary], icon: "pencil", action: {})
+                }
+            }.padding(.vertical, directory ? 12 : 0)
+            libraryBoardPreview
+        }
+    }
+
     @ViewBuilder private var libraryBoardPreview: some View {
         let layout = model.library
         let sections = model.filters.onBoard(false)
@@ -334,21 +363,60 @@ extension Library {
         }
     }
 
+    // Preserve just the first Home shelf. The current tab's picks can belong
+    // to an entirely different destination when the listener swipes back.
+    private var homeSwipeSample: HomeSwipeSample? {
+        guard let owner = model.storageKey, home, !downloadedHome, !session.offlineOnly,
+              let first = picks.first, let shelf = model.layout.shelves.first(where: { $0.title == first.shelf })
+        else { return nil }
+        let pins = picks.prefix(6).prefix { $0.shelf == first.shelf }.map(\.pin)
+        return HomeSwipeSample(owner: owner, shelf: shelf, pins: pins)
+    }
+
     @ViewBuilder private var homePreviewRows: some View {
-        let pins = Array(model.layout.pins.prefix(7))
-        let sample = picks.isEmpty ? tracks.prefix(7).map(\.pin) : picks.prefix(7).map(\.pin)
-        let rows = Array((pins + sample).prefix(7))
-        if !pins.isEmpty { Text(language[.homePinned]).font(.headline) }
-        ForEach(rows.indices, id: \.self) { i in
-            let pin = rows[i]
-            HStack {
-                AppGlyph(name: i < pins.count ? "pin" : (pin.kind == .artist ? "user_round" : "disc_3"))
-                    .frame(width: 26, height: 26).foregroundStyle(uiColors.muted)
-                VStack(alignment: .leading) {
-                    Text(pin.title).font(.headline)
-                    Text(pin.detail).foregroundStyle(uiColors.muted).font(.subheadline)
-                }.lineLimit(1)
+        let pins = Array(model.layout.pins.prefix(6))
+        if !pins.isEmpty {
+            Text(language[.homePinned]).font(.headline)
+            ForEach(pins.indices, id: \.self) { i in homePreviewLine(pins[i]) }
+        }
+        if pins.count < 5, let sample = lastHomeSample, sample.owner == model.storageKey,
+           model.layout.shelves.contains(sample.shelf) {
+            Text(model.layout.title(sample.shelf, language)).font(.headline)
+            if sample.pins.first?.kind == .album {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 2), spacing: 12) {
+                    ForEach(sample.pins.indices, id: \.self) { index in
+                        let pin = sample.pins[index]
+                        VStack(alignment: .leading, spacing: 4) {
+                            Color.clear.aspectRatio(1, contentMode: .fit)
+                                .overlay {
+                                    GeometryReader { area in
+                                        AlbumThumbnail(session: session, id: pin.key,
+                                                       side: area.size.width, memoryOnly: true)
+                                    }
+                                }
+                            Text(pin.title).font(.headline)
+                            Text(pin.detail).foregroundStyle(uiColors.muted).font(.subheadline)
+                        }.lineLimit(1)
+                    }
+                }
+            } else {
+                ForEach(sample.pins.indices, id: \.self) { i in homePreviewLine(sample.pins[i]) }
             }
+        }
+    }
+
+    private func homePreviewLine(_ pin: Pin) -> some View {
+        HStack {
+            if pin.kind == .artist || pin.kind == .album {
+                AlbumThumbnail(session: session, id: pin.key, artist: pin.kind == .artist ? pin : nil,
+                               memoryOnly: true)
+            } else {
+                AppGlyph(name: "pin").frame(width: 26, height: 26).foregroundStyle(uiColors.muted)
+            }
+            VStack(alignment: .leading) {
+                Text(pin.title).font(.headline)
+                Text(pin.detail).foregroundStyle(uiColors.muted).font(.subheadline)
+            }.lineLimit(1)
         }
     }
 
@@ -362,21 +430,29 @@ extension Library {
                     settingsDirectoryPreview
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
-                        if target.id == "home" {
-                            PhoneHeader(offline: session.offlineOnly || savedHome == true, settings: {})
-                            if !downloadedHome { yearBanner }
-                        } else {
-                            Text(language[target.label])
-                                .font(.title2.bold()).foregroundStyle(uiColors.heading)
+                        VStack(alignment: .leading, spacing: 12) {
+                            if target.id == "home" {
+                                let offline = session.offlineOnly || savedHome == true
+                                PhoneHeader(offline: offline, settings: {})
+                                if !offline {
+                                    yearBanner
+                                    homePreviewRows
+                                }
+                            } else if target.id == "requests" {
+                                RequestPhoneHeader(downloads: false, close: {}, switchTab: {})
+                            } else if target.id == "search" {
+                                PhoneSearchHeader(input: .constant(""), libraryOnly: .constant(libraryOnly),
+                                    hasQuery: false, corners: CGFloat(theme.style?.corners ?? 12),
+                                    submit: {}, clear: {}, choose: { _ in }, downloads: nil,
+                                    year: {}, playlists: {}, mixes: {}) { EmptyView() }
+                            } else if target.id == "library" {
+                                libraryRootPreview
+                            } else {
+                                PhonePageTitle(language[target.label])
+                            }
                         }
-                        if target.id == "library" {
-                            libraryBoardPreview
-                        } else if target.id == "requests" {
-                            Divider()
-                        } else if target.id == "home" && !downloadedHome {
-                            homePreviewRows
-                        }
-                        Spacer(minLength: 0)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .clipped()
                         phoneDock(split: false, previewTab: target.route, previewRequests: target.id == "requests")
                             .padding(.horizontal, player.preferences.interfaceAppearance.floating ? 0 : -screenInset)
                     }.padding([.top, .horizontal], screenInset).foregroundStyle(uiColors.text)
@@ -1047,9 +1123,12 @@ extension Library {
 
     @ViewBuilder private func boardRootSnapshot(downloaded: Bool) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(downloaded ? language[.home] : language[.library])
-                .font(.largeTitle.bold()).foregroundStyle(uiColors.heading)
-            libraryBoardPreview
+            if downloaded {
+                PhoneHeader(offline: true, settings: {})
+                libraryBoardPreview
+            } else {
+                libraryRootPreview
+            }
             Spacer(minLength: 0)
         }
     }
@@ -1072,7 +1151,7 @@ extension Library {
                 PhoneHeader(offline: session.offlineOnly || savedHome == true, settings: {})
                 if !downloadedHome { yearBanner }
             } else {
-                Text(navigationLabel(page.source.destination)).font(.title2.bold()).foregroundStyle(uiColors.heading)
+                PhonePageTitle(navigationLabel(page.source.destination))
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
@@ -1342,9 +1421,11 @@ extension Library {
     #if os(iOS)
     @ViewBuilder func phoneExpandedPlayer(automaticLayout: LayoutTarget, activeLayout: LayoutTarget,
                                           grid: PlayerGrid, overlay: Bool) -> some View {
-        if immersivePlayer(activeLayout) {
+        // Presenting a child sheet must not replace or inset the immersive grid below it.
+        if grid.immersive && player.current != nil {
             LibraryContent { self.playerPanel(target: activeLayout) }
                 .background { playlistActionTarget }
+                .playerSwipe(.playing, enabled: player.current != nil, scroll: .bottom, move: playerPane)
                 .statusBarHidden()
                 .persistentSystemOverlays(.hidden)
                 .accessibilityElement(children: .contain)
@@ -1352,7 +1433,7 @@ extension Library {
                 .accessibilityAction(.escape) { collapsePlayer() }
                 .accessibilityAction(named: Text("Back to music")) { collapsePlayer() }
         } else {
-            PhoneGridFrame(grid: grid, overlay: overlay, move: nil, header: {
+            PhoneGridFrame(grid: grid, overlay: overlay, move: player.current == nil ? nil : playerPane, header: {
                 HStack {
                     Button(action: collapsePlayer) {
                         GridHeaderIcon(name: "chevron_down")
@@ -1378,8 +1459,8 @@ extension Library {
     }
 
     @ViewBuilder func phoneExpandedPlayerSheet(automaticLayout: LayoutTarget, activeLayout: LayoutTarget) -> some View {
-        let inset = immersivePlayer(activeLayout) ? CGFloat.zero : screenInset
         let grid = PlayerGrid.defaultGrid(for: activeLayout, grids: player.preferences.grids, bar: player.preferences.timeline)
+        let inset = grid.immersive && player.current != nil ? CGFloat.zero : screenInset
         let overlay = grid.overlayHeader && !inlineLyrics && playerVisual == .none
         phoneExpandedPlayer(automaticLayout: automaticLayout, activeLayout: activeLayout, grid: grid, overlay: overlay)
             .padding(overlay ? 0 : inset)
@@ -1602,9 +1683,7 @@ extension Library {
 
     @ViewBuilder func phoneTrackActionsSheet(_ track: Track, target: LayoutTarget) -> some View {
         if expanded && !playerQueue {
-            trackMenu(track, target: target)
-                .listeningSheetSurface()
-                .presentationDragIndicator(.visible)
+            playerActionSheet(track, target: target)
         } else {
             browseTrackMenu(track, target: target).id(track.id)
         }
@@ -1675,6 +1754,10 @@ extension Library {
         #if os(iOS)
         if home && !requests && fileSearch == nil {
             PhoneHeader(offline: session.offlineOnly || savedHome == true, tablet: tablet, settings: { settings = true })
+                .onAppear { lastHomeSample = homeSwipeSample }
+                .onChange(of: homeSwipeSample) { sample in
+                    if let sample { lastHomeSample = sample }
+                }
         } else if recap != nil || (albumPin != nil && !requests && fileSearch == nil) {
             // The recap and phone album header carries Back and Settings over its artwork.
             EmptyView()

@@ -56,13 +56,14 @@ public struct ArtistEntry: Sendable {
     public let song: Track?
     public internal(set) var place: AlbumPlace? = nil
     public internal(set) var year: String? = nil
+    public internal(set) var listenBrainzCount: Int? = nil
 
     public func withRequested(_ requested: Bool = true) -> ArtistEntry {
         let updated = CatalogItem(kind: sample.kind, title: sample.title, artist: sample.artist,
                                   context: sample.context, requested: requested, group: sample.group,
                                   requestable: !requested && !owned)
         return ArtistEntry(sample: updated, group: group, owned: owned, albumID: albumID,
-                           song: song, place: place, year: year)
+                           song: song, place: place, year: year, listenBrainzCount: listenBrainzCount)
     }
 
     fileprivate static func album(_ row: Row, artist: CatalogArtist, chart: Bool) -> ArtistEntry? {
@@ -431,7 +432,13 @@ public extension DroppedNeedle.LibrarySession {
                              coverTile: "group:" + position.group)
             }
             let sample = CatalogItem(kind: .track, title: title, artist: name, context: album, requested: false)
-            return ArtistEntry(sample: sample, group: row.catalogID("release_group_mbid"), owned: track != nil, albumID: nil, song: track)
+            let listens: Int?
+            if data.label("source") == "listenbrainz", let number = row["listen_count"] as? NSNumber,
+               CFGetTypeID(number) != CFBooleanGetTypeID(), let count = number as? Int, count >= 0 {
+                listens = count
+            } else { listens = nil }
+            return ArtistEntry(sample: sample, group: row.catalogID("release_group_mbid"), owned: track != nil,
+                               albumID: nil, song: track, listenBrainzCount: listens)
         }
         return ArtistPage(entries: entries, next: nil, message: notice)
     }

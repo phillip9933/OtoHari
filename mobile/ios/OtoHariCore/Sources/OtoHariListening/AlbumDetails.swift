@@ -7,8 +7,10 @@ import OtoHariPlayback
 struct AlbumDetails {
     var owner: String?
     var profile: AlbumProfile?
+    var profileLoaded = false
     var notes: AlbumNotes?
     var flames = [String: Flame]()
+    var listens = [String: Int]()
     var ratings = [String: Int]()
     var ratingError = false
 
@@ -36,41 +38,49 @@ struct AlbumLoader: View {
     let complete: Bool
     let stars: Bool
     let refresh: Int
+    let membershipRevision: Int
     @Binding var state: AlbumDetails
     let expired: () -> Void
 
     var body: some View {
         Color.clear
             .onAppear { if state.owner != pin.id { state = AlbumDetails(owner: pin.id) } }
-            .task {
+            .task(id: membershipRevision) {
                 guard pin.kind == .album else { return }
+                defer { if !Task.isCancelled { state.profileLoaded = true } }
                 do {
                     let result = try await session.albumProfile(pin)
                     try Task.checkCancellation()
                     state.profile = result
-                    if let group = result.group {
-                        let notes = try await session.albumNotes(group)
-                        try Task.checkCancellation()
-                        state.notes = notes
-                    }
                 } catch DNError.signedOut { if !Task.isCancelled { expired() } }
-                catch { /* A missing profile doesn't prevent playback. */ }
+                catch { if !Task.isCancelled { state.profile = nil } }
+            }
+            .task(id: state.profile?.group) {
+                guard state.owner == pin.id, let group = state.profile?.group else { return }
+                do {
+                    let notes = try await session.albumNotes(group)
+                    try Task.checkCancellation()
+                    state.notes = notes
+                } catch DNError.signedOut { if !Task.isCancelled { expired() } }
+                catch { /* Missing notes don't prevent playback. */ }
             }
             .task(id: complete ? tracks.map(\.id) : []) {
                 guard pin.kind == .album else { return }
                 state.flames = [:]
-                guard complete else { return }
+                state.listens = [:]
+                guard complete, !session.offlineOnly else { return }
                 do {
-                    let tiers = try await session.albumFlames(tracks)
+                    let popularity = try await session.albumPopularity(tracks, includeListens: !television)
                     try Task.checkCancellation()
-                    state.flames = tiers
+                    state.flames = popularity.flames
+                    state.listens = popularity.listens
                 } catch DNError.signedOut { if !Task.isCancelled { expired() } }
                 catch { /* Popularity is optional. */ }
             }
             .task(id: stars ? [String(refresh)] + tracks.map(\.id) : []) {
                 state.ratings = [:]
                 state.ratingError = false
-                guard stars, !tracks.isEmpty else { return }
+                guard stars, !session.offlineOnly, !tracks.isEmpty else { return }
                 do {
                     let result = try await session.ratings(tracks)
                     try Task.checkCancellation()
@@ -150,7 +160,6 @@ struct PhoneAlbumButton: View {
 struct TurningAlbum: View {
     let account: ListeningAccount
     let pin: Pin
-    @AppStorage("albumStars") private var stars = false
     @State private var read: AlbumTurn<UIImage>.Read?
     @State private var cover = AlbumTurn<UIImage>.Cover()
     @State private var page: BrowsePage?
@@ -158,7 +167,7 @@ struct TurningAlbum: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 0) {
-                PhoneAlbumHeader(session: account.session, pin: pin, state: AlbumDetails(), stars: .constant(stars),
+                PhoneAlbumHeader(session: account.session, pin: pin, state: AlbumDetails(),
                                  model: account.model, player: account.player, turnCover: cover, tracks: page?.tracks ?? [],
                                  paged: page?.next != nil, serverPlays: page?.serverPlays ?? [:],
                                  shuffle: { _, _ in PhoneAlbumButton(label: "Shuffle", icon: "shuffle", action: {}) },
@@ -177,36 +186,32 @@ struct TurningAlbum: View {
 
 struct PhoneAlbumHeader<Shuffle: View>: View {
     enum Action {
-        case back, settings, queue, editions, transfers(String), open(Pin), song(Track)
+        case back, queue, editions, transfers(String), open(Pin), song(Track)
         case play([Track], Int, Bool), select([Track]), playlist([Track]), downloads(DownloadPolicy)
         case cancelShuffle
-    }
-    private enum Availability: String, CaseIterable {
-        case all = "All tracks", saved = "Available offline", online = "Online only"
     }
     @Environment(\.listeningColors) private var colors
     @Environment(\.appLanguage) private var language
     let session: DroppedNeedle.LibrarySession
     let pin: Pin
     let state: AlbumDetails
-    @Binding var stars: Bool
     @ObservedObject var model: HomeModel
     @ObservedObject var player: LibraryPlayer
     let turnCover: AlbumTurn<UIImage>.Cover?
     let tracks: [Track]
     let paged: Bool
     let serverPlays: [String: Int]
+    var membership: AlbumMembership? = nil
     var missingTracksExpired: (() -> Void)? = nil
     let shuffle: ([Track], Bool) -> Shuffle
     let action: (Action) -> Void
     @State private var menu = false
-    @State private var reversed = false
-    @State private var filter = false
-    @State private var availability = Availability.all
+    @State private var order = AlbumTrackOrder.number
+    @State private var offlineOnly = false
     @State private var saved = Set<String>()
     @State private var ready = false
 
-    private var naturalOrder: Bool { !reversed && availability == .all }
+    private var naturalOrder: Bool { order == .number && !offlineOnly }
     private var artist: String {
         if let artist = state.profile?.artist { return artist.title }
         return pin.detail.isEmpty ? tracks.first?.albumArtistName ?? "" : pin.detail
@@ -238,9 +243,7 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
                 ], startPoint: .top, endPoint: .bottom)
             }
             .overlay(alignment: .top) {
-                PhoneAlbumBar(pinned: false, back: { action(.back) }) {
-                    PhoneAlbumButton(label: language[.settings], icon: "menu", translucent: true) { action(.settings) }
-                }
+                PhoneAlbumBar(pinned: false, back: { action(.back) }) { EmptyView() }
             }
             .overlay(alignment: .bottom) {
                 VStack(spacing: 2) {
@@ -257,7 +260,6 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
     }
 
     @ViewBuilder private func controls(_ songs: [Track]) -> some View {
-        PhoneAlbumButton(label: "Album actions", icon: "ellipsis_vertical") { action(.cancelShuffle); menu = true }
         if !songs.isEmpty {
             shuffle(songs, naturalOrder)
             Button { action(.play(songs, 0, naturalOrder)) } label: {
@@ -279,28 +281,37 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
         } else {
             PhoneAlbumButton(label: "Browse editions", icon: "disc_3") { action(.editions) }
         }
+        PhoneAlbumButton(label: "Album actions", icon: "ellipsis_vertical") { action(.cancelShuffle); menu = true }
     }
 
-    @ViewBuilder private func tools(_ count: Int) -> some View {
-        Button { reversed.toggle(); action(.cancelShuffle) } label: {
-            HStack(spacing: 4) {
-                Text("Track number")
-                Image(systemName: reversed ? "arrow.up" : "arrow.down")
-            }.subpagePill(active: reversed)
-        }.accessibilityValue(reversed ? "Descending" : "Ascending")
-        Spacer(minLength: 2)
-        Text((count == 1 ? "1 track" : "\(count) tracks") + (paged ? " loaded" : "")).foregroundStyle(colors.muted)
-        Button { stars.toggle() } label: {
-            HStack(spacing: 4) {
-                AppGlyph(name: stars ? "star_filled" : "star").frame(width: 17, height: 17)
-                Text("Ratings")
-            }.subpagePill(active: stars)
-        }.accessibilityAddTraits(stars ? .isSelected : [])
-        if ready {
-            PhoneAlbumButton(label: "Filter album tracks", icon: "filter", active: filter || availability != .all) {
-                filter.toggle()
+    private var tools: some View {
+        HStack(spacing: 8) {
+            Menu {
+                Picker("Sort tracks", selection: $order) {
+                    ForEach(AlbumTrackOrder.allCases, id: \.self) { choice in
+                        Text(choice.rawValue).tag(choice)
+                            .disabled(choice.byListens && state.listens.isEmpty)
+                    }
+                }
+                Text(state.listens.isEmpty ? "ListenBrainz counts unavailable" : "Listen counts from ListenBrainz")
+            } label: {
+                HStack(spacing: 6) {
+                    Text(order.rawValue)
+                    Image(systemName: "chevron.down").font(.caption)
+                }.foregroundStyle(colors.text).frame(minHeight: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Sort tracks").accessibilityValue(Text(order.rawValue))
+            Spacer(minLength: 0)
+            if ready {
+                Button { offlineOnly.toggle() } label: {
+                    HStack(spacing: 6) {
+                        AppGlyph(name: offlineOnly ? "check" : "download").frame(width: 17, height: 17)
+                        Text("Offline only")
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .foregroundStyle(offlineOnly ? colors.accent : colors.muted)
+                .accessibilityAddTraits(offlineOnly ? .isSelected : [])
             }
-        }
+        }.font(.subheadline).buttonStyle(.plain)
     }
 
     private func row(_ title: String, icon: String, run: @escaping () -> Void) -> some View {
@@ -358,6 +369,7 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
                         }
                     }
                     row("Play queue", icon: "list_music") { finish(.queue) }
+                    if let membership, membership.inMenu { membership }
                 }
             }
             Divider()
@@ -390,9 +402,12 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
                             if let duration = track.durationSeconds, (0...604800).contains(duration) {
                                 Text(String(format: "%d:%02d", Int(duration) / 60, Int(duration) % 60))
                             }
-                            if stars, let count = state.ratings[track.id], (1...5).contains(count) {
+                            if let count = state.ratings[track.id], (1...5).contains(count) {
                                 Text(String(repeating: "★", count: count)).font(.caption)
                                     .accessibilityLabel("\(count) stars")
+                            }
+                            if order.byListens, let listens = state.listens[track.id] {
+                                Text(listens == 1 ? "1 listen" : "\(listens.formatted()) listens")
                             }
                             if let plays = serverPlays[track.id] { Text(plays == 1 ? "1 server play" : "\(plays) server plays") }
                             if track.artistName != artist { Text(track.artistName).lineLimit(1) }
@@ -410,8 +425,8 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
     }
 
     var body: some View {
-        let rows = tracks.indices.filter { availability == .all || saved.contains(tracks[$0].id) == (availability == .saved) }
-        let positions = reversed ? Array(rows.reversed()) : rows
+        let rows = tracks.indices.filter { !offlineOnly || saved.contains(tracks[$0].id) }
+        let positions = order.ordered(rows, tracks: tracks, listens: state.listens)
         let songs = positions.map { tracks[$0] }
         VStack(spacing: 4) {
             cover
@@ -425,21 +440,10 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
                 HStack(spacing: 6) { controls(songs) }.fixedSize(horizontal: true, vertical: false)
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) { controls(songs) }
             }.padding(.vertical, 6)
+            if let membership, !membership.inMenu { membership.id(pin.id) }
             if !tracks.isEmpty {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) { tools(songs.count) }
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) { tools(songs.count) }
-                }.font(.subheadline).buttonStyle(.plain)
-                if filter {
-                    Text("\(tracks.filter { saved.contains($0.id) }.count) available offline").foregroundStyle(colors.muted)
-                    Picker("Track availability", selection: $availability) {
-                        ForEach(Availability.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                    }.pickerStyle(.menu)
-                } else if availability != .all {
-                    Button { availability = .all } label: {
-                        Text(availability.rawValue + " ×").subpagePill(active: true)
-                    }.buttonStyle(.plain)
-                }
+                Divider()
+                tools
                 if songs.isEmpty { Text("No tracks match this availability.").foregroundStyle(colors.muted) }
             }
             if state.ratingError { Text("Ratings unavailable").foregroundStyle(colors.muted) }
@@ -452,7 +456,11 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
         }
         .multilineTextAlignment(.center).frame(maxWidth: .infinity)
         .sheet(isPresented: $menu) { actions(songs) }
-        .onChange(of: availability) { _ in action(.cancelShuffle); filter = false }
+        .onChange(of: order) { _ in action(.cancelShuffle) }
+        .onChange(of: offlineOnly) { _ in action(.cancelShuffle) }
+        .onChange(of: state.listens.isEmpty) { empty in
+            if empty && order.byListens { order = .number }
+        }
         .background {
             if let store = player.downloads {
                 Color.clear.onReceive(store.$songs) { saved = Set($0.map { $0.track.id }) }
@@ -465,7 +473,7 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
                 song(songs, index: index, original: positions[index], active: current == index)
             }
         }
-        if availability == .all, let expired = missingTracksExpired, let profile = state.profile {
+        if !offlineOnly, let expired = missingTracksExpired, let profile = state.profile {
             MissingAlbumTracks(session: session, player: player, pin: pin, profile: profile,
                                library: tracks, expired: expired)
         }

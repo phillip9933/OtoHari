@@ -92,6 +92,7 @@ public struct BrowsePage: Sendable {
     public let extent: QueueExtent?
     public let tracks: [Track]
     public let serverPlays: [String: Int]
+    public let listenBrainzCounts: [String: Int]
     public let next: String?
     public let picks: [Pick]
     public let soundSeed: Track?
@@ -119,6 +120,7 @@ public struct BrowsePage: Sendable {
         extent = page?.extent
         tracks = page?.items ?? []
         serverPlays = page?.serverPlays ?? [:]
+        listenBrainzCounts = page?.listenBrainzCounts ?? [:]
         self.next = page?.next ?? next
         self.picks = picks
     }

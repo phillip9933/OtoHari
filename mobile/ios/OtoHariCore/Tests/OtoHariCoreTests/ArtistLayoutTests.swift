@@ -13,12 +13,23 @@ final class ArtistLayoutTests: XCTestCase {
         XCTAssertTrue(layout.isVisible(.fullDiscography))
         XCTAssertTrue(layout.isVisible(.bio))
         XCTAssertTrue(layout.isVisible(.similarArtists))
+        XCTAssertFalse(layout.isVisible(.topSongs))
         XCTAssertFalse(layout.isVisible(.favorites))
         XCTAssertFalse(layout.isVisible(.rated))
         XCTAssertEqual(
             layout.allOrderedWidgets,
-            [.inLibrary, .trackSpotlight, .fullDiscography, .bio, .similarArtists, .favorites, .rated]
+            [.inLibrary, .trackSpotlight, .fullDiscography, .bio, .similarArtists, .topSongs, .favorites, .rated]
         )
+    }
+
+    func testTopSongsIsIndependentOfTrackSpotlight() throws {
+        var layout = ArtistPageLayout()
+        layout.setVisible(.trackSpotlight, false)
+        layout.setVisible(.topSongs, true)
+        let restored = ArtistPageLayout.decode(from: try layout.encode())
+        XCTAssertTrue(restored.isVisible(.topSongs))
+        XCTAssertFalse(restored.isVisible(.trackSpotlight))
+        XCTAssertEqual(restored.visibleWidgets.last, .topSongs)
     }
 
     func testJsonRoundTripPreservesOrderAndHiddenWidgets() throws {

@@ -91,8 +91,8 @@ Allow an icon alone for familiar, frequent actions such as Play/Pause, Next, Bac
 | Task | Svelte | Compose | SwiftUI |
 | --- | --- | --- | --- |
 | Header / navigation | App.svelte and existing board navigation | PhoneHeader, PhoneNavigation, DirectoryLink | PhoneHeader, PhoneNavigation, DirectoryLink |
-| Lead and secondary commands | app.css `.primary`, `.secondary`, `.icon-button`, `.text-button` | PageAction, PhoneIcon, AlbumIcon, MenuAction | PageAction, PhoneAlbumButton, PhoneTrackActions |
-| Player and row options | PlayerMoreMenu, TrackActions | PhonePlayerMenu, PhoneTrackMenu | PhonePlayerActions, PhoneTrackActions |
+| Lead and secondary commands | app.css `.primary`, `.secondary`, `.icon-button`, `.text-button` | PageAction, PhoneIcon, AlbumIcon, MenuAction | PageAction, PhoneAlbumButton, PhonePlayerActions |
+| Player and row options (Song, Mix & DJ, Audio) | PlayerMoreMenu, TrackActions | PhonePlayerMenu | PhonePlayerActions |
 | Queue | PlayerView and SavedQueues | Queue and QueueFinder | QueueView and QueueFinder |
 
 Use the closest implementation in the current branch. If two screens need the same new behavior, define the variant alongside the shared component, document where it belongs and add an example. Keep component parameters about purpose and state. Avoid per-screen fill, radius and padding overrides.

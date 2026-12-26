@@ -5,6 +5,35 @@ import XCTest
 #endif
 
 final class LyricSheetTests: XCTestCase {
+    func testSyncLabelRequiresRealWordChangesAndFallsBackToSuppliedLineTiming() {
+        let line = LyricLine(text: "Alpha beta", start: 1)
+        let enhanced = LyricLine(text: "<00:01.00>Alpha <00:01.50>beta<00:01.90>", start: 1)
+        let rows = [enhanced, LyricLine(text: "Gamma delta", start: 2)].lyricSheet()
+        let timeline = LyricTimeline(rows)
+        XCTAssertEqual(timeline.syncLabel, .wordSynced)
+        XCTAssertEqual(timeline.frame(at: 1.499, rate: 1).word, 0)
+        XCTAssertEqual(timeline.frame(at: 1.5, rate: 1).word, 1)
+        XCTAssertNil(timeline.frame(at: 1.9, rate: 1).word)
+        XCTAssertEqual(timeline.frame(at: 2.2, rate: 1).current, 1)
+        XCTAssertNil(timeline.frame(at: 2.2, rate: 1).word)
+        #if os(iOS)
+        XCTAssertEqual(karaokeLineState(for: rows[0], at: 1.499, fallbackWord: nil).activeWord, 0)
+        XCTAssertEqual(karaokeLineState(for: rows[0], at: 1.5, fallbackWord: nil).activeWord, 1)
+        XCTAssertTrue(karaokeLineState(for: rows[1], at: 2.2, fallbackWord: nil).phases.isEmpty)
+        #endif
+
+        let regular = LyricTimeline([line].lyricSheet())
+        XCTAssertEqual(regular.syncLabel, .lineSynced)
+        XCTAssertEqual(regular.frame(at: 1.5, rate: 1).current, 0)
+        XCTAssertNil(regular.frame(at: 1.5, rate: 1).word)
+        for text in ["<00:01>Alpha beta<00:02>", "<00:01>Alpha <00:01>beta", "<00:02>Alpha <00:01>beta"] {
+            XCTAssertEqual(LyricTimeline([LyricLine(text: text, start: 1)].lyricSheet()).syncLabel, .lineSynced)
+        }
+        let plain = LyricTimeline([LyricLine(text: line.text, start: nil)].lyricSheet())
+        XCTAssertEqual(plain.syncLabel, .plainLyrics)
+        XCTAssertNil(plain.frame(at: 1.5, rate: 1).current)
+    }
+
     func testBrowseUsesTimedRowsAndCannotSeekPastAnEarlierEndingEdition() {
         let rows = [LyricLine(text: "translation", start: nil), LyricLine(text: "late", start: 12),
                     LyricLine(text: "first", start: 2.5), LyricLine(text: "second", start: 5.6)].lyricSheet()

@@ -122,7 +122,11 @@ extension Library {
 
     @ViewBuilder var discoverHeader: some View {
         HStack {
-            if television { heading(language[.discover]) } else { Text(language[.discover]).font(.title2.bold()).foregroundStyle(uiColors.heading) }
+            #if os(iOS)
+            PhonePageTitle(language[.discover])
+            #else
+            heading(language[.discover])
+            #endif
             Spacer()
             if television && (!loading || reloadingBoard) {
                 PageAction(label: language[loading || loadingShelves ? .discoverRefresh : .refresh], icon: "refresh_cw", action: refreshBoard)
@@ -278,7 +282,7 @@ extension Library {
         let headingID = "heading:" + anchor
         let open: () -> Void = {
             if television {
-                restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: next, queueExtent: queueExtent,
+                restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, listenBrainzCounts: listenBrainzCounts, picks: libraryPicks, next: next, queueExtent: queueExtent,
                                       shelf: headingID, pinID: "", guide: nil, releasePages: [], owned: nil)
             }
             if let chart { guide = chart }
@@ -334,7 +338,7 @@ extension Library {
                          discovery: (player, forget, canPreview)) { index in
                 let card = data.cards[index]
                 if television {
-                    restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, picks: libraryPicks, next: next, queueExtent: queueExtent,
+                    restored = ReturnPage(source: source, tracks: tracks, serverPlays: serverPlays, listenBrainzCounts: listenBrainzCounts, picks: libraryPicks, next: next, queueExtent: queueExtent,
                                           shelf: anchor, pinID: card.returnKey(index), guide: nil, releasePages: [], owned: nil)
                 }
                 if shelf == .told { choices = card.preference ?? "" }

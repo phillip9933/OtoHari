@@ -6,19 +6,21 @@ struct AlbumMembership: View {
     let session: DroppedNeedle.LibrarySession
     let access: LibraryAccess
     let pin: Pin
+    let place: AlbumPlace?
     let expired: () -> Void
     let changed: () -> Void
+    var inMenu = false
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.listeningColors) private var colors
-    @State private var place: AlbumPlace?
+
     @State private var busy = false
     @State private var confirm = false
     @State private var problem = false
-    @State private var reload = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if problem {
-                Button("Check library status again") { reload += 1 }.listeningSecondary()
+            if problem || place == nil {
+                Button("Check library status again") { problem = false; changed() }.listeningSecondary()
             } else if let place, place != .missing {
                 if place != .yours {
                     Text(place.label).foregroundStyle(colors.muted)
@@ -26,8 +28,7 @@ struct AlbumMembership: View {
                 }
                 if busy { Text("Updating library…").foregroundStyle(colors.muted) }
                 else if place == .yours {
-                    Button("Remove from my library") { confirm = true }
-                        .listeningSecondary()
+                    removeButton
                         .alert("Remove \(pin.title)?", isPresented: $confirm) {
                             Button("Cancel", role: .cancel) {}
                             Button("Remove from my library", role: .destructive) { change(.yours) }
@@ -50,10 +51,20 @@ struct AlbumMembership: View {
                     }
                 }
             }
-        }.task(id: reload) {
-            do { place = try await session.albumPlace(pin.key); problem = false }
-            catch DNError.signedOut { expired() }
-            catch { if !Task.isCancelled { problem = true } }
+        }
+    }
+
+    @ViewBuilder private var removeButton: some View {
+        if inMenu {
+            Divider()
+            Button { confirm = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "minus").frame(width: 18, height: 18).accessibilityHidden(true)
+                    Text("Remove from my library")
+                }.frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+        } else {
+            Button("Remove from my library") { confirm = true }.listeningSecondary()
         }
     }
 
@@ -62,7 +73,11 @@ struct AlbumMembership: View {
         busy = true
         Task { @MainActor in
             defer { busy = false }
-            do { place = try await session.changeAlbum(pin.key, before: before, access: access); changed() }
+            do {
+                _ = try await session.changeAlbum(pin.key, before: before, access: access)
+                if inMenu { dismiss() }
+                changed()
+            }
             catch DNError.signedOut { expired() }
             catch { problem = true }
         }
@@ -99,7 +114,21 @@ struct CopyActions: View {
                         Menu("Rate all \(group.songs.count) copies") { ratingButtons }.listeningSecondary()
                         #endif
                     }
-                } else { Button("Find other copies") { load() }.listeningSecondary() }
+                } else {
+                    #if os(iOS)
+                    Button { load() } label: {
+                        HStack(spacing: 14) {
+                            AppGlyph(name: "search").frame(width: 20, height: 20).foregroundStyle(colors.accent)
+                            Text("Find other copies").foregroundStyle(colors.text)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    #else
+                    Button("Find other copies") { load() }.listeningSecondary()
+                    #endif
+                }
             }
         }
     }

@@ -526,6 +526,54 @@ struct ArtistDiscographySection: View {
     }
 }
 
+func artistListensLabel(_ listens: Int) -> String {
+    listens.formatted() + (listens == 1 ? " ListenBrainz listen" : " ListenBrainz listens")
+}
+
+struct ArtistSongRow: View {
+    @Environment(\.listeningColors) private var colors
+    let session: DroppedNeedle.LibrarySession
+    let player: LibraryPlayer
+    let track: Track
+    let index: Int
+    let current: Bool
+    let listens: Int?
+    let rating: Int?
+    let play: () -> Void
+    let more: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: play) {
+                HStack(spacing: 8) {
+                    Text(String(index + 1)).monospacedDigit().font(.caption).frame(minWidth: 20)
+                    QueueCover(track: track, session: session, player: player, side: 44)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(track.title).font(.headline).lineLimit(1)
+                            .foregroundStyle(current ? colors.accent : colors.text)
+                        Text(track.albumTitle.isEmpty ? track.artistName : track.albumTitle)
+                            .font(.subheadline).lineLimit(1)
+                        if let listens {
+                            Text(artistListensLabel(listens))
+                                .font(.caption).lineLimit(1)
+                        }
+                        if let rating, (1...5).contains(rating) {
+                            Text(String(repeating: "★", count: rating)).font(.caption).foregroundStyle(colors.accent)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    AppGlyph(name: "library_big").frame(width: 16, height: 16)
+                        .foregroundStyle(colors.accent).accessibilityLabel("In your library")
+                }
+                .foregroundStyle(colors.muted)
+                .frame(minHeight: 58)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            PhoneAlbumButton(label: "More for " + track.title, icon: "ellipsis_vertical", raised: false) { more() }
+        }
+    }
+}
+
 /// The artist's Songs source still owns the playback queue. Each shelf below
 /// reads just its first page and can fail independently of playback.
 struct PhoneArtistOverview<Shuffle: View>: View {
@@ -533,6 +581,7 @@ struct PhoneArtistOverview<Shuffle: View>: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.dynamicTypeSize) private var textSize
     @ObservedObject var model: HomeModel
+    let player: LibraryPlayer
     let session: DroppedNeedle.LibrarySession
     let artist: Pin
     let canPlay: Bool
@@ -650,73 +699,6 @@ struct PhoneArtistOverview<Shuffle: View>: View {
         }
     }
 
-    private func fullDiscographyShortcut(_ proxy: ScrollViewProxy) -> some View {
-        Button {
-            withAnimation { proxy.scrollTo("full-discography", anchor: .top) }
-        } label: {
-            HStack(spacing: 6) {
-                AppGlyph(name: "disc_3").frame(width: 15, height: 15)
-                Text("Full discography").font(.subheadline.weight(.semibold))
-                Image(systemName: "arrow.down").font(.caption.weight(.bold))
-            }
-            .foregroundStyle(colors.accent)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 38)
-            .phoneSurface(colors.surface, in: Capsule(), role: .control)
-            .overlay(Capsule().strokeBorder(colors.accent.opacity(0.35), lineWidth: 1))
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var downloadOptionsShortcut: some View {
-        Button {
-            showDownloadOptions = true
-        } label: {
-            HStack(spacing: 6) {
-                AppGlyph(name: "download").frame(width: 15, height: 15)
-                Text("Download options").font(.subheadline.weight(.semibold))
-            }
-            .foregroundStyle(colors.text)
-            .padding(.horizontal, 14)
-            .frame(minHeight: 38)
-            .phoneSurface(colors.surface, in: Capsule(), role: .control)
-            .overlay(Capsule().strokeBorder(colors.line.opacity(0.65), lineWidth: 1))
-            .frame(minHeight: 44)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Download options")
-    }
-
-    @ViewBuilder
-    private func shortcutCluster(proxy: ScrollViewProxy, showFullDiscography: Bool, hasDownloads: Bool) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                if showFullDiscography {
-                    fullDiscographyShortcut(proxy)
-                }
-                if hasDownloads {
-                    downloadOptionsShortcut
-                }
-            }
-            .fixedSize(horizontal: true, vertical: false)
-            .frame(maxWidth: .infinity)
-
-            VStack(spacing: 8) {
-                if showFullDiscography {
-                    fullDiscographyShortcut(proxy)
-                }
-                if hasDownloads {
-                    downloadOptionsShortcut
-                }
-            }
-            .frame(maxWidth: .infinity)
-        }
-    }
-
-    @ViewBuilder
     private var playPill: some View {
         Button(action: play) {
             HStack(spacing: 6) {
@@ -777,33 +759,66 @@ struct PhoneArtistOverview<Shuffle: View>: View {
         }
     }
 
+    private func artistSectionIcon(_ section: ArtistSection) -> String {
+        switch section {
+        case .songs: return "music.note.list"
+        case .popularity: return "chart.bar"
+        case .albums: return "opticaldisc"
+        case .appearances: return "music.mic"
+        case .favorites: return "heart"
+        case .rated: return "star"
+        case .related: return "person.2"
+        }
+    }
+
     private var menu: some View {
         Menu {
+            if model.canPin {
+                let pinned = model.layout.contains(artist)
+                Button { model.toggle(artist) } label: {
+                    Label(language[pinned ? .unpinShort : .pinShort], systemImage: pinned ? "pin.slash" : "pin")
+                }
+            }
             Button { customizing = true } label: {
                 Label("Customize artist page", systemImage: "slider.horizontal.3")
             }
-            PinButton(artist, model: model)
-            if !summary.isEmpty || !bio.isEmpty || !tags.isEmpty {
-                Button(language[.artistReadAbout]) { reading = true }
-            }
-            if let catalog = effectiveCatalog {
-                Button("All releases") { browse(catalog) }
-            }
-            if let station = profile?.radio ?? artist.libraryRadio {
-                Button(language[.artistRadio]) { open(station, []) }
-            }
-            Button("All songs", action: showSongs)
-            if ListeningRuntime.shared.account?.player.downloads != nil {
+            if player.downloads != nil {
                 Button { showDownloadOptions = true } label: {
                     Label("Download options", systemImage: "arrow.down.circle")
                 }
             }
-            if !libraryOnly && effectiveCatalog != nil {
-                Button("Refresh discography") { discographyRevision += 1 }
+            Divider()
+            Menu {
+                Button(action: showSongs) {
+                    Label("All songs", systemImage: "music.note.list")
+                }
+                ForEach(ArtistSection.allCases.filter { $0 != .songs }, id: \.self) { option in
+                    Button { change(option, .all) } label: {
+                        Label(option == .popularity ? "Top Songs" : option.rawValue, systemImage: artistSectionIcon(option))
+                    }
+                }
+            } label: {
+                Label("Browse music", systemImage: "opticaldisc")
             }
-            WebDetail(url: session.webPage(artist), label: "Open artist in web app")
-            ForEach(ArtistSection.allCases.filter { $0 != .songs }, id: \.self) { option in
-                Button(option.rawValue) { change(option, .all) }
+            Menu {
+                if !summary.isEmpty || !bio.isEmpty || !tags.isEmpty {
+                    Button { reading = true } label: {
+                        Label(language[.artistReadAbout], systemImage: "info.circle")
+                    }
+                }
+                if let catalog = effectiveCatalog {
+                    Button { browse(catalog) } label: {
+                        Label("Top charts & follow", systemImage: "chart.bar")
+                    }
+                    if !libraryOnly {
+                        Button { discographyRevision += 1 } label: {
+                            Label("Refresh discography", systemImage: "arrow.clockwise")
+                        }
+                    }
+                }
+                WebDetail(url: session.webPage(artist), label: "Open artist in web app")
+            } label: {
+                Label("Artist info & tools", systemImage: "info.circle")
             }
         } label: {
             ArtistHeroCircleIcon(name: "ellipsis_vertical")
@@ -956,7 +971,7 @@ struct PhoneArtistOverview<Shuffle: View>: View {
     private var spotlightHeight: CGFloat {
         let page = spotlightPage(for: spotlightTab)
         let failed = spotlightError(for: spotlightTab)
-        let rowHeight: CGFloat = textSize.isAccessibilitySize ? 84 : 60
+        let rowHeight: CGFloat = textSize.isAccessibilitySize ? 120 : 70
         if let page {
             if page.tracks.isEmpty { return 72 }
             let visibleCount = min(page.tracks.count, 5)
@@ -1021,40 +1036,14 @@ struct PhoneArtistOverview<Shuffle: View>: View {
 
     private func songRow(_ page: BrowsePage, index: Int, section: ArtistSection, showRatings: Bool) -> some View {
         let track = page.tracks[index]
-        return HStack(spacing: 5) {
-            Button {
+        return ArtistSongRow(
+            session: session, player: player, track: track, index: index,
+            current: current == track.id, listens: page.listenBrainzCounts[track.id],
+            rating: showRatings ? ratings[track.id] : nil, play: {
                 let source = BrowseSource(.artists, detail: artist, artistSection: section)
                 playTrack(page.tracks, index, source.continuation(page.next, extent: page.extent))
-            } label: {
-                HStack(spacing: 8) {
-                    Text(String(index + 1)).monospacedDigit().font(.caption).frame(minWidth: 22)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(track.title)
-                            .font(.headline)
-                            .lineLimit(1)
-                            .foregroundStyle(current == track.id ? colors.accent : colors.text)
-                        Text(track.albumTitle.isEmpty ? track.artistName : track.albumTitle)
-                            .font(.subheadline)
-                            .lineLimit(1)
-                        if showRatings, let count = ratings[track.id], count > 0 {
-                            Text(String(repeating: "★", count: count))
-                                .font(.caption)
-                                .foregroundStyle(colors.accent)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    if let duration = track.durationSeconds, (0...604800).contains(duration) {
-                        Text(String(format: "%d:%02d", Int(duration) / 60, Int(duration) % 60))
-                            .font(.caption)
-                            .monospacedDigit()
-                    }
-                }
-                .foregroundStyle(colors.muted)
-                .frame(minHeight: 58)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            PhoneAlbumButton(label: "More for " + track.title, icon: "ellipsis_vertical", raised: false) { more(track) }
-        }
+            }, more: { more(track) }
+        )
         .selectSong(page.tracks, at: index)
     }
 
@@ -1080,7 +1069,7 @@ struct PhoneArtistOverview<Shuffle: View>: View {
                     songRow(page, index: index, section: section, showRatings: showRatings)
                 }
                 if page.tracks.count > 5 || page.next != nil {
-                    Button("View all " + section.rawValue) { change(section, .all) }
+                    Button(section == .popularity ? "View all top songs" : "View all " + section.rawValue) { change(section, .all) }
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(colors.accent)
                         .frame(minHeight: 44)
@@ -1232,6 +1221,15 @@ struct PhoneArtistOverview<Shuffle: View>: View {
             }
         case .bio:
             bioWidget
+        case .topSongs:
+            standaloneTracksWidget(
+                title: "Top Songs",
+                section: .popularity,
+                page: topSongs,
+                failed: topSongsError,
+                emptyMessage: "No songs found in your library.",
+                showRatings: false
+            )
         case .favorites:
             standaloneTracksWidget(
                 title: "My favorites",
@@ -1276,11 +1274,6 @@ struct PhoneArtistOverview<Shuffle: View>: View {
                 heroHeader
                     .id("artist-top")
                 actionCluster
-                let showFullDiscography = !libraryOnly && pageLayout.isVisible(.fullDiscography)
-                let hasDownloads = ListeningRuntime.shared.account?.player.downloads != nil
-                if showFullDiscography || hasDownloads {
-                    shortcutCluster(proxy: proxy, showFullDiscography: showFullDiscography, hasDownloads: hasDownloads)
-                }
                 ForEach(visible) { widget in
                     widgetView(for: widget, proxy: proxy)
                 }

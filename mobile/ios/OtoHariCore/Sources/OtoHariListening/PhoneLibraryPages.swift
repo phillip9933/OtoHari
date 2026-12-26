@@ -189,7 +189,7 @@ struct PhoneLibraryPicks: View {
                 PageTile(session: session, display: display, title: pin.title, subtitle: pick.subtitle,
                          artwork: pin.key, group: pin.artworkGroup, artist: pin.kind == .artist ? pin : nil, genre: pin.kind == .genre,
                          open: { open(index) }) {
-                    if model.canPin {
+                    if model.canPin && !(display.grid && pin.kind == .album) {
                         Menu { options(pick) } label: {
                             AppGlyph(name: "ellipsis_vertical").frame(width: 18, height: 18)
                                 .foregroundStyle(colors.text).frame(width: 44, height: 44)

@@ -85,9 +85,10 @@ struct PhoneGridFrame<Header: View, Content: View>: View {
                             })
                     }
                     .coordinateSpace(name: viewport)
-                    .playerSwipe(.playing, enabled: move != nil, scroll: scroll) { move?($0) }
+                    .playerSwipe(.playing, enabled: move != nil, scroll: scroll == .scrolling ? .scrolling : .bottom) { move?($0) }
                 } else {
-                    content().playerSwipe(.playing, enabled: move != nil) { move?($0) }
+                    // Leave downward dismissal to the native sheet; only own the upward queue gesture.
+                    content().playerSwipe(.playing, enabled: move != nil, scroll: .bottom) { move?($0) }
                 }
             }
             .overlay(alignment: .top) {
@@ -101,7 +102,7 @@ struct PhoneGridFrame<Header: View, Content: View>: View {
     }
 
     private var shortcuts: some View {
-        header().playerSwipe(.playing, enabled: move != nil) { move?($0) }
+        header().playerSwipe(.playing, enabled: move != nil, scroll: .bottom) { move?($0) }
     }
 }
 

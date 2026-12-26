@@ -79,9 +79,7 @@ struct PhoneSearchHeader<Options: View>: View {
     }
 
     private var searchTitle: some View {
-        Text(language[.search])
-            .font(compact ? .headline : .largeTitle.bold()).tracking(-1)
-            .foregroundStyle(colors.accent).accessibilityAddTraits(.isHeader)
+        PhonePageTitle(language[.search])
     }
 
     private var librarySwitch: some View {

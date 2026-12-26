@@ -16,10 +16,12 @@ final class ArtistCatalogClientTests: ClientFixture {
         let session = try await api.link(name: "TV") { _ in }
         let ranked = try await source.load(session, layout: HomeLayout())
         XCTAssertEqual(ranked.tracks.map(\.id), ["three", "two", "four", "one"])
+        XCTAssertEqual(ranked.listenBrainzCounts, ["two": 10, "three": 23, "four": 10])
         XCTAssertNil(ranked.next)
         XCTAssertTrue(calls.dropLast().last!.url!.absoluteString.contains("source=listenbrainz"))
         XCTAssertTrue(calls.last!.url!.absoluteString.contains("after=p"))
         let fallback = try await source.load(session, layout: HomeLayout())
+        XCTAssertTrue(fallback.listenBrainzCounts.isEmpty)
         XCTAssertEqual(fallback.next, "p")
         XCTAssertEqual(fallback.tracks.map(\.id), ["one", "two"])
     }
@@ -97,8 +99,8 @@ final class ArtistCatalogClientTests: ClientFixture {
 
     func testChartUsesOnlyLocalFilesMatchingExactPositions() async throws {
         let api = try fixture(providers, challenge, token, """
-            {"songs":[{"title":"Local","release_group_mbid":"\(group)","track_number":3},
-            {"title":"Remote","release_group_mbid":"\(group)","disc_number":2,"track_number":3},{"title":"Missing"}]}
+            {"source":"listenbrainz","songs":[{"title":"Local","listen_count":42,"release_group_mbid":"\(group)","track_number":3},
+            {"title":"Remote","listen_count":11,"release_group_mbid":"\(group)","disc_number":2,"track_number":3},{"title":"Missing"}]}
             """, """
             {"items":[{"source":"remote","release_group_mbid":"\(group)","disc_number":2,"track_number":3,"track_source_id":"wrong"},
             {"source":"local","release_group_mbid":"\(band.id)","track_number":3,"track_source_id":"other"},
@@ -108,6 +110,7 @@ final class ArtistCatalogClientTests: ClientFixture {
         let page = try await session.artistPage(band, section: .topSongs)
         XCTAssertEqual(page.entries.map { $0.song?.id }, ["file", nil, nil])
         XCTAssertEqual(page.entries.first?.song?.durationSeconds, 42.5)
+        XCTAssertEqual(page.entries.map { $0.listenBrainzCount }, [42, 11, nil])
         let song = try XCTUnwrap(page.entries.first?.song)
         let queue = QueueSnapshot(tracks: [song], index: 0, offsetMs: 2100, repeatMode: 0, next: nil)
         let restored = try XCTUnwrap(QueueSnapshot.decode(try XCTUnwrap(queue.encoded()))?.tracks.first)

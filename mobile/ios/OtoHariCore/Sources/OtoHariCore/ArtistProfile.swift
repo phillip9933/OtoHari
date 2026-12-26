@@ -81,6 +81,12 @@ extension DroppedNeedle.LibrarySession {
             func score(_ track: Track) -> Int { scores[track.seed?.recording ?? ""] ?? -1 }
             var result = TrackPage(items: songs.sorted { score($0) > score($1) }, next: nil)
             result.serverPlays = plays
+            // These totals describe recordings, not plays on this server.
+            for track in songs {
+                if let key = track.seed?.recording, let count = scores[key] {
+                    result.listenBrainzCounts[track.id] = count
+                }
+            }
             return result
         } catch DNError.signedOut { throw DNError.signedOut }
         catch { try Task.checkCancellation(); return first }
