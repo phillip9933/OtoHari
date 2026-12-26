@@ -280,7 +280,9 @@ internal fun Modifier.dragPage(
             // Register the leading pointer before the first move. Sliders,
             // scrolling lists and mini-player gestures keep first refusal.
             val fullPageHorizontal = id is SectionAction
-            val pass = if (fullPageHorizontal) PointerEventPass.Initial else PointerEventPass.Main
+            // Queue receives a pull at the top before LazyColumn can consume it
+            // as overscroll. Its row grips and selection handler still see it first.
+            val pass = if (fullPageHorizontal || id == PlayerPane.Queue) PointerEventPass.Initial else PointerEventPass.Main
             val down = awaitFirstDown(requireUnconsumed = false, pass = pass)
             if (fullPageHorizontal) host.childOwnsHorizontal = false
             if (id is EdgeAction) {

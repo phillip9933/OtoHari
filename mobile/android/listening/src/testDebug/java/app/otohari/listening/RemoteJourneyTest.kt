@@ -15338,6 +15338,42 @@ class RemoteJourneyTest {
         assertEquals(1, server.events.count { it == "stop:2" })
     }
 
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phoneSwipeDownOnQueueRowsReturnsOnlyFromTopAndLeavesGripsAlone() {
+        val songs = (1..28).map { app.otohari.core.Track("$it", "Song $it", "Band", "Record", "record", 12.0) }
+        lateinit var library: LibraryPlayer
+        launchLibrary(false) { library = it }
+        awaitPlayback(library) { library.savedQueues.value != null }
+        ui.runOnIdle {
+            library.load(app.otohari.core.QueueName(java.util.UUID.randomUUID(), "On the road", songs.size),
+                app.otohari.core.QueueSnapshot(songs, 0, 2400, 0, null))
+        }
+        ui.waitForIdle()
+        expandPlayer()
+        ui.onNodeWithContentDescription("Track position").performTouchInput {
+            swipe(center, center.copy(y = center.y - 160f), 220)
+        }
+        ui.onNodeWithText("On the road").assertIsDisplayed()
+        dragGrip("2 · Song 2", "4 · Song 4")
+        ui.onNodeWithContentDescription("Move track 4 · Song 2").assertIsDisplayed()
+        fun pull(title: String) {
+            ui.onNodeWithText(title).performTouchInput {
+                swipe(center, center.copy(y = center.y + 240f), 280)
+            }
+            ui.waitForIdle()
+        }
+        ui.onNode(hasScrollToIndexAction()).performScrollToIndex(2)
+        pull("Song 5")
+        ui.onNodeWithText("Song 1").assertIsDisplayed()
+        ui.onNodeWithText("On the road").assertIsDisplayed()
+        pull("Song 3")
+        ui.onNodeWithText("On the road").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Track position").assertIsDisplayed()
+        assertEquals(2400L, library.player.currentPosition)
+        assertFalse(library.player.playWhenReady)
+        assertTrue(server.events.isEmpty())
+    }
+
     @Test @Config(qualifiers = "w340dp-h418dp-port-mdpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun phoneSwipeScrollsShortPlayerBeforeOpeningQueue() = shortPlayerQueue(false)

@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
@@ -47,6 +48,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.media3.common.Player
 import app.otohari.core.GuestDJMode
 import app.otohari.core.InterfaceLabel
+import app.otohari.core.PlayerPane
 import app.otohari.core.QueueCount
 import app.otohari.core.QueueHit
 import app.otohari.core.UpcomingOrder
@@ -212,6 +214,17 @@ internal fun QueueRefill(library: LibraryPlayer, status: LibraryPlayer.Refill, b
     }
 }
 
+/** Keep the header available at any position. A pull on a song returns
+ * only from the top, never in the middle of scrolling through earlier songs. */
+@Composable
+private fun Modifier.queueReturn(back: (() -> Unit)?, list: LazyListState? = null, enabled: Boolean = true): Modifier {
+    if (back == null) return this
+    return dragPage(PlayerPane.Queue, vertical = true,
+        target = { SwipeTarget.Player(PlayerPane.Playing) },
+        accepts = { step -> step == -1 && enabled && (list == null || !list.canScrollBackward && !list.isScrollInProgress) },
+        move = { back() })
+}
+
 @Composable
 internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, index: Int, television: Boolean,
                                session: app.otohari.core.DroppedNeedle.Session, expired: () -> Unit, savePlaylist: (List<Track>) -> Unit, more: (Track) -> Unit) {
@@ -221,7 +234,7 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
 @Composable
 internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, index: Int, television: Boolean,
                                session: app.otohari.core.DroppedNeedle.Session, expired: () -> Unit, savePlaylist: (List<Track>) -> Unit,
-                               back: (() -> Unit)?, backLabel: String = LocalLanguage.current.active[InterfaceLabel.NowPlaying], headerModifier: Modifier = Modifier,
+                               back: (() -> Unit)?, backLabel: String = LocalLanguage.current.active[InterfaceLabel.NowPlaying], swipeToPlayer: Boolean = false,
                                jamLayout: app.otohari.core.HomeLayout? = null,
                                more: (Track) -> Unit) {
     val live by library.listeningAlong.collectAsState()
@@ -268,7 +281,8 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
     val selecting = selection?.rows != null
     var inlineEditing by remember(library.queueID, canEdit) { mutableStateOf(false) }
     if (!television) BackHandler(inlineEditing && !showSaved && !finding) { inlineEditing = false }
-    Row(headerModifier, verticalAlignment = Alignment.CenterVertically,
+    val returnToPlayer = back?.takeIf { swipeToPlayer }
+    Row(Modifier.queueReturn(returnToPlayer), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (television) 6.dp else 0.dp)) {
         val title = live?.jam?.name ?: name?.name
         if (television) {
@@ -323,7 +337,8 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
             JamPlaybackAction(if (held) language[InterfaceLabel.QueueRejoin] else language[InterfaceLabel.QueuePauseHere], if (held) R.drawable.oh_play else R.drawable.oh_pause) { library.pauseJam(!held) }
             Text(if (held) language[InterfaceLabel.QueuePausedHere] else if (jam.playing) language[InterfaceLabel.QueueListening] else language[InterfaceLabel.QueueHostPaused], color = muted)
         }
-        LazyColumn(Modifier.weight(1f)) {
+        val upcoming = rememberLazyListState()
+        LazyColumn(Modifier.weight(1f).queueReturn(returnToPlayer, upcoming), state = upcoming) {
             itemsIndexed(jam.upcoming, key = { _, song -> song.id }) { index, song ->
                 val label = song.track?.let { it.title + " · " + it.artist } ?: language[InterfaceLabel.QueueSongUnavailable]
                 val playable = jam.host && !held && index > 0 && song.track != null
@@ -562,7 +577,9 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
     }
     SelectionViewport(selection) {
         val dock = if (selecting) 0.dp else LocalDockInset.current
-        LazyColumn(Modifier.weight(1f).then(moves?.surface() ?: Modifier), state = list, contentPadding = PaddingValues(bottom = 16.dp + dock)) {
+        val area = Modifier.weight(1f).then(moves?.surface() ?: Modifier)
+            .queueReturn(returnToPlayer, list, enabled = !selecting && !inlineEditing)
+        LazyColumn(area, state = list, contentPadding = PaddingValues(bottom = 16.dp + dock)) {
             itemsIndexed(tracks, key = { position, _ -> start + position }) { position, track ->
                 QueueHeading(order.heading(position, index))
                 val marker = moves?.marker(position) ?: Modifier

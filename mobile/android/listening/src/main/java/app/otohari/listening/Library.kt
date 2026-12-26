@@ -1228,7 +1228,7 @@ private fun ColumnScope.LibraryContent(
         Queue(
             library, queue, now, television, account, state.signOut, { state.tool = PlaylistTool.Add(it) },
             jamLayout = home.layout, back = back, backLabel = label,
-            headerModifier = Modifier.playerSwipe(PlayerPane.Queue, !television && current != null, ::playerPane)
+            swipeToPlayer = !television && current != null
         ) {
             shuffling = null
             state.actions = it
