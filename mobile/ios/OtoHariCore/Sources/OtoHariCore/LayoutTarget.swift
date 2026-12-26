@@ -50,16 +50,9 @@ public enum LayoutTarget: String, CaseIterable, Sendable, Identifiable {
         source(in: grids).flatMap { grids[$0] }
     }
 
-    private static let portraitStarter = PlayerGrid.starter(wide: false)
-    private static let wideStarter = PlayerGrid.starter(wide: true)
-
-    /// Custom and inherited layouts already own their playback bar.
+    /// Use the live player resolver, including device presets and inherited grids.
     public func playerGrid(_ grids: [LayoutTarget: PlayerGrid], bar: TimelineOptions) -> PlayerGrid {
-        if let grid = resolve(grids) { return grid }
-        let grid = wide ? Self.wideStarter : Self.portraitStarter
-        guard var tile = grid.item(.timeline), tile.timeline != bar else { return grid }
-        tile.timeline = bar
-        return grid.placing(tile) ?? grid
+        PlayerGrid.defaultGrid(for: self, grids: grids, bar: bar)
     }
 
     public static func automatic(width: Double, height: Double, television: Bool) -> LayoutTarget {

@@ -216,6 +216,10 @@ final class PlayerGridTests: XCTestCase {
     func testEditorStartsWithThePlayingBarUnlessTheLayoutOwnsIt() {
         let bar = TimelineOptions(seekStyle: .animated, showElapsed: false, showDuration: true, showRemaining: true)
         for target in LayoutTarget.allCases {
+            for options in [TimelineOptions(), bar] {
+                XCTAssertEqual(target.playerGrid([:], bar: options),
+                               PlayerGrid.defaultGrid(for: target, grids: [:], bar: options), target.title)
+            }
             XCTAssertEqual(target.playerGrid([:], bar: bar).item(.timeline)?.timeline, bar)
             let saved = PlayerGrid.starter(wide: target.wide)
             XCTAssertEqual(target.playerGrid([target: saved], bar: bar), saved)
