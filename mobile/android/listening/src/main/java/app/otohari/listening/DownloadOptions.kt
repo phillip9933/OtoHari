@@ -45,19 +45,26 @@ internal fun ColumnScope.DownloadOptions(store: SavedMusic, initial: DownloadPol
         if (selected.containsKey(source.key)) draft = draft.copy(sources = draft.sources.filterNot { it.key == source.key })
         else if (draft.sources.size < 32) draft = draft.copy(sources = draft.sources + source)
     }
-    fun save() { store.update(lists, filters, draft); close() }
     var mode by remember { mutableStateOf(initial.mode) }
+    var savedMultiple by remember { mutableStateOf<List<DownloadCollection>?>(null) }
     var choosing by remember { mutableStateOf(false) }
     val multiple = television || mode == SourceMode.Multiple
-    val waiting = !television && mode == SourceMode.Playlist && draft.mode != SourceMode.Playlist
+    val emptyMultiple = !television && mode == SourceMode.Multiple && draft.sources.isEmpty()
+    val waiting = emptyMultiple || (!television && mode == SourceMode.Playlist && draft.mode != SourceMode.Playlist)
+    val enabled = !waiting && status.ready && !status.busy && status.index != null
+    fun save() {
+        if (!enabled) return
+        store.update(lists, filters, draft)
+        close()
+    }
     BackHandler { close() }
     @Composable fun actions() = Row(verticalAlignment = Alignment.CenterVertically) {
         if (television) Key("Cancel", click = close)
         else TextButton(onClick = close) { Text("Cancel") }
         if (television) Text("Download settings", Modifier.weight(1f).padding(horizontal = 8.dp), color = lime)
         else Spacer(Modifier.weight(1f))
-        val enabled = !status.busy && !waiting && status.index != null
         fun commit() {
+            if (!enabled) return
             val old = status.index?.policy ?: return
             if (old.sources.any { it.key !in selected } || old.limitMiB > draft.limitMiB || old.cacheMiB > draft.cacheMiB) confirm = true
             else save()
@@ -76,15 +83,20 @@ internal fun ColumnScope.DownloadOptions(store: SavedMusic, initial: DownloadPol
                 StoragePanel {
                     Text("Download source", color = lettering)
                     PhoneChoice("Download source", SourceMode.entries, mode, { it.title }) { next ->
+                        if (next == mode) return@PhoneChoice
+                        // Keep just the source list. Quality, cache and network edits apply in every mode.
+                        if (mode == SourceMode.Multiple) savedMultiple = draft.sources
                         mode = next
                         choosing = false
                         draft = when (next) {
                             SourceMode.Off -> draft.copy(sources = emptyList())
                             SourceMode.Recent -> draft.copy(sources = listOf(DownloadCollection(CollectionKind.Recent)))
                             SourceMode.Favorites -> draft.copy(sources = listOf(DownloadCollection(CollectionKind.Favorites)))
-                            else -> draft
+                            SourceMode.Playlist -> draft
+                            SourceMode.Multiple -> draft.copy(sources = savedMultiple ?: draft.sources)
                         }
                     }
+                    if (emptyMultiple) Text("Select at least one collection or choose Off.", color = muted)
                     if (multiple) Key(if (choosing) "Hide playlists" else "Add DN playlist") { choosing = !choosing }
                     if (mode == SourceMode.Playlist || choosing) {
                         val single = draft.sources.singleOrNull()?.takeIf { draft.mode == SourceMode.Playlist }

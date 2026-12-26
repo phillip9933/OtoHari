@@ -127,7 +127,7 @@ internal fun ColumnScope.LibraryBrowseBody(frame: LibraryFrame, shelves: Boolean
                             library.play(frame.tracks, index, frame.more)
                         }
                     } else {
-                        if (frame.phonePlaylist && frame.savedCount == 0) item {
+                        if (frame.phonePlaylist && frame.savedBatch.isEmpty()) item {
                             PhonePlaylistActions(
                                 frame.tracks.size, frame.playlistRows.isNotEmpty(), state.page.next != null,
                                 frame.playlist?.savedCount, frame.availability,
@@ -414,7 +414,7 @@ private fun LazyListScope.libraryDetailHeaderItem(frame: LibraryFrame, pin: Pin)
                 },
                 state::backToList, frame.daily,
                 rename = if (frame.document?.canRename == true) ({ frame.playlistEdits.rename = true }) else null,
-                artwork = if (frame.phonePlaylist) ({ LibraryCoverAction(frame, pin, pencil = true) }) else null
+                artwork = if (frame.phonePlaylist && frame.savedBatch.isEmpty()) ({ LibraryCoverAction(frame, pin, pencil = true) }) else null
             )
         } else if (!frame.phoneAlbum && !frame.phoneArtist) Row(verticalAlignment = Alignment.CenterVertically) {
             Key("Back", click = state::backToList)
@@ -1137,7 +1137,7 @@ private fun LazyListScope.libraryStatusSection(
             }
         }
     }
-    if (store != null && detail != null && frame.savedCount > 0) item {
+    if (store != null && detail != null && frame.savedBatch.isNotEmpty()) item {
         if (frame.phonePlaylist) Text(
             "Only downloaded tracks from the last sync will play.",
             color = muted, style = MaterialTheme.typography.bodyMedium
@@ -1148,15 +1148,30 @@ private fun LazyListScope.libraryStatusSection(
                 if (available.isNotEmpty()) library.play(available, 0)
             }, modifier = Modifier.weight(1f, fill = false)) {
                 Icon(painterResource(R.drawable.oh_play), null, Modifier.size(18.dp))
-                Text(LocalLanguage.current.active[InterfaceLabel.MixPlayDownloaded].replace("{n}", frame.savedCount.toString()), Modifier.padding(start = 6.dp))
-            }
-            if (frame.phonePlaylist) AlbumIcon("More", R.drawable.oh_ellipsis_vertical) {
-                frame.shuffling = null
-                state.batch = emptyList()
+                Text(LocalLanguage.current.active[InterfaceLabel.MixPlayDownloaded].replace("{n}", frame.savedBatch.size.toString()), Modifier.padding(start = 6.dp))
             }
         }
     }
-    if (state.failed && state.page.next == null) item {
+    if (state.failed && frame.phonePlaylist && store != null && frame.savedBatch.isNotEmpty()) {
+        // A partial download has no DN entry positions or edit permissions. Keep it
+        // separate from the live playlist and address repeated songs by occurrence.
+        item {
+            if (frame.smartLimit) Text("More than 10,000 matches. Narrow the rules to continue.")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Key(LocalLanguage.current.active[InterfaceLabel.PinLoadRetry]) { state.retry++ }
+                TextButton(onClick = { frame.go(Destination.Downloads) }) { Text("Open downloads", color = lime) }
+            }
+        }
+        itemsIndexed(frame.savedBatch, key = { index, _ -> "saved-playlist:$index" }) { index, song ->
+            PhonePlaylistTrack(song, index, index == frame.playingRow, downloaded = true, player = library, cacheOnly = true,
+                play = {
+                    store.selection(frame.savedBatch, index)?.let { choice ->
+                        frame.shuffling = null
+                        library.play(choice.tracks, choice.index)
+                    }
+                })
+        }
+    } else if (state.failed && state.page.next == null) item {
         if (frame.smartLimit) Text("More than 10,000 matches. Narrow the rules to continue.")
         if (frame.phoneSearch) PhoneSearchFailure({ state.retry++ }, if (store == null) null else ({ state.openFiles(source.query) }))
         else Key(LocalLanguage.current.active[InterfaceLabel.PinLoadRetry]) { state.retry++ }

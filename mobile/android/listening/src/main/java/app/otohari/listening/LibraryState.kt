@@ -517,7 +517,7 @@ internal class LibraryFrame(
     val phonePlaylist: Boolean,
     val playlist: PlaylistRows?,
     val playlistRows: List<Track>,
-    val savedCount: Int,
+    val savedBatch: List<Track>,
     val playlistOrder: List<PlaylistSlot>?,
     val reviewMissing: Boolean,
     val playlistNext: Continuation?,

@@ -4,6 +4,7 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import app.otohari.core.audioDescription
 import app.otohari.core.SavedTrack
+import app.otohari.core.SignalFidelity
 import app.otohari.core.Codec
 import app.otohari.core.StreamQuality
 
@@ -37,7 +38,14 @@ val SavedTrack.playbackSource: String
         else -> "Manual download"
     }
 
-data class StreamInfo(val source: String, val format: String, val delivery: StreamDelivery? = null) {
+data class StreamInfo(
+    val source: String, val format: String, val delivery: StreamDelivery? = null,
+    val fidelity: SignalFidelity = SignalFidelity.Unknown
+) {
+    val local get() = source == "Playback cache" || source == "Automatic download" || source == "Manual download"
+    val converted get() = source == "Converted stream" || delivery?.response == "Live conversion"
+    val original get() = source == "Original stream"
+
     companion object {
         @JvmStatic
         @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -65,7 +73,8 @@ data class StreamInfo(val source: String, val format: String, val delivery: Stre
                 else -> 0
             }
             return StreamInfo(source, audioDescription(codec, format.sampleRate, format.channelCount,
-                depth, format.averageBitrate / 1000), if (saved != null) null else delivery)
+                depth, format.averageBitrate / 1000), if (saved != null) null else delivery,
+                SignalFidelity.from(codec, format.sampleRate, depth))
         }
     }
 }

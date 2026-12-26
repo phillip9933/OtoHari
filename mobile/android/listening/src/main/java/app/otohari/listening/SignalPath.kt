@@ -66,18 +66,6 @@ private enum class SignalStep { SourceFile, Delivery, Processing, SmartFades, Ou
 
 private val signalAmber = Color(0xFFF0B44C)
 
-private fun isLosslessText(value: String?): Boolean {
-    if (value.isNullOrBlank()) return false
-    val upper = value.uppercase()
-    return "FLAC" in upper || "ALAC" in upper || "WAV" in upper || "AIFF" in upper || "PCM" in upper || "DSD" in upper
-}
-
-private fun isHiResText(value: String?): Boolean {
-    if (!isLosslessText(value) || value == null) return false
-    return "24-BIT" in value.uppercase() || "32-BIT" in value.uppercase() ||
-        Regex("\\b(88\\.2|96|176\\.4|192|352\\.8|384)\\s*K?HZ\\b", RegexOption.IGNORE_CASE).containsMatchIn(value)
-}
-
 @Composable
 private fun SignalTone.dotColor(): Color = when (this) {
     SignalTone.Lossless -> lime
@@ -328,8 +316,8 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
                 ?: language[InterfaceLabel.AppUnavailable]
         }
     }
-    val sourceLossless = isLosslessText(source)
-    val sourceHiRes = isHiResText(source)
+    val sourceLossless = trackReport?.fidelity?.isLossless == true
+    val sourceHiRes = trackReport?.fidelity == SignalFidelity.HiRes
     val sourceTone = if (sourceLossless) SignalTone.Lossless else SignalTone.Standard
     val sourceBadge = when {
         sourceHiRes -> "HI-RES"
@@ -437,13 +425,14 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
     val phase by player.smartFadeStatus.collectAsState()
     val fadeSummary by player.smartFadeSummary.collectAsState()
 
-    val converted = stream?.delivery?.response?.contains("conversion", ignoreCase = true) == true
-    val streamLossless = !converted && (isLosslessText(stream?.format) || (sourceLossless && stream?.format.isNullOrBlank()))
+    val converted = stream?.converted == true
+    val fidelity = stream?.fidelity ?: SignalFidelity.Unknown
+    val streamLossless = !converted && fidelity.isLossless
     val deliveryTone = if (streamLossless) SignalTone.Lossless else SignalTone.Standard
     val deliveryBadge = when {
         converted -> "CONVERTED"
-        stream?.source?.contains("download", ignoreCase = true) == true || stream?.source?.contains("cache", ignoreCase = true) == true -> "LOCAL"
-        streamLossless -> "DIRECT"
+        stream?.local == true -> "LOCAL"
+        streamLossless && stream?.original == true -> "DIRECT"
         else -> null
     }
     val bitPerfectBypass = usbDac.bitPerfectActive
@@ -465,21 +454,25 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
         else -> SignalTone.Lossless
     }
     val overallLabel = when {
-        overallTone == SignalTone.Lossless && bitPerfectBypass && sourceHiRes -> "Hi-Res Bit-Perfect"
+        overallTone == SignalTone.Lossless && bitPerfectBypass && fidelity == SignalFidelity.HiRes -> "Hi-Res Bit-Perfect"
         overallTone == SignalTone.Lossless && bitPerfectBypass -> "Bit-Perfect"
-        overallTone == SignalTone.Lossless && sourceHiRes -> "Hi-Res Lossless"
-        overallTone == SignalTone.Lossless -> "Lossless"
+        overallTone == SignalTone.Lossless && fidelity == SignalFidelity.HiRes -> language[InterfaceLabel.AlbumHiRes]
+        overallTone == SignalTone.Lossless -> language[InterfaceLabel.AlbumLossless]
         overallTone == SignalTone.Enhanced -> "Enhanced"
         converted -> "Converted"
+        fidelity == SignalFidelity.Unknown -> language[InterfaceLabel.SignalPlayback]
         else -> "Standard"
     }
 
     // Overall path quality pill banner
     val summaryDetail = when {
-        bitPerfectBypass -> usbDac.deviceName ?: "USB DAC direct"
-        overallTone == SignalTone.Lossless -> "Direct lossless"
-        overallTone == SignalTone.Enhanced -> "DSP active"
         converted -> "Server stream"
+        fidelity == SignalFidelity.Unknown -> language[InterfaceLabel.SignalFormat]
+        bitPerfectBypass -> usbDac.deviceName ?: "USB DAC direct"
+        overallTone == SignalTone.Enhanced -> "DSP active"
+        stream?.local == true -> language[InterfaceLabel.PinDeviceOnly]
+        stream?.original != true -> language[InterfaceLabel.SignalDN]
+        overallTone == SignalTone.Lossless -> "Direct lossless"
         else -> "Direct stream"
     }
     Surface(
@@ -1338,10 +1331,9 @@ private fun DeliveryStepDialog(
     val headline = stream?.format?.takeIf { it.isNotBlank() } ?: title
     val explanation = when {
         converted -> "DroppedNeedle transcoded this track on the fly to match your active streaming quality profile."
-        stream?.source?.contains("cache", ignoreCase = true) == true ||
-            stream?.source?.contains("download", ignoreCase = true) == true ->
-            "Audio is read directly from this device's offline storage or playback cache without using network data."
-        else -> "Audio bytes are streamed directly from the original file without server-side transcoding."
+        stream?.local == true -> "Audio is read directly from this device's offline storage or playback cache without using network data."
+        stream?.original == true -> "Audio bytes are streamed directly from the original file without server-side transcoding."
+        else -> language[InterfaceLabel.SignalFormat]
     }
     SignalStepDialog(
         title = title,

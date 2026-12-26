@@ -66,6 +66,22 @@ internal fun JSONObject.sourceAudio(): SourceAudio? {
 
 private val losslessAlbumFormats = setOf("FLAC", "ALAC", "WAV", "PCM", "AIFF", "APE", "WAVPACK-LOSSLESS")
 
+/** Evaluate each file or decoder format independently, before its measurements become display text. */
+enum class SignalFidelity {
+    Unknown, Standard, Lossless, HiRes;
+
+    val isLossless get() = this == Lossless || this == HiRes
+
+    companion object {
+        fun from(codec: String?, rate: Int?, depth: Int?): SignalFidelity = when (codec?.trim()?.uppercase()) {
+            in losslessAlbumFormats, "DSD" ->
+                if ((depth ?: 0) in 17..64 || (rate ?: 0) in 48_001..1_000_000) HiRes else Lossless
+            "MP3", "AAC", "OPUS", "VORBIS" -> Standard
+            else -> Unknown
+        }
+    }
+}
+
 /** A partial page or the first song alone cannot establish album-wide quality. */
 fun albumQuality(tracks: List<Track>, language: AppLanguage, paged: Boolean, total: Int?): String? {
     if (paged || tracks.isEmpty() || (total != null && total > tracks.size)) return null
@@ -110,6 +126,7 @@ class TrackReport internal constructor(track: Track, stored: Track?, row: JSONOb
     val bitrate = original?.bitrate
     val hasCredits get() = artist != null || album != null || albumArtist != null || genre != null ||
         year != null || disc != null || number != null || added != null
+    val fidelity get() = SignalFidelity.from(codec, sampleRate, depth)
     val audio get() = audioDescription(codec, sampleRate ?: 0, channels ?: 0, depth ?: 0, bitrate ?: 0)
 }
 

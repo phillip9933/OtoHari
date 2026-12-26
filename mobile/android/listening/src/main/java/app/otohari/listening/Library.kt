@@ -837,13 +837,13 @@ private fun ColumnScope.LibraryContent(
     val phonePlaylist = !television && detail?.hasCoverEditor == true
     val playlist = if (phonePlaylist) rememberPlaylistRows(tracks, offline, availabilityState.value) else null
     val playlistRows = playlist?.songs.orEmpty()
-    val savedCount = if (store != null && detail != null && offline?.ready == true &&
+    val savedBatch = if (store != null && detail != null && offline?.ready == true &&
         (!state.ready || state.failed) && state.page.next == null && tracks.isEmpty()
     ) {
         remember(store, detail, layout, offline.index, offline.songs) {
-            store.downloaded(layout.savedBatch(detail, offline.index)).size
+            store.downloaded(layout.savedBatch(detail, offline.index))
         }
-    } else 0
+    } else emptyList()
     val playlistOrder = state.page.page?.playlistOrder?.takeIf {
         detail?.kind == Kind.Playlist && !localOnly && (television || availabilityState.value == PlaylistAvailability.All)
     }
@@ -879,7 +879,8 @@ private fun ColumnScope.LibraryContent(
         }
         startSelectingState.value = false
     }
-    val playingRow = remember(shownSongs, queue, now) { shownSongs.playingRow(queue, now) }
+    val displayedSongs = if (phonePlaylist && state.failed && savedBatch.isNotEmpty()) savedBatch else shownSongs
+    val playingRow = remember(displayedSongs, queue, now) { displayedSongs.playingRow(queue, now) }
     val categoryOptions = (!categoryMode && !phoneSearch) || categoryPanelState.value == CategoryPanel.Options
     val saveAccountPlaylist = state.source.accountPlaylist?.takeIf { state.access != null || !it.extended }
     val savePlaylistOptions = when {
@@ -969,7 +970,7 @@ private fun ColumnScope.LibraryContent(
         phonePlaylist = phonePlaylist,
         playlist = playlist,
         playlistRows = playlistRows,
-        savedCount = savedCount,
+        savedBatch = savedBatch,
         playlistOrder = playlistOrder,
         reviewMissing = reviewMissing,
         playlistNext = playlistNext,

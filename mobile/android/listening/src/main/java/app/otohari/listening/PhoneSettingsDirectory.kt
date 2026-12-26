@@ -98,6 +98,21 @@ private class SettingRow(
     val open: () -> Unit
 )
 
+@Composable
+private fun ServerPermissionStatus(label: InterfaceLabel, lang: AppLanguage, retry: () -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (label == InterfaceLabel.ServerPermissionChecking) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = lime)
+            }
+            Text(lang[label], color = muted)
+        }
+        if (label == InterfaceLabel.ServerPermissionFailed || label == InterfaceLabel.ServerPermissionRestricted) {
+            TextButton(onClick = retry) { Text(lang[InterfaceLabel.ServerPermissionRetry]) }
+        }
+    }
+}
+
 private class CategoryTile(
     val category: SettingsCategory,
     val title: String,
@@ -489,16 +504,25 @@ internal fun PhoneSettingsDirectory(
 
     // General tab groups (Account, App, Server admin)
     var permissions by remember(session, offline) { mutableIntStateOf(0) }
-    var admin by remember(session, offline) { mutableStateOf(false) }
-    var roleFailed by remember(session, offline) { mutableStateOf(false) }
-    var tool by remember(session, offline) { mutableStateOf<AdminPage?>(null) }
-    LaunchedEffect(session, offline, permissions) {
-        admin = false
-        roleFailed = false
+    // Keep the category usable during a role recheck without exposing stale tools.
+    var permissionStatus by remember(session, offline, preview, profileRevision, permissions) {
+        mutableStateOf<InterfaceLabel?>(when {
+            offline -> InterfaceLabel.ServerPermissionOffline
+            preview -> InterfaceLabel.ServerPermissionRestricted
+            else -> InterfaceLabel.ServerPermissionChecking
+        })
+    }
+    val admin = permissionStatus == null
+    var tool by remember(session, offline, profileRevision) { mutableStateOf<AdminPage?>(null) }
+    LaunchedEffect(session, offline, preview, profileRevision, permissions) {
         if (!offline && !preview) {
-            try { admin = session.isServerAdmin() }
-            catch (e: kotlinx.coroutines.CancellationException) { throw e }
-            catch (_: Exception) { roleFailed = true }
+            permissionStatus = try {
+                if (session.isServerAdmin()) null else InterfaceLabel.ServerPermissionRestricted
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                InterfaceLabel.ServerPermissionFailed
+            }
         }
     }
     val server = buildList<SettingRow> {
@@ -714,13 +738,15 @@ internal fun PhoneSettingsDirectory(
                     SettingsCategory.Account, SettingsCategory.App, SettingsCategory.Server -> onTabChange(SettingsTab.General)
                 }
             }
-            if (roleFailed) {
-                Spacer(Modifier.height(14.dp))
-                Text("Couldn’t check server permissions.", color = muted)
-                TextButton({ permissions++ }) { Text("Reload permissions") }
+            permissionStatus?.let { status ->
+                if (status == InterfaceLabel.ServerPermissionFailed ||
+                    (permissions > 0 && status == InterfaceLabel.ServerPermissionChecking)) {
+                    ServerPermissionStatus(status, lang) { permissions++ }
+                }
             }
         } else {
-            val categoryTitle = categories.firstOrNull { it.category == selectedCategory }?.title ?: lang[InterfaceLabel.Settings]
+            val categoryTitle = categories.firstOrNull { it.category == selectedCategory }?.title
+                ?: if (selectedCategory == SettingsCategory.Server) "Server" else lang[InterfaceLabel.Settings]
             PhoneSettingTitle(categoryTitle)
             when (selectedCategory) {
                 SettingsCategory.Audio -> {
@@ -760,10 +786,8 @@ internal fun PhoneSettingsDirectory(
                 }
                 SettingsCategory.Server -> {
                     SettingsGroup("Server administration", server)
-                    if (roleFailed) {
-                        Spacer(Modifier.height(12.dp))
-                        Text("Couldn’t check server permissions.", color = muted)
-                        TextButton({ permissions++ }) { Text("Reload permissions") }
+                    permissionStatus?.let { status ->
+                        ServerPermissionStatus(status, lang) { permissions++ }
                     }
                 }
             }

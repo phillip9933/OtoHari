@@ -54,10 +54,30 @@ class EqualizationTest {
         assertNull(StreamInfo.from(format, manual, false, fallback).delivery)
     }
 
+    @Test fun signalUsesOnlyConfirmedDecoderQuality() {
+        val cache = manual.copy(cached = true)
+        val noCodec = Format.Builder().setSampleRate(96000).build()
+        assertEquals(SignalFidelity.Unknown, StreamInfo.from(noCodec, cache, false).fidelity)
+        val mp3 = noCodec.buildUpon().setSampleMimeType("audio/mpeg").build()
+        val compressed = StreamInfo.from(mp3, cache, false)
+        assertTrue(compressed.local)
+        assertFalse(compressed.original)
+        assertEquals(SignalFidelity.Standard, compressed.fidelity)
+        val flac = noCodec.buildUpon().setSampleMimeType("audio/flac").build()
+        assertEquals(SignalFidelity.HiRes, StreamInfo.from(flac, cache, false).fidelity)
+        assertEquals(SignalFidelity.Lossless,
+            StreamInfo.from(flac.buildUpon().setSampleRate(48000).build(), cache, false).fidelity)
+        val fallback = StreamDelivery.opened(StreamQuality(Codec.MP3, 320), true, false, true, true)
+        val original = StreamInfo.from(flac, null, false, fallback)
+        assertTrue(original.original)
+        assertFalse(original.converted)
+        assertTrue(StreamInfo.from(mp3, null, true).converted)
+    }
+
     @Test fun signalReflectsDecoderAndOpenedSource() {
         val track = Format.Builder().setSampleMimeType("audio/mpeg").setChannelCount(2)
             .setSampleRate(44100).setAverageBitrate(192000).build()
-        assertEquals(StreamInfo("Converted stream", "MP3 · 44100 Hz · Stereo · 192 kbps"),
+        assertEquals(StreamInfo("Converted stream", "MP3 · 44100 Hz · Stereo · 192 kbps", fidelity = SignalFidelity.Standard),
             StreamInfo.from(track, null, true))
         assertEquals("Manual download", StreamInfo.from(track, manual, false).source)
         assertEquals("Automatic download", StreamInfo.from(track, manual.copy(automatic = true), false).source)

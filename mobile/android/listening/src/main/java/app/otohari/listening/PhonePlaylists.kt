@@ -308,14 +308,14 @@ internal fun PhonePlaylistSheet(close: () -> Unit, rows: @Composable ColumnScope
 
 @Composable
 internal fun PhonePlaylistTrack(track: Track, index: Int, current: Boolean, downloaded: Boolean?, rating: Int? = null,
-                                player: LibraryPlayer? = null,
-                                play: () -> Unit, select: () -> Unit, more: () -> Unit) {
+                                player: LibraryPlayer? = null, cacheOnly: Boolean = false,
+                                play: () -> Unit, select: (() -> Unit)? = null, more: (() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).semantics { selected = current }.combinedClickable(role = Role.Button, onClick = play, onLongClick = select,
             onLongClickLabel = "Select tracks").padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
             Text((index + 1).toString(), Modifier.widthIn(min = 38.dp).padding(horizontal = 6.dp), color = muted)
             if (player != null) {
-                QueueCover(player, track, 44)
+                QueueCover(player, track, 44, cacheOnly = cacheOnly)
                 Spacer(Modifier.width(8.dp))
             }
             Column(Modifier.weight(1f)) {
@@ -333,7 +333,7 @@ internal fun PhonePlaylistTrack(track: Track, index: Int, current: Boolean, down
             if (current) Icon(painterResource(R.drawable.oh_audio_lines),
                 "Now playing", Modifier.padding(start = 9.dp).size(15.dp), tint = lime)
         }
-        AlbumIcon("More for " + track.title, R.drawable.oh_ellipsis_vertical, raised = false, click = more)
+        if (more != null) AlbumIcon("More for " + track.title, R.drawable.oh_ellipsis_vertical, raised = false, click = more)
     }
     HorizontalDivider(color = muted.copy(alpha = .35f))
 }

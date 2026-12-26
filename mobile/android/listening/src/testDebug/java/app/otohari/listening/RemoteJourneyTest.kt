@@ -4085,6 +4085,26 @@ class RemoteJourneyTest {
         assertEquals(expected, player.preferences.values.value)
     }
 
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phoneServerCategoryExplainsRevokedRoleAndCanRecover() {
+        server.serverAdmin = true
+        launchLibrary(false)
+        ui.onNodeWithContentDescription("Settings").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Server"), 5000)
+        ui.onNodeWithText("Server").performScrollTo().performClick()
+        ui.onNodeWithText("Server diagnostics").performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText("Metadata"), 5000)
+        server.serverAdmin = false
+        ui.onNodeWithText("Close").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Only server administrators", substring = true), 5000)
+        ui.onNodeWithText("Server diagnostics").assertDoesNotExist()
+        server.serverAdmin = true
+        ui.onNodeWithText("Reload permissions").performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText("Server diagnostics"), 5000)
+        ui.onNodeWithText("Reload permissions").assertDoesNotExist()
+        assertEquals(0, server.scanWrites)
+    }
+
     private fun openServerSettings() {
         server.serverAdmin = true
         server.libraryStats = """{"total_artists":3,"total_albums":21,"total_tracks":112,"total_size_bytes":10737418240,"favorite_artists":1,"favorite_albums":4,"favorite_tracks":9,"format_breakdown":{"FLAC":112}}"""
@@ -4987,6 +5007,16 @@ class RemoteJourneyTest {
         ui.waitUntilExactlyOneExists(hasText("Couldn’t load · Retry"), 5000)
         ui.onNodeWithText("Couldn’t load · Retry").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Play downloaded (2)").assertIsDisplayed()
+        ui.onNodeWithText("Open downloads").assertIsDisplayed()
+        val downloaded = ui.onAllNodes(hasText("Morning song") and hasText("Available offline") and hasClickAction())
+        downloaded.assertCountEquals(2)
+        downloaded[0].assertIsSelected()
+        downloaded[1].assertIsNotSelected().performClick()
+        awaitPlayback(library) { library.player.currentMediaItemIndex == 1 && library.player.isPlaying }
+        downloaded[0].assertIsNotSelected()
+        downloaded[1].assertIsSelected()
+        ui.onNodeWithContentDescription("More for Morning song").assertDoesNotExist()
+        ui.runOnIdle { library.player.pause() }
         if (capturePhone) capture(if (smart) "smart-playlist-downloaded" else "playlist-downloaded")
         if (!smart) {
             server.artistCapture = mapOf("/dn/api/v3/playlists/list1" to """{"id":"list1","name":"Road trip",
@@ -4995,6 +5025,7 @@ class RemoteJourneyTest {
             ui.onNodeWithText("Couldn’t load · Retry").performTouchInput { click() }
             ui.waitUntilExactlyOneExists(hasText("New from DN"), 5000)
             ui.onNodeWithText("New from DN").performScrollTo().assertIsDisplayed()
+            downloaded.assertCountEquals(0)
             ui.onNodeWithText("Play downloaded (2)").assertDoesNotExist()
             assertEquals(listOf("1", "1"), library.queue.map { it.id })
         }
@@ -13207,12 +13238,15 @@ class RemoteJourneyTest {
         assertTrue(server.transferWrites.isEmpty())
         choose("Retry any edition")
         choose("Retry any edition", true)
+        // Compose can be idle while the transfer request is still on the IO dispatcher.
+        ui.waitUntil(5_000) { server.transferWrites.isNotEmpty() }
         assertEquals("/dn/api/v3/downloads/tasks/last/retry?drop_edition_pin=true", server.transferWrites.single())
         choose("Dismiss album notices")
         choose("Dismiss album notices for your account", true)
+        ui.waitUntilExactlyOneExists(hasText("No DN downloads for this album."), 5_000)
+        assertEquals(2, server.transferWrites.size)
         assertEquals("/dn/api/v3/downloads/clear?release_group_mbid=11111111-1111-4111-8111-111111111111",
             server.transferWrites.last())
-        ui.onNodeWithText("No DN downloads for this album.").assertExists()
         choose("Back")
         if (!tv) choose("More")
         ui.onNodeWithText("Copies & editions").assertExists()
@@ -13628,6 +13662,10 @@ class RemoteJourneyTest {
         }
         val origin = if (tv) "Automatic download" else "Playback cache"
         ui.onNodeWithText(origin).assertIsDisplayed()
+        ui.onNodeWithText("Lossless").assertIsDisplayed()
+        ui.onNodeWithText("On this device").assertIsDisplayed()
+        ui.onNodeWithText("Hi-Res Lossless").assertDoesNotExist()
+        ui.onNodeWithText("Direct lossless").assertDoesNotExist()
         ui.onNodeWithText((if (tv) "WAV" else "FLAC") + " · 24-bit · 96000 Hz · 2200 kbps · Local metadata").assertIsDisplayed()
         ui.onNodeWithText("44100 Hz", substring = true).assertIsDisplayed()
         ui.onNodeWithText("Requested quality", substring = true).assertDoesNotExist()
