@@ -203,13 +203,7 @@ class LayoutRemoteTest {
         }
     }
 
-    @Test fun addCategoryAndReturnWithRemote() {
-        val prefs = PlaybackPreferences(ui.activity)
-        ui.setContent {
-            val input = LocalInputModeManager.current
-            LaunchedEffect(Unit) { input.requestInputMode(InputMode.Keyboard) }
-            MaterialTheme { GridEditor(prefs, LayoutTarget.TV, true) { error("Unexpected exit") } }
-        }
+    private fun focusFirstTrackItemWithRemote() {
         repeat(2) { press(Key.DirectionDown) }
         press(Key.DirectionRight)
         ui.onNodeWithText("Add item").assertIsFocused()
@@ -221,6 +215,39 @@ class LayoutRemoteTest {
         ui.onNode(isPopup()).performKeyInput { pressKey(Key.DirectionCenter) }
         ui.onNodeWithText("Category").assertIsFocused()
         press(Key.DirectionDown)
+    }
+
+    @Test fun addCategoryAndReturnWithRemote() {
+        val prefs = PlaybackPreferences(ui.activity)
+        ui.setContent {
+            val input = LocalInputModeManager.current
+            LaunchedEffect(Unit) { input.requestInputMode(InputMode.Keyboard) }
+            MaterialTheme { GridEditor(prefs, LayoutTarget.TV, true) { error("Unexpected exit") } }
+        }
+        focusFirstTrackItemWithRemote()
+        // The TV preset already shows the album, so focus skips to custom text.
+        ui.onNodeWithText("Custom text").assertIsFocused()
+        back()
+        ui.onNodeWithText("Add item").assertIsFocused()
+        ui.onNodeWithText("Undo").assertDoesNotExist()
+        assertTrue(prefs.grids.value.isEmpty())
+    }
+
+    @Test fun addAlbumToSavedWideLayoutWithRemote() {
+        // A saved wide grid has a queue panel and no album field.
+        val session = kotlinx.coroutines.runBlocking { JourneyServer().client("otohari").link("TV") {} }
+        val player = app.otohari.playback.LibraryPlayer(ui.activity, session, rememberQueue = true)
+        player.connectQueue("test.tv.wide")
+        val prefs = player.preferences
+        val original = app.otohari.core.PlayerGrid.starter(wide = true)
+        prefs.saveGrid(LayoutTarget.TV, original)
+        ui.setContent {
+            androidx.compose.runtime.DisposableEffect(player) { onDispose { player.release() } }
+            val input = LocalInputModeManager.current
+            LaunchedEffect(Unit) { input.requestInputMode(InputMode.Keyboard) }
+            MaterialTheme { GridEditor(prefs, LayoutTarget.TV, true) { error("Unexpected exit") } }
+        }
+        focusFirstTrackItemWithRemote()
         ui.onNodeWithText("Album").assertIsFocused()
         press(Key.DirectionCenter)
         ui.onNodeWithText("Cancel").assertIsFocused()
@@ -238,7 +265,7 @@ class LayoutRemoteTest {
         press(Key.DirectionCenter)
         ui.onNodeWithText("Add item").assertIsFocused()
         ui.onNodeWithText("Undo").assertExists()
-        assertTrue(prefs.grids.value.isEmpty())
+        assertTrue(prefs.grids.value[LayoutTarget.TV] == original)
     }
 
     @Test fun offlineBrowsePreviewReturnApplyAndUndoWithRemote() {

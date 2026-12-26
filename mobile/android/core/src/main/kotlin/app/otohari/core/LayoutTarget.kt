@@ -25,14 +25,9 @@ enum class LayoutTarget(val id: String, val title: String, val wide: Boolean, va
 
     fun resolve(grids: Map<LayoutTarget, PlayerGrid>): PlayerGrid? = source(grids)?.let(grids::get)
 
-    // An untouched player reads the listener's original bar settings.
-    // A custom or inherited grid owns all its appearance settings.
-    fun playerGrid(grids: Map<LayoutTarget, PlayerGrid>, bar: TimelineOptions): PlayerGrid {
-        resolve(grids)?.let { return it }
-        val grid = PlayerGrid.starter(wide)
-        val tile = grid.item(PlayerField.Timeline) ?: return grid
-        return grid.placing(tile.copy(timeline = bar)) ?: grid
-    }
+    // The editor and live player must start from the same device preset.
+    fun playerGrid(grids: Map<LayoutTarget, PlayerGrid>, bar: TimelineOptions): PlayerGrid =
+        PlayerGrid.defaultGrid(this, grids, bar)
 
     companion object {
         fun restore(key: String?) = entries.firstOrNull { it.id == key }

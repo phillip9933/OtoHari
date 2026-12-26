@@ -120,6 +120,10 @@ class PlayerGridTest {
     @Test fun editorStartsWithThePlayingBarUnlessTheLayoutOwnsIt() {
         val bar = TimelineOptions(SeekStyle.Animated, false, true, true)
         for (target in LayoutTarget.entries) {
+            for (options in listOf(TimelineOptions(), bar)) {
+                assertEquals(target.title, PlayerGrid.defaultGrid(target, emptyMap(), options).tiles,
+                    target.playerGrid(emptyMap(), options).tiles)
+            }
             val grid = target.playerGrid(emptyMap(), bar)
             assertEquals(bar, grid.item(PlayerField.Timeline)?.timeline)
             val saved = PlayerGrid.starter(target.wide)
