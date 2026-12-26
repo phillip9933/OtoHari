@@ -332,14 +332,22 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
                                         HeroFloatingButton("More artist options", R.drawable.oh_ellipsis_vertical) { heroOptions = true }
                                         ListeningMenu(heroOptions, { heroOptions = false }) {
                                             if (fullInfo.isNotEmpty()) {
-                                                DropdownMenuItem(text = { Text(language[InterfaceLabel.AppAbout]) }, onClick = { heroOptions = false; about = true })
+                                                DropdownMenuItem(text = { Text(language[InterfaceLabel.AppAbout]) },
+                                                    leadingIcon = { Icon(painterResource(R.drawable.oh_info), null, Modifier.size(18.dp)) },
+                                                    onClick = { heroOptions = false; about = true })
                                             }
                                             if (showLibrary) artist.local?.let { pin ->
-                                                DropdownMenuItem(text = { Text(language[InterfaceLabel.ExploreOwnedBadge]) }, onClick = { heroOptions = false; open(pin) })
+                                                DropdownMenuItem(text = { Text(language[InterfaceLabel.ExploreOwnedBadge]) },
+                                                    leadingIcon = { Icon(painterResource(R.drawable.oh_library_big), null, Modifier.size(18.dp)) },
+                                                    onClick = { heroOptions = false; open(pin) })
                                             }
-                                            DropdownMenuItem(text = { Text(language[InterfaceLabel.ArtistRadio]) }, onClick = { heroOptions = false; open(artist.radio) })
+                                            DropdownMenuItem(text = { Text(language[InterfaceLabel.ArtistRadio]) },
+                                                    leadingIcon = { Icon(painterResource(R.drawable.oh_radio), null, Modifier.size(18.dp)) },
+                                                    onClick = { heroOptions = false; open(artist.radio) })
                                             if (!changing && !confirm) {
-                                                DropdownMenuItem(text = { Text(language[InterfaceLabel.Refresh]) }, onClick = { heroOptions = false; revision++ })
+                                                DropdownMenuItem(text = { Text(language[InterfaceLabel.Refresh]) },
+                                                    leadingIcon = { Icon(painterResource(R.drawable.oh_refresh_cw), null, Modifier.size(18.dp)) },
+                                                    onClick = { heroOptions = false; revision++ })
                                             }
                                         }
                                     }
@@ -518,6 +526,11 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
                             entry.group?.let { group ->
                                 Box(Modifier.size(56.dp).clip(RoundedCornerShape(10.dp))) {
                                     Cover(account, entry.albumID.orEmpty(), Modifier.fillMaxSize(), tile = "group:$group")
+                                    if (entry.owned && section == Discography.TopSongs) {
+                                        Icon(painterResource(R.drawable.oh_library_big), language[InterfaceLabel.ExploreOwnedBadge],
+                                            Modifier.align(Alignment.TopEnd).padding(3.dp).background(panel, CircleShape)
+                                                .padding(4.dp).size(12.dp), tint = lime)
+                                    }
                                 }
                             }
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -536,6 +549,9 @@ internal fun ColumnScope.ArtistCatalog(account: DroppedNeedle.Session, artist: C
                                     }
                                     detail.isNotEmpty() -> Text(detail, fontSize = 14.sp, color = muted,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                entry.listenBrainzCount?.let {
+                                    Text(artistListensLabel(it), fontSize = 13.sp, color = muted)
                                 }
                             }
                             when {

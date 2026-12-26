@@ -45,8 +45,7 @@ internal fun LibraryCategoryHeader(tab: Destination, saved: Boolean, back: () ->
             Row(Modifier.heightIn(min = 48.dp).clickable(onClickLabel = language[InterfaceLabel.SortCategory], role = Role.Button) { open = true },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(painterResource(icon), null, Modifier.size(24.dp), tint = lettering)
-                Text(title(tab), color = lime, fontSize = 28.sp, fontWeight = FontWeight.Bold,
-                    letterSpacing = (-1).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                PageTitle(false, title(tab))
             }
             ListeningMenu(open, { open = false }) {
                 for (item in Destination.library) if (item != tab)
@@ -271,7 +270,7 @@ internal fun CategoryCollection(account: DroppedNeedle.Session, pick: Pick, grid
                 if (artist == null || pick.serverPlays != null) Text(pick.subtitle, Modifier.padding(start = 3.dp),
                     color = muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Box(Modifier.align(Alignment.TopEnd)) { menu() }
+            if (pin.kind != Kind.Album) Box(Modifier.align(Alignment.TopEnd)) { menu() }
         }
     } else Row(Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 56.dp), verticalAlignment = Alignment.CenterVertically) {
         if (pin.kind == Kind.Genre) {

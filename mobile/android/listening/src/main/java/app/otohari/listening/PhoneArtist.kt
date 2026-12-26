@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -28,17 +29,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -81,7 +81,6 @@ internal class PhoneArtistPageState(
     var profileLoaded by mutableStateOf(false)
     var profileFailed by mutableStateOf(false)
     var hasHeader by mutableStateOf(false)
-    var scrollToDiscographyToken by mutableIntStateOf(0)
     var scrollToTopToken by mutableIntStateOf(0)
     var accountKey by mutableStateOf<String?>(null)
 }
@@ -239,6 +238,43 @@ internal fun ArtistHeroBackdrop(
     }
 }
 
+private enum class ArtistActions(val title: String, val icon: Int) {
+    Music("Browse music", R.drawable.oh_disc_3),
+    Playback("Playback & downloads", R.drawable.oh_headphones),
+    Details("Artist info & tools", R.drawable.oh_info)
+}
+
+private fun ArtistSection.menuIcon() = when (this) {
+    ArtistSection.Songs -> R.drawable.oh_user_round
+    ArtistSection.Popularity -> R.drawable.oh_audio_lines
+    ArtistSection.Albums -> R.drawable.oh_disc_3
+    ArtistSection.Appearances -> R.drawable.oh_list_music
+    ArtistSection.Favorites -> R.drawable.oh_heart
+    ArtistSection.Rated -> R.drawable.oh_star
+    ArtistSection.Related -> R.drawable.oh_users_round
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ArtistActionsSheet(title: String, group: ArtistActions?, back: () -> Unit,
+                               close: () -> Unit, rows: @Composable ColumnScope.() -> Unit) {
+    val language = LocalLanguage.current.active
+    ModalBottomSheet(onDismissRequest = close, containerColor = panel,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (group != null) AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, raised = false, click = back)
+            Text(group?.title ?: title, Modifier.weight(1f).padding(horizontal = 8.dp),
+                color = lettering, style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            AlbumIcon(language[InterfaceLabel.Close], R.drawable.oh_x, raised = false, click = close)
+        }
+        key(group) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+                content = rows)
+        }
+    }
+}
+
 @Composable
 internal fun PhoneArtistHeader(
     account: DroppedNeedle.Session, artist: Pin, home: HomeModel,
@@ -309,6 +345,69 @@ internal fun PhoneArtistHeader(
     val tags = profile?.tags.orEmpty().joinToString(" · ")
     val info = listOf(profile?.summary.orEmpty().ifBlank { artist.detail }, bio, tags).filter { it.isNotBlank() }
 
+    if (options) {
+        var group by remember { mutableStateOf<ArtistActions?>(null) }
+        fun finish(action: () -> Unit) {
+            options = false
+            action()
+        }
+        ArtistActionsSheet(artist.title, group, back = { group = null }, close = { options = false }) {
+            when (group) {
+                null -> {
+                    PinButton(artist, home) { label, click ->
+                        MenuAction(false, R.drawable.oh_pin, label) { finish(click) }
+                    }
+                    if (section == ArtistSection.Songs) {
+                        MenuAction(false, R.drawable.oh_sliders_horizontal, "Customize artist page") {
+                            finish { state.customizingLayout = true }
+                        }
+                    }
+                    HorizontalDivider(color = muted.copy(alpha = .25f))
+                    ArtistActions.entries.forEach { item ->
+                        TextButton(onClick = { group = item }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
+                            Icon(painterResource(item.icon), null, Modifier.size(19.dp), tint = lettering)
+                            Text(item.title, Modifier.weight(1f).padding(start = 12.dp), color = lettering,
+                                style = MaterialTheme.typography.bodyLarge)
+                            Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(18.dp), tint = muted)
+                        }
+                    }
+                }
+                ArtistActions.Music -> ArtistSection.entries.filter { it != section }.forEach { next ->
+                    val title = when (next) {
+                        ArtistSection.Songs -> "Artist overview"
+                        ArtistSection.Popularity -> "Top Songs"
+                        else -> next.label
+                    }
+                    MenuAction(false, next.menuIcon(), title) { finish { change(next, LibraryRelease.All) } }
+                }
+                ArtistActions.Playback -> {
+                    if (count > 0) MenuAction(false, R.drawable.oh_list_checks, "Track actions") { finish(more) }
+                    MenuAction(false, R.drawable.oh_list_music, "Play queue") { finish(queue) }
+                    if (store != null && count > 0) {
+                        HorizontalDivider(color = muted.copy(alpha = .25f))
+                        downloads { options = false }
+                        MenuAction(false, R.drawable.oh_download, "Download options") {
+                            finish { downloadOptionsOpen = true }
+                        }
+                    }
+                }
+                ArtistActions.Details -> {
+                    if (info.isNotEmpty()) MenuAction(false, R.drawable.oh_info, language[InterfaceLabel.AppAbout]) {
+                        finish { reading = true }
+                    }
+                    profile?.catalog?.let { catalog ->
+                        MenuAction(false, R.drawable.oh_disc_3, "Top charts & follow") { finish { browse(catalog) } }
+                    }
+                    WebDetail(account.webPage(artist), "Open artist in web app") { options = false }
+                    effectiveSettings?.let { openSettings ->
+                        MenuAction(false, R.drawable.oh_menu, language[InterfaceLabel.Settings]) { finish(openSettings) }
+                    }
+                }
+            }
+        }
+    }
+
     if (reading && info.isNotEmpty()) {
         AlertDialog(
             onDismissRequest = { reading = false },
@@ -343,51 +442,7 @@ internal fun PhoneArtistHeader(
                 }
             },
             topRight = {
-                Box {
-                    HeroFloatingButton("More artist options", R.drawable.oh_ellipsis_vertical) { options = true }
-                    ListeningMenu(options, { options = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Customize artist page") },
-                            leadingIcon = { Icon(painterResource(R.drawable.oh_sliders_horizontal), null, Modifier.size(18.dp)) },
-                            onClick = { options = false; state.customizingLayout = true }
-                        )
-                        PinButton(artist, home) { label, click ->
-                            DropdownMenuItem(text = { Text(label) }, onClick = { options = false; click() })
-                        }
-                        if (info.isNotEmpty()) {
-                            DropdownMenuItem(text = { Text(language[InterfaceLabel.AppAbout]) }, onClick = { options = false; reading = true })
-                        }
-                        profile?.catalog?.let { catalog ->
-                            DropdownMenuItem(text = { Text("Top charts & follow") }, onClick = { options = false; browse(catalog) })
-                        }
-                        (profile?.radio ?: artist.libraryRadio)?.let { station ->
-                            DropdownMenuItem(text = { Text(language[InterfaceLabel.ArtistRadio]) }, onClick = { options = false; radio(station) })
-                        }
-                        if (count > 0) DropdownMenuItem(text = { Text("Track actions") }, onClick = { options = false; more() })
-                        WebDetail(account.webPage(artist), "Open artist in web app", dropdown = true) { options = false }
-                        for (next in ArtistSection.entries) if (next != section) {
-                            DropdownMenuItem(
-                                text = { Text(if (next == ArtistSection.Songs) "Artist overview" else next.label) },
-                                onClick = { options = false; change(next, LibraryRelease.All) }
-                            )
-                        }
-                        DropdownMenuItem(text = { Text("Play queue") }, onClick = { options = false; queue() })
-                        downloads { options = false }
-                        if (store != null && count > 0) {
-                            DropdownMenuItem(
-                                text = { Text("Download options") },
-                                leadingIcon = { Icon(painterResource(R.drawable.oh_download), null, Modifier.size(18.dp)) },
-                                onClick = { options = false; downloadOptionsOpen = true }
-                            )
-                        }
-                        effectiveSettings?.let { openSettings ->
-                            DropdownMenuItem(
-                                text = { Text(language[InterfaceLabel.Settings]) },
-                                onClick = { options = false; openSettings() }
-                            )
-                        }
-                    }
-                }
+                HeroFloatingButton("More artist options", R.drawable.oh_ellipsis_vertical) { options = true }
             }
         ) {
             Text(
@@ -441,34 +496,6 @@ internal fun PhoneArtistHeader(
             }
         }
 
-        if (!state.libraryOnly && state.layout.isVisible(ArtistWidget.FullDiscography)) {
-            Surface(
-                onClick = {
-                    if (section != ArtistSection.Songs) change(ArtistSection.Songs, LibraryRelease.All)
-                    state.scrollToDiscographyToken++
-                },
-                shape = RoundedCornerShape(20.dp),
-                color = phoneRaised,
-                border = BorderStroke(1.dp, lime.copy(alpha = .55f)),
-                contentColor = lime,
-                modifier = Modifier.padding(top = 2.dp, bottom = 8.dp).heightIn(min = 42.dp)
-            ) {
-                Row(
-                    Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(painterResource(R.drawable.oh_disc_3), null, Modifier.size(16.dp), tint = lime)
-                    Text(
-                        "Full discography",
-                        color = lime,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.size(15.dp), tint = lime)
-                }
-            }
-        }
     }
 
     if (section != ArtistSection.Songs) {
@@ -603,7 +630,6 @@ internal fun PhoneArtistOverview(
     val state = rememberArtistPageState(account, artist.id)
     val scope = rememberCoroutineScope()
     val line = muted.copy(alpha = .35f)
-    val discographyBringIntoView = remember { BringIntoViewRequester() }
 
     fun saveLayout(next: ArtistPageLayout) {
         state.layout = next
@@ -632,16 +658,6 @@ internal fun PhoneArtistOverview(
     }
 
     val discographyVisible = !state.libraryOnly && state.layout.isVisible(ArtistWidget.FullDiscography)
-    val window = LocalWindowInfo.current
-    LaunchedEffect(state.scrollToDiscographyToken, discographyVisible) {
-        if (state.scrollToDiscographyToken > 0 && discographyVisible) {
-            // Request a viewport starting at the heading. Requesting only the
-            // heading leaves the first release hidden behind the mini-player.
-            val height = window.containerSize.height.coerceAtLeast(1).toFloat()
-            discographyBringIntoView.bringIntoView(Rect(0f, 0f, 1f, height))
-        }
-    }
-
     val cache = remember(context) { ArtistDiscographyCache(File(context.cacheDir, "artist-discography")) }
     val accountKey = state.accountKey ?: account.connectedAddress
     val artistMbid = artist.seed?.artist?.takeIf { it.length == 36 } ?: state.profile?.catalog?.id
@@ -818,7 +834,6 @@ internal fun PhoneArtistOverview(
                         openingRelease = openingRelease,
                         requestNotice = requestNotice,
                         player = player,
-                        bringIntoViewRequester = discographyBringIntoView,
                         expired = expired,
                         onBackToTop = { state.scrollToTopToken++ },
                         onSelectGroup = { state.discographyGroup = it },
@@ -911,32 +926,18 @@ internal fun PhoneArtistOverview(
                     }
                 }
 
-                ArtistWidget.Favorites -> {
+                ArtistWidget.TopSongs, ArtistWidget.Favorites, ArtistWidget.Rated -> {
                     if (showDivider) HorizontalDivider(color = line)
+                    val tab = when (widget) {
+                        ArtistWidget.TopSongs -> SpotlightTab.TopSongs
+                        ArtistWidget.Favorites -> SpotlightTab.Favorites
+                        else -> SpotlightTab.Rated
+                    }
                     StandaloneTrackSectionWidget(
-                        title = "My favorites",
-                        emptyMessage = "No favorite tracks.",
-                        seeAllLabel = "View all favorites",
-                        section = ArtistSection.Favorites,
-                        account = account,
-                        source = source,
-                        layout = layout,
-                        revision = revision,
-                        current = current,
-                        expired = expired,
-                        play = play,
-                        more = more,
-                        change = change
-                    )
-                }
-
-                ArtistWidget.Rated -> {
-                    if (showDivider) HorizontalDivider(color = line)
-                    StandaloneTrackSectionWidget(
-                        title = "My rated",
-                        emptyMessage = "No rated tracks.",
-                        seeAllLabel = "View all rated tracks",
-                        section = ArtistSection.Rated,
+                        title = widget.title,
+                        emptyMessage = tab.emptyText,
+                        seeAllLabel = tab.seeAllText,
+                        section = tab.section,
                         account = account,
                         source = source,
                         layout = layout,
@@ -1273,11 +1274,8 @@ private fun ArtistTrackRows(
         val choices = remember(preview) { InlineRows(preview) }
         preview.forEachIndexed { index, track ->
             SelectionCell(choices, index) { hold ->
-                PhonePlaylistTrack(
-                    track,
-                    index,
-                    track.id == current,
-                    null,
+                ArtistSongRow(
+                    account, track, index, track.id == current, page.page?.listenBrainzCounts?.get(track.id),
                     rating = ratings[track.id],
                     play = { play(tracks, index, query.continuation(page.next, page.page?.extent)) },
                     select = hold,
@@ -1290,6 +1288,47 @@ private fun ArtistTrackRows(
                 Text(seeAllLabel, color = lime)
             }
         }
+    }
+}
+
+internal fun artistListensLabel(listens: Long): String {
+    val count = java.text.NumberFormat.getIntegerInstance().format(listens)
+    return "$count ListenBrainz " + if (listens == 1L) "listen" else "listens"
+}
+
+@Composable
+internal fun ArtistSongRow(
+    account: DroppedNeedle.Session,
+    track: Track,
+    index: Int,
+    current: Boolean,
+    listens: Long?,
+    rating: Int? = null,
+    play: () -> Unit,
+    select: () -> Unit,
+    more: () -> Unit
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).semantics { selected = current }.combinedClickable(role = Role.Button, onClick = play,
+            onLongClickLabel = "Select tracks", onLongClick = select).padding(vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text((index + 1).toString(), Modifier.widthIn(min = 20.dp), color = muted,
+                style = MaterialTheme.typography.bodySmall)
+            Cover(account, track, Modifier.size(44.dp).clip(RoundedCornerShape(7.dp)), LocalCoverPlayer.current?.downloads)
+            Column(Modifier.weight(1f)) {
+                Text(track.title, color = if (current) lime else lettering, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.album.ifBlank { track.artist }, color = muted, style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (listens != null) {
+                    Text(artistListensLabel(listens),
+                        color = muted, style = MaterialTheme.typography.bodySmall)
+                }
+                if (rating != null && rating in 1..5) Text("★".repeat(rating), color = lime, style = MaterialTheme.typography.bodySmall)
+            }
+            Icon(painterResource(R.drawable.oh_library_big), "In your library", Modifier.size(16.dp), tint = lime)
+        }
+        AlbumIcon("More for " + track.title, R.drawable.oh_ellipsis_vertical, raised = false, click = more)
     }
 }
 
@@ -1308,7 +1347,6 @@ private fun FullDiscographyWidget(
     openingRelease: String?,
     requestNotice: String?,
     player: LibraryPlayer?,
-    bringIntoViewRequester: BringIntoViewRequester,
     expired: () -> Unit,
     onBackToTop: () -> Unit,
     onSelectGroup: (DiscographyGroup) -> Unit,
@@ -1323,7 +1361,6 @@ private fun FullDiscographyWidget(
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ArtistSectionHeading(
             title = "Full discography",
-            modifier = Modifier.bringIntoViewRequester(bringIntoViewRequester),
             trailing = {
                 IconButton(onClick = onBackToTop, modifier = Modifier.size(48.dp)) {
                     Box(

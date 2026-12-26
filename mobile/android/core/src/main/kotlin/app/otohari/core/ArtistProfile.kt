@@ -314,7 +314,12 @@ internal suspend fun DroppedNeedle.Session.popularArtistSongs(pin: Pin): TrackPa
             plays.putAll(page.serverPlays)
             next = page.next
         }
-        return TrackPage(songs.sortedByDescending { scores[it.seed?.recording] ?: -1L }, null, serverPlays = plays)
+        // Keep recording-wide listens distinct from plays on this server.
+        val counts = songs.mapNotNull { song ->
+            scores[song.seed?.recording]?.let { song.id to it }
+        }.toMap()
+        return TrackPage(songs.sortedByDescending { counts[it.id] ?: -1L }, null,
+            serverPlays = plays, listenBrainzCounts = counts)
     } catch (e: CancellationException) { throw e }
     catch (e: SessionExpired) { throw e }
     catch (_: Exception) { currentCoroutineContext().ensureActive(); return first }

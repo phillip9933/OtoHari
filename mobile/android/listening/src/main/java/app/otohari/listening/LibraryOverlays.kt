@@ -607,16 +607,16 @@ internal fun ColumnScope.LibraryRadioTrackScreen(frame: LibraryFrame, track: Tra
 }
 
 @Composable
-internal fun ColumnScope.LibraryExpandedPlayerOverlay(frame: LibraryFrame, current: Track) {
+internal fun ColumnScope.LibraryExpandedPlayerOverlay(frame: LibraryFrame, current: Track, preview: Boolean = false) {
     val state = frame.state
     val account = state.account
     val library = state.library
     val television = state.television
     val custom = frame.custom
 
-    if (frame.timerOpen) {
-        SleepPanel(library, television) { frame.timerOpen = false }
-        if (television) return
+    if (television && frame.timerOpen) {
+        SleepPanel(library, true) { frame.timerOpen = false }
+        return
     }
     if (television && frame.artwork) {
         BackHandler { frame.artwork = false }
@@ -626,7 +626,7 @@ internal fun ColumnScope.LibraryExpandedPlayerOverlay(frame: LibraryFrame, curre
         ) { state.ratingTrack = it }
         return
     }
-    val visualActive = frame.foreground && state.actions == null && state.ratingTrack == null
+    val visualActive = !preview && frame.foreground && state.actions == null && state.ratingTrack == null
     val sleep by library.sleep.label.collectAsState()
     val showSuggestions = frame.allowSuggestions && !account.offlineOnly
     val topBarUpFocus = remember(showSuggestions) { FocusRequester() }
@@ -661,7 +661,7 @@ internal fun ColumnScope.LibraryExpandedPlayerOverlay(frame: LibraryFrame, curre
             settings = { state.settings = true }, timer = { frame.timerOpen = true },
             close = frame.collapsePlayer, playlist = { state.tool = PlaylistTool.Add(listOf(current)) },
             soundMix = { state.radioTrack = current }, follow = frame::follow,
-            fullVisual = { frame.fullVisual = it }, waveformActive = frame.foreground
+            fullVisual = { frame.fullVisual = it }, waveformActive = !preview && frame.foreground
         )
     } else {
         var jamOpen by remember(account) { mutableStateOf(false) }
@@ -853,6 +853,12 @@ internal fun ColumnScope.LibraryPlaylistTools(frame: LibraryFrame): Boolean {
                     }
                 }
                 MenuAction(false, R.drawable.oh_list_music, "Play queue") { state.batch = null; state.quickQueue = true }
+                if (!account.offlineOnly && album.profile?.place == AlbumPlace.Yours) state.access?.let { access ->
+                    AlbumMembership(account, access, detail, AlbumPlace.Yours, signOut, {
+                        state.batch = null
+                        state.libraryChanged()
+                    }, inMenu = true)
+                }
             }
         } else AlertDialog(
             onDismissRequest = { state.batch = null },
@@ -991,7 +997,7 @@ internal fun LibraryTrackActionsMenu(frame: LibraryFrame, track: Track) {
         } else SongFadeControls(library, track.id, television)
         Feedback(account, track, store, frame::feedbackChanged)
     }
-    if (phonePlayer) {
+    if (!television) {
         PhonePlayerMenu(
             track = track,
             dismiss = close,
@@ -1022,9 +1028,10 @@ internal fun LibraryTrackActionsMenu(frame: LibraryFrame, track: Track) {
                 }
                 if (!account.offlineOnly) JamButton(account, library, signOut, song = track, phoneMenu = true)
                 details()
+                if (!phonePlayer) CopyActions(account, track, signOut, frame::feedbackChanged)
             },
             mixActions = {
-                GuestDJCard(library, account.offlineOnly)
+                if (phonePlayer) GuestDJCard(library, account.offlineOnly)
                 if (account.offlineOnly) {
                     MenuSectionCard {
                         Text(
@@ -1036,7 +1043,16 @@ internal fun LibraryTrackActionsMenu(frame: LibraryFrame, track: Track) {
                     }
                 } else {
                     MenuSectionCard {
-                        playerDiscovery()
+                        if (phonePlayer) playerDiscovery() else {
+                            radio()
+                            similar()
+                            if (active && frame.allowSuggestions) {
+                                MenuAction(false, R.drawable.oh_list_plus, LocalLanguage.current.active[InterfaceLabel.QueueSuggestions]) {
+                                    state.actions = null
+                                    state.suggestions = true
+                                }
+                            }
+                        }
                     }
                     MenuSectionCard {
                         soundActions()
@@ -1059,22 +1075,21 @@ internal fun LibraryTrackActionsMenu(frame: LibraryFrame, track: Track) {
                     val hasImmersiveControls = state.expanded && custom?.immersive == true
                     val hasSpeed = library.speakers?.state?.collectAsState()?.value?.destination == null
                     val hasSeekExtras = state.expanded && custom?.immersive != true && library.seekable && library.duration > 0
-                    if (hasImmersiveControls || hasSpeed || hasSeekExtras) {
-                        MenuSectionCard {
-                            if (hasImmersiveControls) {
-                                MenuAction(false, R.drawable.oh_list_music, "Play queue") { state.actions = null; frame.playerPane(PlayerPane.Queue) }
-                                MenuRowDivider()
-                                MenuAction(false, R.drawable.oh_timer, "Sleep timer") { state.actions = null; frame.timerOpen = true }
-                                if (hasSpeed || hasSeekExtras) MenuRowDivider()
-                            }
-                            if (hasSpeed) {
-                                PlaybackSpeed(library, phoneMenu = true)
-                                if (hasSeekExtras) MenuRowDivider()
-                            }
-                            if (hasSeekExtras) {
-                                PhonePlaybackExtras(library, track, divider = true) { state.actions = null }
-                            }
+                    MenuSectionCard {
+                        if (hasImmersiveControls) {
+                            MenuAction(false, R.drawable.oh_list_music, "Play queue") { state.actions = null; frame.playerPane(PlayerPane.Queue) }
+                            MenuRowDivider()
                         }
+                        MenuAction(false, R.drawable.oh_timer, "Sleep timer") { state.actions = null; frame.timerOpen = true }
+                        if (hasSpeed || hasSeekExtras) MenuRowDivider()
+                        if (hasSpeed) {
+                            PlaybackSpeed(library, phoneMenu = true)
+                            if (hasSeekExtras) MenuRowDivider()
+                        }
+                        if (hasSeekExtras) {
+                            PhonePlaybackExtras(library, track, divider = true) { state.actions = null }
+                        }
+                        if (!phonePlayer) layoutAction()
                     }
                     // Card 3: Display & visualizer
                     MenuSectionCard {
@@ -1099,33 +1114,8 @@ internal fun LibraryTrackActionsMenu(frame: LibraryFrame, track: Track) {
                 }
             },
             edit = layoutAction,
-            collapse = { state.actions = null; frame.collapsePlayer() }
+            collapse = if (phonePlayer) ({ state.actions = null; frame.collapsePlayer() }) else null
         )
-    } else if (!television && !state.expanded) {
-        PhoneTrackMenu(track, close, actions = {
-            PinButton(track.pin(), home) { _, click ->
-                MenuAction(
-                    false,
-                    R.drawable.oh_pin,
-                    LocalLanguage.current.active[if (track.pin() in home.layout) InterfaceLabel.UnpinHome else InterfaceLabel.PinHome],
-                    click = click
-                )
-            }
-            radio()
-            queueActions()
-            addToPlaylist()
-            if (store != null) DownloadControl(store, listOf(track), single = true, menu = true)
-            Feedback(account, track, store, frame::feedbackChanged, compact = true)
-        }, extra = {
-            CopyActions(account, track, signOut, frame::feedbackChanged)
-            details()
-            links()
-            if (!account.offlineOnly) JamButton(account, library, signOut, song = track, phoneMenu = true)
-            soundActions()
-            similar()
-            playbackActions()
-            SongFadeControls(library, track.id, television)
-        })
     } else AlertDialog(
         onDismissRequest = close,
         title = { Text(track.title, maxLines = 2) },

@@ -559,7 +559,10 @@ private fun ColumnScope.LibraryContent(
         val field = localFilterState.value
         if (field == null) matches.orEmpty() else matches.orEmpty().filter { (ledger?.get(it.id, field)?.value ?: 0) > 0 }
     } else state.page.page?.tracks.orEmpty()
-    val (album, showRatings) = rememberAlbumDetails(account, state.source, tracks, state.ready && !state.failed && state.page.next == null, state.signOut)
+    val (album, showRatings) = rememberAlbumDetails(
+        account, state.source, tracks, state.ready && !state.failed && state.page.next == null,
+        television, state.membershipRevision, state.signOut
+    )
     val more = state.source.continuation(state.page.next, state.page.page?.extent)
     val discover = tab == Destination.Discover && detail == null
     val pendingBuild = state.page.progress?.takeIf {
@@ -814,7 +817,6 @@ private fun ColumnScope.LibraryContent(
     val phoneArtist = !television && !state.requests && detail?.kind == Kind.Artist
     val artistOverview = phoneArtist && state.source.artistSection == ArtistSection.Songs
     val phoneAlbum = !television && !state.requests && state.fileSearch == null && detail?.kind == Kind.Album
-    val descendingAlbumState = remember(account, detail?.key) { mutableStateOf(false) }
     val compareAlbum = detail?.kind == Kind.Album && album.profileLoaded && state.ready && !state.failed &&
         !refreshing && state.page.next == null && !account.offlineOnly && store?.online != false && tracks.isNotEmpty()
     val missingAlbum by key(album, tracks, compareAlbum) {
@@ -828,11 +830,10 @@ private fun ColumnScope.LibraryContent(
         account, detail?.takeIf { it.kind == Kind.Album || it.kind == Kind.Mix }, television, state.signOut
     )
     val albumRows = if (phoneAlbum) rememberPlaylistRows(tracks, offline, availabilityState.value) else null
-    val displayedAlbum = remember(albumRows, descendingAlbumState.value) {
-        val songs = albumRows?.songs.orEmpty()
-        if (descendingAlbumState.value) songs.reversed() else songs
+    val displayedAlbum = remember(albumRows, album.order, album.listens) {
+        album.order.ordered(albumRows?.songs.orEmpty(), album.listens)
     }
-    val albumNext = more.takeIf { !descendingAlbumState.value && availabilityState.value == PlaylistAvailability.All }
+    val albumNext = more.takeIf { album.order == AlbumTrackOrder.Number && availabilityState.value == PlaylistAvailability.All }
     val phonePlaylist = !television && detail?.hasCoverEditor == true
     val playlist = if (phonePlaylist) rememberPlaylistRows(tracks, offline, availabilityState.value) else null
     val playlistRows = playlist?.songs.orEmpty()
@@ -1026,7 +1027,6 @@ private fun ColumnScope.LibraryContent(
         searchSongActionsState = searchSongActionsState,
         genreMinimumState = genreMinimumState,
         smartDeletionState = smartDeletionState,
-        descendingAlbumState = descendingAlbumState,
         showingSongsState = showingSongsState,
         localFilterState = localFilterState,
         shelfState = shelfState,
@@ -1042,6 +1042,16 @@ private fun ColumnScope.LibraryContent(
         shelfSongMenu = shelfSongMenu
     )
 
+    val motion = LocalPhoneMotion.current
+    if (!television && motion != null) {
+        // Use the saved layout throughout the drag, without starting another visualizer.
+        SideEffect {
+            motion.playerPreview = if (current == null) null else {
+                { LibraryExpandedPlayerOverlay(frame, current, preview = true) }
+            }
+        }
+        DisposableEffect(motion) { onDispose { motion.playerPreview = null } }
+    }
     if (LibraryEditorsOverlay(frame)) return
     if (LibraryCategoryDetailsOverlay(frame)) return
     if (LibraryCatalogOverlay(frame)) return
@@ -1149,6 +1159,7 @@ private fun ColumnScope.LibraryContent(
         LibraryRadioTrackScreen(frame, track)
         return
     }
+    if (!television && timerOpen) SleepPanel(library, false) { timerOpenState.value = false }
     state.actions?.let { track -> LibraryTrackActionsMenu(frame, track) }
     LaunchedEffect(playlists.sharedSong, foreground) {
         if (!television && foreground) playlists.sharedSong?.let {

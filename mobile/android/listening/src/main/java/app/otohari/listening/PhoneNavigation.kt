@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -51,8 +52,10 @@ internal fun PhoneHeader(offline: Boolean, title: String? = null, showBrand: Boo
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (showBrand) Icon(painterResource(R.drawable.oh_symbol), "OtoHari", Modifier.size(40.dp, 26.dp), tint = lime)
-        if (title != null) Box(Modifier.weight(1f, fill = false)) { PageTitle(false, title) }
-        Box(Modifier.weight(1f)) {
+        // A non-filling weighted title stranded unused width after the menu button.
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (title != null) Box(Modifier.weight(1f, fill = false)) { PageTitle(false, title) }
             if (offline) Text(language[InterfaceLabel.Offline],
                 Modifier.background(lime.copy(alpha = .12f), CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
                 color = lime, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -77,7 +80,8 @@ internal val phoneRaised @Composable get() = MaterialTheme.colorScheme.run {
 
 @Composable
 internal fun PageTitle(television: Boolean, title: String) {
-    if (television) Heading(title) else Text(title, color = headingInk, fontWeight = FontWeight.Bold,
+    if (television) Heading(title) else Text(title, Modifier.semantics { heading() },
+        color = headingInk, fontWeight = FontWeight.Bold,
         fontSize = 24.sp, lineHeight = 28.sp, letterSpacing = (-0.6).sp,
         maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
@@ -162,7 +166,8 @@ internal val LibraryBlock.icon get() = when (this) {
 internal fun PhoneSection(label: String, expanded: Boolean? = null, click: () -> Unit) {
     Surface(onClick = click, color = Color.Transparent) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f), color = lettering, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Text(label, Modifier.weight(1f).semantics { heading() }, color = lettering,
+                fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Icon(painterResource(R.drawable.oh_chevron_right), LocalLanguage.current.active[if (expanded == true) InterfaceLabel.HomeShowLess else InterfaceLabel.HomeShowAll],
                 Modifier.size(18.dp).rotate(when (expanded) { true -> -90f; false -> 90f; null -> 0f }), tint = muted)
         }

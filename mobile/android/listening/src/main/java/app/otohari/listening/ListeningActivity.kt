@@ -42,8 +42,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-private fun ListeningActivityTheme(playPolicy: (() -> String)?, scanner: Class<out ComponentActivity>?, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalServerScanner provides scanner, LocalPlayPolicy provides playPolicy) {
+private fun ListeningActivityTheme(playPolicy: (() -> String)?, scanner: Class<out ComponentActivity>?,
+                                   updates: PhoneUpdateSettings?, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalServerScanner provides scanner, LocalPlayPolicy provides playPolicy,
+        LocalPhoneUpdates provides updates) {
         MaterialTheme(colorScheme = darkColorScheme(), content = content)
     }
 }
@@ -139,7 +141,7 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
         val vault = DeviceVault(applicationContext)
         val clientID = if (television) "otohari-tv" else "otohari"
         setContent {
-            ListeningActivityTheme(playPolicy, serverScanner) {
+            ListeningActivityTheme(playPolicy, serverScanner, this@ListeningActivity as? PhoneUpdateSettings) {
                 val host = service
                 if (!television && host == null) {
                     if (bound) CircularProgressIndicator() else Text("Reopen OtoHari to start playback.")

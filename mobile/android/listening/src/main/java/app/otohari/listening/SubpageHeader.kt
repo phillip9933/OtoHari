@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -70,12 +71,15 @@ internal fun SubpageCircleButton(
     click: () -> Unit
 ) {
     val isSelected = active == true
+    val plainOverflow = !raised && !overMedia && icon == R.drawable.oh_ellipsis_vertical
     val fill = when {
+        plainOverflow -> Color.Transparent
         isSelected -> actionFill
         raised -> phoneRaised.copy(alpha = if (overMedia) 0.84f else 0.96f)
         else -> phoneRaised.copy(alpha = 0.42f)
     }
     val edge = when {
+        plainOverflow -> Color.Transparent
         isSelected -> LocalRolePalette.current?.actionEdge?.let(::rgb) ?: actionFill
         raised -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (overMedia) 0.78f else 0.65f)
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f)

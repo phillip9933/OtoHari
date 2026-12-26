@@ -4,6 +4,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LyricSheetTest {
+    @Test fun syncLabelRequiresRealWordChangesAndFallsBackToSuppliedLineTiming() {
+        val line = LyricLine("Alpha beta", 1000)
+        val enhanced = LyricLine("<00:01.00>Alpha <00:01.50>beta<00:01.90>", 1000)
+        val rows = listOf(enhanced, LyricLine("Gamma delta", 2000)).lyricSheet()
+        val timeline = LyricTimeline(rows)
+        assertEquals(InterfaceLabel.WordSynced, timeline.syncLabel)
+        assertEquals(0, timeline.frame(1499, 1.0).word)
+        assertEquals(1, timeline.frame(1500, 1.0).word)
+        assertNull(timeline.frame(1900, 1.0).word)
+        assertEquals(1, timeline.frame(2200, 1.0).current)
+        assertNull(timeline.frame(2200, 1.0).word)
+
+        val regular = LyricTimeline(listOf(line).lyricSheet())
+        assertEquals(InterfaceLabel.LineSynced, regular.syncLabel)
+        assertEquals(0, regular.frame(1500, 1.0).current)
+        assertNull(regular.frame(1500, 1.0).word)
+        for (text in listOf("<00:01>Alpha beta<00:02>", "<00:01>Alpha <00:01>beta", "<00:02>Alpha <00:01>beta")) {
+            assertEquals(InterfaceLabel.LineSynced, LyricTimeline(listOf(LyricLine(text, 1000)).lyricSheet()).syncLabel)
+        }
+        val plain = LyricTimeline(listOf(LyricLine(line.text)).lyricSheet())
+        assertEquals(InterfaceLabel.PlainLyrics, plain.syncLabel)
+        assertNull(plain.frame(1500, 1.0).current)
+    }
+
     @Test fun browseUsesTimedRowsAndCannotSeekPastAnEarlierEndingEdition() {
         val rows = listOf(LyricLine("translation"), LyricLine("late", 12000),
             LyricLine("first", 2500), LyricLine("second", 5600)).lyricSheet()

@@ -2535,6 +2535,42 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Ask to add").assertExists()
     }
 
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phonePersonalLibraryOwnedAlbumOffersRemovalOnlyInMore() {
+        openSwipeAlbums {
+            server.artistCapture = server.artistCapture + mapOf(
+                "/dn/api/v3/me" to """{"id":"listener","role":"user","library_mode":"own","adds_need_approval":false}""",
+                "/dn/api/v3/library/albums/record01" to """{"id":"record01","title":"Signals","place":"yours"}"""
+            )
+        }
+        ui.onNodeWithText("Remove from my library").assertDoesNotExist()
+        ui.onNodeWithText("More").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Remove from my library"), 5000)
+        ui.onNodeWithText("Remove from my library").performScrollTo().performClick()
+        ui.onNodeWithText("Server files and downloads stay in place.").assertIsDisplayed()
+        ui.onNodeWithText("Cancel").performClick()
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phonePersonalLibraryPendingAlbumShowsCancellationInline() {
+        openSwipeAlbums(openDetail = false) {
+            server.artistCapture = server.artistCapture + mapOf(
+                "/dn/api/v3/me" to """{"id":"listener","role":"user","library_mode":"own","adds_need_approval":true}""",
+                "/dn/api/v3/library/albums/record01" to """{"id":"record01","title":"Signals","place":"waiting"}""",
+                "/dn/api/v3/library/tracks" to """{"items":[]}"""
+            )
+        }
+        ui.waitUntilExactlyOneExists(hasText("My library"), 5000)
+        ui.onNodeWithText("My library").performClick()
+        ui.onNodeWithText("On the server").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Signals"), 5000)
+        ui.onNodeWithText("Signals").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Cancel ask"), 5000)
+        ui.onNodeWithText("Waiting for approval").assertIsDisplayed()
+        ui.onNodeWithText("Cancel ask").assertIsDisplayed().assertHasClickAction()
+        ui.onNodeWithText("Remove from my library").assertDoesNotExist()
+    }
+
     private fun openSwipeAlbums(openDetail: Boolean = true, setup: (LibraryPlayer) -> Unit = {}) {
         capturePhone = true
         homeFixture(runBlocking { server.client("otohari").link("Phone") {} })
@@ -2949,9 +2985,10 @@ class RemoteJourneyTest {
                 up()
             }
             ui.waitForIdle()
-            ui.onNodeWithText("On the road").assertDoesNotExist()
-            ui.onNodeWithText("Edit queue").assertDoesNotExist()
-            ui.onNode(back).assertIsDisplayed()
+            ui.onNodeWithText("On the road").assertIsDisplayed()
+            ui.onNodeWithText("Edit queue").assertIsDisplayed()
+            ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+            ui.waitUntilExactlyOneExists(back, 5000)
         }
         ui.onNodeWithContentDescription("Queue").performClick()
         ui.waitForIdle()
@@ -3410,17 +3447,20 @@ class RemoteJourneyTest {
             assertEquals(android.content.Intent.ACTION_VIEW, browser.action)
             check(browser.extras == null)
             ui.onNodeWithText("Album actions").assertDoesNotExist()
-            ui.onNodeWithText("Ratings").performClick().assertIsSelected()
+            ui.onNodeWithText("Ratings").assertDoesNotExist()
+            ui.onNodeWithContentDescription("Settings").assertDoesNotExist()
+            ui.waitUntilExactlyOneExists(hasText("★★★★", substring = true), 5_000)
             capture("album-ratings")
-            ui.onNodeWithText("Ratings").performClick().assertIsNotSelected()
             ui.onNodeWithText("Track number").performClick()
+            ui.onNodeWithText("Most listens").assertIsNotEnabled()
+            ui.onNodeWithText("Reverse track number").performClick()
             ui.onNodeWithText("On the Way Home").assertIsDisplayed()
+            ui.onNodeWithText("Reverse track number").performClick()
             ui.onNodeWithText("Track number").performClick()
-            ui.onNodeWithText("Filter album tracks").performClick()
-            ui.onNodeWithText("Available offline").performClick()
+            ui.onNodeWithText("Offline only").performClick().assertIsSelected()
             ui.onNodeWithText("Northbound").assertDoesNotExist()
-            ui.onNodeWithText("Filter album tracks").performClick()
-            ui.onNodeWithText("All tracks").performClick()
+            ui.onNodeWithText("Online only").assertDoesNotExist()
+            ui.onNodeWithText("Offline only").performClick().assertIsNotSelected()
             ui.onNodeWithText("Northbound").assertIsDisplayed()
             ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
             ui.onNodeWithText("Crescent").assertExists()
@@ -3429,15 +3469,14 @@ class RemoteJourneyTest {
             ui.waitUntilExactlyOneExists(hasText("Northbound"), 5_000)
             capture("tracks")
             ui.onNodeWithText("More for Northbound").performClick()
-            ui.onNodeWithText("Pin to Home").assertIsDisplayed()
+            ui.onNodeWithText("Song").assertIsDisplayed()
             ui.onNode(hasText("Play next") and hasAnyAncestor(isDialog())).assertIsDisplayed()
-            ui.onNodeWithText("Track details").assertDoesNotExist()
+            ui.onNodeWithText("More actions").assertDoesNotExist()
             ui.waitUntilExactlyOneExists(hasContentDescription("Remove favorite") and hasAnyAncestor(isDialog()), 5_000)
             ui.waitUntilExactlyOneExists(hasContentDescription("Clear rating") and hasAnyAncestor(isDialog()), 5_000)
             capture("track-actions")
-            ui.onNodeWithText("Pin to Home").performClick()
-            ui.onNodeWithText("Unpin from Home").performClick()
-            ui.onNodeWithText("More actions").performScrollTo().performClick()
+            ui.onNodeWithText("Pin song").performScrollTo().performClick()
+            ui.onNodeWithText("Unpin song").performScrollTo().performClick()
             ui.onNodeWithText("Track details").performScrollTo().assertIsDisplayed()
             ui.onNodeWithText("Close").performClick()
             ui.onNodeWithText("Filter and sort").performClick()
@@ -9905,8 +9944,9 @@ class RemoteJourneyTest {
             ui.onNodeWithText("More for Birthday song").performClick()
             ui.onNodeWithText("Play next").assertIsDisplayed()
             ui.onNodeWithText("Close").performClick()
-            ui.onNodeWithText("Track number").performClick().performClick()
-            ui.onNodeWithText("Ratings").performClick().assertIsSelected()
+            ui.onNodeWithText("Track number").performClick()
+            ui.onNodeWithText("Reverse track number").performClick()
+            ui.onNodeWithText("Ratings").assertDoesNotExist()
         }
         ui.onNodeWithText("Birthday song").performScrollTo().performTouchInput { click() }
         awaitPlayback(player) { player.player.isPlaying && "start:1" in server.events }
@@ -13991,7 +14031,7 @@ class RemoteJourneyTest {
         }
         expandPlayer()
         ui.waitUntilAtLeastOneExists(hasContentDescription("Track position"), 5000)
-        fun positions() = listOf("Track position", "Sleep timer", "Audio output", "More actions", "Pause")
+        fun positions() = listOf("Track position", "Audio output", "More actions", "Pause")
             .associateWith { ui.onNodeWithContentDescription(it).fetchSemanticsNode().boundsInRoot }
         ui.waitUntilAtLeastOneExists(hasContentDescription("Rate 3 stars", substring = true), 5000)
         val original = positions()
@@ -14009,7 +14049,8 @@ class RemoteJourneyTest {
                 ?.contains("Song waveform") == true
         }, 5000)
         ui.onNodeWithContentDescription("Track position").assertIsDisplayed()
-        for (name in listOf("Sleep timer", "Audio output", "More actions", "Pause")) {
+        ui.onNodeWithContentDescription("Sleep timer").assertDoesNotExist()
+        for (name in listOf("Audio output", "More actions", "Pause")) {
             ui.onNodeWithText(name).assertDoesNotExist()
             ui.onNodeWithContentDescription(name).assertHasClickAction().assertIsDisplayed()
         }
@@ -14465,6 +14506,7 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Full lyrics").requestFocus()
         press(Key.DirectionCenter)
         ui.waitUntilExactlyOneExists(hasText("Original verse"), 5000)
+        ui.onNodeWithText("Line synced").assertDoesNotExist()
         fun refresh() {
             ui.onNodeWithText("Refresh lyrics").requestFocus()
             press(Key.DirectionCenter)
@@ -14544,14 +14586,21 @@ class RemoteJourneyTest {
         val line = "We follow the river"
         ui.waitUntilExactlyOneExists(hasText(line), 5000)
         ui.mainClock.advanceTimeBy(500)
-        val annotated = ui.onNodeWithText(line).fetchSemanticsNode()
-            .config[androidx.compose.ui.semantics.SemanticsProperties.Text].single()
-        val span = annotated.spanStyles.single { it.item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold }
-        assertEquals("follow", annotated.text.substring(span.start, span.end).trim())
+        fun highlighted(): String {
+            val annotated = ui.onNodeWithText(line).fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsProperties.Text].single()
+            val span = annotated.spanStyles.single { it.item.fontWeight == androidx.compose.ui.text.font.FontWeight.Bold }
+            return annotated.text.substring(span.start, span.end).trim()
+        }
+        ui.onNodeWithText("Word synced").assertIsDisplayed()
+        assertEquals("follow", highlighted())
         ui.onNodeWithText("Exit full screen").assertIsDisplayed()
         ui.onNodeWithContentDescription("Play").assertHasClickAction()
         ui.onNodeWithText("Resume sync").assertDoesNotExist()
         capture("lyrics-timed")
+        ui.runOnIdle { library.seekPosition(2250) }
+        ui.mainClock.advanceTimeBy(500)
+        assertEquals("We", highlighted())
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
@@ -14573,6 +14622,7 @@ class RemoteJourneyTest {
         }
         ui.waitUntilExactlyOneExists(hasText("Verse"), 5000)
         ui.onNodeWithText("全画面を終了").assertIsDisplayed()
+        ui.onNodeWithText("行ごとに同期").assertIsDisplayed()
         ui.onNodeWithContentDescription("再生").assertHasClickAction()
         ui.onNodeWithText("行を選択").assertDoesNotExist()
         ui.onNodeWithText("再生位置に戻る").assertDoesNotExist()
@@ -14584,6 +14634,8 @@ class RemoteJourneyTest {
         server.lyricSheet = """{"text":"Updated"}"""
         ui.onNodeWithContentDescription("歌詞を更新").performClick()
         ui.waitUntilExactlyOneExists(hasText("Updated"), 5000)
+        ui.onNodeWithText("歌詞のみ").assertIsDisplayed()
+        ui.onNodeWithText("行ごとに同期").assertDoesNotExist()
         assertEquals(3500L, library.player.currentPosition)
         assertFalse(library.player.playWhenReady)
         assertTrue(server.events.isEmpty())
@@ -15290,11 +15342,8 @@ class RemoteJourneyTest {
         val scroll = viewport.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange]
         assertTrue(scroll.maxValue() > 0 && scroll.value() == scroll.maxValue())
         capture(if (wide) "wide-player-after-scroll" else "short-player-after-scroll")
+        // A second upward drag at the end of the player opens Queue.
         upFromBottom()
-        ui.onNodeWithText("Earlier").assertDoesNotExist()
-        ui.onNodeWithContentDescription("Back to music").assertIsDisplayed()
-        if (wide) ui.onNodeWithText("Play queue").performScrollTo().performClick()
-        else ui.onNodeWithContentDescription("Queue").performClick()
         ui.waitForIdle()
         ui.onNodeWithText("Earlier").assertIsDisplayed()
         assertEquals(2400L, library.player.currentPosition)
@@ -15318,8 +15367,11 @@ class RemoteJourneyTest {
         assertTrue("Scrub to two thirds, got $paused", paused in 7500L..8500L)
         scrub().performTouchInput { swipe(center, center.copy(y = center.y - 140f), 220) }
         ui.waitForIdle()
-        ui.onNodeWithText("Earlier").assertDoesNotExist()
+        // A vertical swipe on the seek rail still opens Queue without changing position.
+        ui.onNodeWithText("Earlier").assertIsDisplayed()
         assertEquals(paused, library.player.currentPosition)
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.mainClock.advanceTimeBy(500)
         ui.runOnIdle {
             library.preferences.saveGrid(app.otohari.core.LayoutTarget.PhonePortrait,
                 app.otohari.core.PlayerGrid.record(false, false))
@@ -15337,9 +15389,6 @@ class RemoteJourneyTest {
         ui.onRoot().performTouchInput {
             swipe(center.copy(y = height * .94f), center.copy(y = height * .65f), 240)
         }
-        ui.waitForIdle()
-        ui.onNodeWithText("Earlier").assertDoesNotExist()
-        ui.onNodeWithContentDescription("Queue").performClick()
         ui.waitForIdle()
         ui.onNodeWithText("Earlier").assertIsDisplayed()
         assertEquals(paused, library.player.currentPosition)

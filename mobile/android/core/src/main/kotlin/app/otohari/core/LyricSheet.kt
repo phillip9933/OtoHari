@@ -46,6 +46,18 @@ fun List<LyricLine>.lyricSheet(): List<LyricRow> {
 class LyricTimeline(private val rows: List<LyricRow>) {
     private val cues = rows.mapIndexedNotNull { index, row -> row.startMs?.let { it to index } }.sortedBy { it.first }
     val timed get() = cues.isNotEmpty()
+
+    // A stamp around an entire line, blank gap or zero-length cue isn't a word change.
+    val syncLabel = when {
+        !timed -> InterfaceLabel.PlainLyrics
+        rows.any { row ->
+            row.phrases.count { part ->
+                part.startMs != null && (part.endMs == null || part.endMs > part.startMs) && part.text.isNotBlank()
+            } >= 2
+        } -> InterfaceLabel.WordSynced
+        else -> InterfaceLabel.LineSynced
+    }
+
     data class Window(val current: Int?, val next: Int?)
 
     data class Frame(val current: Int?, val next: Int?, val word: Int?, val waitMs: Long)

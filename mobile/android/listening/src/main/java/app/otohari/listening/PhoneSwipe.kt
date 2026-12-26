@@ -2,6 +2,7 @@ package app.otohari.listening
 
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -11,6 +12,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -47,6 +50,7 @@ internal data class PhoneSlide(val owner: Any, val target: SwipeTarget?, val ste
 
 /** One gesture owns the viewport. Only the layer transforms observe the pixel offset. */
 internal class PhoneMotion {
+    var homeSample: HomeSwipeSample? = null
     // Keep only recent, already decoded covers for the first frame of a return drag.
     // The host is scoped to the active session. Never use these as offline/download data.
     val albumPreviews = object : android.util.LruCache<String, android.graphics.Bitmap>(6 * 1024 * 1024) {
@@ -59,6 +63,7 @@ internal class PhoneMotion {
     var sectionAction by mutableStateOf<SectionAction?>(null)
     var edgeAction by mutableStateOf<EdgeAction?>(null)
     var browse: @Composable ColumnScope.(LibraryPlayer?) -> Unit = {}
+    var playerPreview: (@Composable ColumnScope.() -> Unit)? = null
     var childOwnsHorizontal = false
     var skipReveal = false
 
@@ -201,7 +206,8 @@ internal fun PhoneSwipeHost(account: DroppedNeedle.Session, library: LibraryPlay
             Box(Modifier.fillMaxSize().graphicsLayer {
                 val slide = host.slide
                 translationX = if (slide != null && !slide.vertical && slide.region == null) host.offset else 0f
-                translationY = if (slide?.vertical == true) host.offset else 0f
+                // Queue and Now Playing are sheets. Keep the lower surface stationary.
+                translationY = if (slide?.vertical == true && slide.step < 0) host.offset else 0f
             }) { content() }
             val slide = host.slide ?: return@Box
             val target = slide.target ?: return@Box
@@ -211,7 +217,11 @@ internal fun PhoneSwipeHost(account: DroppedNeedle.Session, library: LibraryPlay
             }
             // These are display-only copies. A second finger, keyboard or accessibility
             // service must never activate a button or focus the preview's search field.
-            Box(frame.clipToBounds().clearAndSetSemantics {}.focusProperties { canFocus = false }
+            Box(frame.clipToBounds().drawWithContent {
+                if (slide.vertical && slide.step < 0) {
+                    clipRect(bottom = host.offset.coerceIn(0f, size.height)) { this@drawWithContent.drawContent() }
+                } else drawContent()
+            }.clearAndSetSemantics {}.focusProperties { canFocus = false }
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
@@ -219,7 +229,7 @@ internal fun PhoneSwipeHost(account: DroppedNeedle.Session, library: LibraryPlay
                 }) {
                 Box(Modifier.fillMaxSize().graphicsLayer {
                     translationX = if (slide.vertical) 0f else host.offset + slide.step * size.width
-                    translationY = if (slide.vertical) host.offset + slide.step * size.height else 0f
+                    translationY = if (slide.vertical && slide.step > 0) host.offset + size.height else 0f
                 }) {
                     SwipePreview(target, account, library, host.browse)
                 }
@@ -340,7 +350,7 @@ internal fun Modifier.dragPage(
                     val end = if (complete) -step * span else 0f
                     if (duration > 0 && end != host.offset) {
                         val ms = (duration * abs(end - host.offset) / span).toInt().coerceAtLeast(80)
-                        animate(host.offset, end, animationSpec = tween(ms, easing = FastOutSlowInEasing)) { v, _ ->
+                        animate(host.offset, end, animationSpec = tween(ms, easing = LinearOutSlowInEasing)) { v, _ ->
                             if (host.slide === transition) host.offset = v
                         }
                     }

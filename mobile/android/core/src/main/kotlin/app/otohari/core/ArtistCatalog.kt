@@ -33,7 +33,8 @@ enum class Discography(val label: InterfaceLabel) {
 }
 
 class ArtistEntry internal constructor(val sample: CatalogItem, val group: String?, val owned: Boolean,
-                                       val albumID: String? = null, val song: Track? = null, val place: AlbumPlace? = null)
+                                       val albumID: String? = null, val song: Track? = null, val place: AlbumPlace? = null,
+                                       val listenBrainzCount: Long? = null)
 class ArtistPage internal constructor(val entries: List<ArtistEntry>, val next: Int?, val message: InterfaceLabel?) {
     val notice get() = message?.let { AppLanguage.en[it] }.orEmpty()
 }
@@ -136,8 +137,11 @@ private suspend fun DroppedNeedle.Session.artistChart(artist: CatalogArtist, son
                 trackNumber = pos.track, discNumber = pos.disc, format = file.sourceFormat(),
                 playlistArt = "group:" + pos.group)
         }
+        val listens = if (data.string("source") == "listenbrainz") {
+            (row.opt("listen_count") as? Number)?.toString()?.toLongOrNull()?.takeIf { it >= 0 }
+        } else null
         ArtistEntry(CatalogItem(CatalogKind.Track, title, name, album, false), row.mbid("release_group_mbid"),
-            track != null, song = track)
+            track != null, song = track, listenBrainzCount = listens)
     }
     return ArtistPage(entries, null, notice)
 }

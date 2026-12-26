@@ -27,7 +27,7 @@ internal val PlayerGrid.overlayHeader: Boolean get() =
 
 /** Preview and playback reserve the same space for shortcuts outside the editable grid. */
 @Composable
-internal fun PhoneGridFrame(grid: PlayerGrid, overlay: Boolean,
+internal fun PhoneGridFrame(grid: PlayerGrid, overlay: Boolean, openQueue: (() -> Unit)? = null,
                             header: @Composable () -> Unit, content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -42,7 +42,14 @@ internal fun PhoneGridFrame(grid: PlayerGrid, overlay: Boolean,
                 }
                 if (maxHeight < minimum) {
                     val scroll = rememberScrollState()
-                    Box(Modifier.verticalScroll(scroll)) {
+                    // Let scrolling win until the bottom, then let a new upward drag
+                    // reach Queue before the scroll container consumes it as overscroll.
+                    val atEnd = remember(scroll) { derivedStateOf { !scroll.canScrollForward && !scroll.isScrollInProgress } }
+                    val queueDrag = if (openQueue != null && atEnd.value) Modifier.dragPage(
+                        PlayerPane.Playing, vertical = true, target = { SwipeTarget.Player(PlayerPane.Queue) },
+                        accepts = { it == 1 }, move = { openQueue() }
+                    ) else Modifier
+                    Box(Modifier.verticalScroll(scroll).then(queueDrag)) {
                         Box(Modifier.fillMaxWidth().height(minimum)) { content() }
                     }
                 } else content()
@@ -57,7 +64,7 @@ internal fun PhoneGridFrame(grid: PlayerGrid, overlay: Boolean,
 
 @Composable
 internal fun PhoneGridHeader(grid: PlayerGrid, back: @Composable () -> Unit, output: @Composable () -> Unit,
-                             queue: @Composable () -> Unit, timer: @Composable () -> Unit) {
+                             queue: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         back()
         Spacer(Modifier.weight(1f))
@@ -65,21 +72,17 @@ internal fun PhoneGridHeader(grid: PlayerGrid, back: @Composable () -> Unit, out
             if (grid.item(PlayerField.Output) == null) output()
             if (grid.item(PlayerField.Queue) == null && grid.item(PlayerField.QueuePanel) == null &&
                 grid.item(PlayerField.UpNext) == null) queue()
-            if (grid.item(PlayerField.Sleep) == null) timer()
         }
     }
 }
 
 @Composable
 internal fun PhonePlaybackHeader(library: LibraryPlayer, grid: PlayerGrid, collapse: () -> Unit,
-                                timer: () -> Unit, showQueue: () -> Unit) {
-    val sleep by library.sleep.label.collectAsState()
+                                showQueue: () -> Unit) {
     PhoneGridHeader(grid,
         back = { PlaybackIcon("Back to music", R.drawable.oh_chevron_down, click = collapse) },
         output = { SpeakerButton(library, compact = true) },
-        queue = { PlaybackIcon(LocalLanguage.current.active[InterfaceLabel.Queue], R.drawable.oh_list_music, click = showQueue) },
-        timer = { PlaybackIcon(sleep?.let { "Sleep · $it" } ?: "Sleep timer", R.drawable.oh_timer,
-            active = sleep != null, click = timer) })
+        queue = { PlaybackIcon(LocalLanguage.current.active[InterfaceLabel.Queue], R.drawable.oh_list_music, click = showQueue) })
 }
 
 /** Additional commands for the current track's More menu. */

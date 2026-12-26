@@ -10,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,6 +53,17 @@ private fun PreviewDock(tab: Destination?, offline: Boolean, account: DroppedNee
     PhoneNavigation(tab, offline, {}) {}
 }
 
+// Keep only the first loaded shelf as metadata. Picks can hold entire playlists,
+// so neither their track lists nor their artwork are retained by the swipe host.
+internal data class HomeSwipeSample(val owner: String, val shelf: HomeShelf, val items: List<Pin>)
+
+internal fun homeSwipeSample(owner: String?, picks: List<Pick>): HomeSwipeSample? {
+    if (owner == null || picks.isEmpty()) return null
+    val shelf = HomeShelf.entries.find { it.title == picks.first().shelf } ?: return null
+    return HomeSwipeSample(owner, shelf, picks.asSequence().take(6)
+        .takeWhile { it.shelf == shelf.title }.map { it.pin }.toList())
+}
+
 /** Keep a small description of the return destination, never a second live player or library. */
 @Composable
 internal fun BrowseGesture(
@@ -80,7 +90,13 @@ internal fun BrowseGesture(
         val shelf = if (showingHome) HomeShelf.entries.find { it.title == title } else null
         shelf?.let { home?.layout?.titles?.get(it) ?: it.label(language) } ?: title
     }
+    val owner = home?.storageKey
+    val homeSample = remember(owner, showingHome, sample) {
+        if (showingHome) homeSwipeSample(owner, sample) else null
+    }
     SideEffect {
+        if (offline || host.homeSample?.owner != owner) host.homeSample = null
+        if (!offline && homeSample != null) host.homeSample = homeSample
         host.browse = { player ->
             if (source.detail != null) DetailPreview(account, source.detail!!)
             else {
@@ -105,25 +121,32 @@ internal fun BrowseGesture(
                             Heading(language[InterfaceLabel.HomePinned])
                             pins.forEach { PreviewLine(account, it) }
                         }
-                        section?.let { PhoneSection(it) {} }
-                        if (sample.isNotEmpty() && sample.first().pin.kind == Kind.Album) {
-                            for (pair in sample.takeWhile { it.pin.kind == Kind.Album }.chunked(2)) {
-                                Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    for ((pin) in pair) Column(Modifier.weight(1f)) {
-                                        Cover(account, pin.id, Modifier.fillMaxWidth().aspectRatio(1f), cacheOnly = true, returnPreview = true)
-                                        Text(pin.title, color = lettering, fontWeight = FontWeight.Bold,
-                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(pin.detail, color = muted, fontSize = 13.sp, maxLines = 1)
-                                    }
-                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        } else for (pick in sample) PreviewLine(account, pick.pin)
+                        PreviewShelf(account, section, sample.map { it.pin })
                     }
                 }
                 PreviewDock(if (requests) null else source.destination, account.offlineOnly, account, player)
             }
+        }
+    }
+}
+
+@Composable
+private fun PreviewShelf(account: DroppedNeedle.Session, title: String?, items: List<Pin>) {
+    title?.let { PhoneSection(it) {} }
+    if (items.firstOrNull()?.kind != Kind.Album) {
+        items.forEach { PreviewLine(account, it) }
+        return
+    }
+    for (pair in items.takeWhile { it.kind == Kind.Album }.chunked(2)) {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (pin in pair) Column(Modifier.weight(1f)) {
+                Cover(account, pin.id, Modifier.fillMaxWidth().aspectRatio(1f), cacheOnly = true, returnPreview = true)
+                Text(pin.title, color = lettering, fontWeight = FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(pin.detail, color = muted, fontSize = 13.sp, maxLines = 1)
+            }
+            if (pair.size == 1) Spacer(Modifier.weight(1f))
         }
     }
 }
@@ -154,14 +177,11 @@ private fun DetailPreview(account: DroppedNeedle.Session, pin: Pin) {
     if (pin.kind == Kind.Album) {
         val tracks = emptyList<Track>()
         val album = remember(pin.key) { AlbumDetails() }
-        val context = androidx.compose.ui.platform.LocalContext.current
-        val stars = remember { mutableStateOf(context.getSharedPreferences("display", android.content.Context.MODE_PRIVATE)
-            .getBoolean("albumStars", false)) }
         val rows = rememberPlaylistRows(tracks, null, PlaylistAvailability.All)
         LazyColumn(Modifier.fillMaxSize(), userScrollEnabled = false) {
             item {
-                PhoneAlbumHeader(account, pin, album, stars, tracks, tracks.size, false,
-                    false, {}, rows.savedCount, PlaylistAvailability.All, {}, ShuffleControl.Start, {}, {},
+                PhoneAlbumHeader(account, pin, album, tracks, tracks.size, false,
+                    {}, rows.savedCount, PlaylistAvailability.All, {}, ShuffleControl.Start, {},
                     null, {}, {}, {}, {}, {},
                     artwork = null)
             }
@@ -219,20 +239,7 @@ internal fun SwipePreview(target: SwipeTarget, account: DroppedNeedle.Session, l
                         }
                     }
                 }
-                PlayerPane.Playing -> library.current?.let { song ->
-                    Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.padding(14.dp), tint = lettering)
-                    Cover(account, song, Modifier.weight(1f, fill = false).aspectRatio(1f)
-                        .align(Alignment.CenterHorizontally), library.downloads)
-                    PreviewHeading(song.title)
-                    Text(song.artist, color = lettering, fontSize = 17.sp, maxLines = 1)
-                    LinearProgressIndicator(progress = { if (library.duration > 0) library.player.currentPosition.toFloat() / library.duration else 0f },
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp), color = lime)
-                    Row(Modifier.fillMaxWidth().padding(bottom = 32.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        for (image in listOf(R.drawable.oh_skip_back,
-                            if (library.player.playWhenReady) R.drawable.oh_pause_filled else R.drawable.oh_play_filled,
-                            R.drawable.oh_skip_forward)) Icon(painterResource(image), null, Modifier.size(32.dp), tint = lettering)
-                    }
-                }
+                PlayerPane.Playing -> LocalPhoneMotion.current?.playerPreview?.invoke(this)
             }
         }
     }
@@ -252,24 +259,32 @@ private fun ColumnScope.SectionPreview(
         PhoneHeader(offline, title = title) {}
     }
     Column(Modifier.weight(1f).fillMaxWidth()) {
-        if (tab != PhoneTab.Home) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                PageTitle(false, title)
-                Spacer(Modifier.weight(1f))
-                if (tab == PhoneTab.Library)
-                    PhoneIcon(language[InterfaceLabel.SavedEditLibrary], R.drawable.oh_pencil) {}
-            }
-        }
         when (tab) {
             PhoneTab.Home -> {
+                home?.yearOffer?.takeIf { it.year > home.dismissedYear }?.let { HomeTicket(it.year, {}, {}) }
                 val pins = home?.layout?.pins.orEmpty().take(6)
                 if (pins.isNotEmpty()) {
                     Heading(language[InterfaceLabel.HomePinned])
                     pins.forEach { PreviewLine(account, it) }
                 }
+                val sample = LocalPhoneMotion.current?.homeSample
+                if (!offline && home != null && sample != null && pins.size < 5 &&
+                    sample.owner == home.storageKey && sample.shelf in home.layout.shelves) {
+                    PreviewShelf(account, home.layout.title(sample.shelf, language), sample.items)
+                }
             }
-            PhoneTab.Library -> LibraryDirectoryPreview(home, language)
-            else -> Unit
+            PhoneTab.Library -> {
+                Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { PageTitle(false, title) }
+                    if (!offline && library.downloads != null) LibraryOfflineFilter(false) {}
+                    if (home?.canEdit == true) PhoneIcon(language[InterfaceLabel.SavedEditLibrary], R.drawable.oh_pencil) {}
+                }
+                Spacer(Modifier.height(8.dp))
+                LibraryDirectoryPreview(home, language)
+            }
+            PhoneTab.Requests -> PhoneRequestHeader(false, {}, {})
+            PhoneTab.Search -> PhoneSearchHeader("", {}, false, {}, {}, {}, {}, null, {}, {}) {}
+            else -> Box(Modifier.padding(vertical = 6.dp)) { PageTitle(false, title) }
         }
     }
     PreviewDock(if (tab == PhoneTab.Requests) null else tab.route, offline, account, library)

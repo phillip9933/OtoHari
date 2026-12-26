@@ -4,7 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 data class AlbumProfile(val artist: Pin?, val stats: String, val group: String?, val radio: Pin?,
-                        val copyLabel: String, val release: String?, val credit: String = "", val trackCount: Int? = null)
+                        val copyLabel: String, val release: String?, val credit: String = "", val trackCount: Int? = null,
+                        val place: AlbumPlace? = null)
 data class AlbumNotes(val summary: String, val tags: List<String>)
 enum class Flame { Standout, WidelyPlayed }
 
@@ -24,7 +25,7 @@ suspend fun DroppedNeedle.Session.albumProfile(pin: Pin): AlbumProfile {
         (row.opt("edition_label") as? String)?.takeIf { it.isNotBlank() }?.let { add(it) }
     }.joinToString(" · ")
     return AlbumProfile(artist, stats, seed?.album, pin.copy(seed = seed).libraryRadio, row.copyLabel(), row.mbid("release_mbid"),
-        (row.opt("artist_name") as? String)?.trim().orEmpty(), row.optInt("track_count").takeIf { it > 0 })
+        (row.opt("artist_name") as? String)?.trim().orEmpty(), row.optInt("track_count").takeIf { it > 0 }, row.place())
 }
 
 suspend fun DroppedNeedle.Session.albumNotes(group: String): AlbumNotes {
@@ -69,19 +70,46 @@ internal fun popularity(ids: List<String>, counts: JSONObject, mode: String): Ma
     return result
 }
 
-suspend fun DroppedNeedle.Session.albumFlames(tracks: List<Track>): Map<String, Flame> {
-    val tiers = recordingFlames(tracks.mapNotNull { it.seed?.recording })
-    return tracks.mapNotNull { song -> tiers[song.seed?.recording]?.let { song.id to it } }.toMap()
+data class AlbumPopularity(
+    val flames: Map<String, Flame> = emptyMap(),
+    val listens: Map<String, Long> = emptyMap()
+)
+
+enum class AlbumTrackOrder(val label: String) {
+    Number("Track number"), Reverse("Reverse track number"), Most("Most listens"), Fewest("Fewest listens");
+
+    val byListens get() = this == Most || this == Fewest
+
+    // Stable ties preserve disc/track order. A missing recording is not a zero.
+    fun ordered(tracks: List<Track>, listens: Map<String, Long>): List<Track> = when (this) {
+        Number -> tracks
+        Reverse -> tracks.reversed()
+        Most -> tracks.sortedByDescending { listens[it.id] }
+        Fewest -> tracks.sortedBy { listens[it.id] ?: Long.MAX_VALUE }
+    }
+}
+
+suspend fun DroppedNeedle.Session.albumFlames(tracks: List<Track>): Map<String, Flame> =
+    albumPopularity(tracks, includeListens = false).flames
+
+suspend fun DroppedNeedle.Session.albumPopularity(tracks: List<Track>, includeListens: Boolean): AlbumPopularity {
+    val recordings = recordingPopularity(tracks.mapNotNull { it.seed?.recording }, includeListens)
+    return AlbumPopularity(
+        tracks.mapNotNull { song -> recordings.flames[song.seed?.recording]?.let { song.id to it } }.toMap(),
+        tracks.mapNotNull { song -> recordings.listens[song.seed?.recording]?.let { song.id to it } }.toMap()
+    )
 }
 
 suspend fun DroppedNeedle.Session.editionFlames(songs: List<EditionSong>): Map<String, Flame> =
-    recordingFlames(songs.mapNotNull { it.recording })
+    recordingPopularity(songs.mapNotNull { it.recording }, includeListens = false).flames
 
-private suspend fun DroppedNeedle.Session.recordingFlames(recordings: List<String>): Map<String, Flame> {
+private suspend fun DroppedNeedle.Session.recordingPopularity(recordings: List<String>, includeListens: Boolean): AlbumPopularity {
     val ids = recordings.distinct().sorted()
-    if (ids.size !in 2..1000) return emptyMap()
+    if (ids.size !in 2..1000) return AlbumPopularity()
     val mode = read("me/appearance").optString("track_popularity_flames")
-    if (mode !in listOf("standouts", "all")) return emptyMap()
+    if (!includeListens && mode !in listOf("standouts", "all")) return AlbumPopularity()
     val data = preference("albums/track-popularity", JSONObject().put("recording_mbids", JSONArray(ids)), limit = 1_048_576)
-    return popularity(ids, data.getJSONObject("recordings"), mode)
+    val counts = data.getJSONObject("recordings")
+    val listens = ids.mapNotNull { id -> counts.optJSONObject(id)?.count("listens")?.let { id to it } }.toMap()
+    return AlbumPopularity(popularity(ids, counts, mode), listens)
 }

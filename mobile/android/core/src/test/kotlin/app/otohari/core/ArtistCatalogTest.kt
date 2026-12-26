@@ -28,11 +28,13 @@ class ArtistCatalogTest {
         val api = session(start, chart, end, start, "missing")
         val ranked = source.load(api, HomeLayout.restore())
         assertEquals(listOf("three", "two", "four", "one"), ranked.page!!.tracks.map { it.id })
+        assertEquals(mapOf("two" to 10L, "three" to 23L, "four" to 10L), ranked.page!!.listenBrainzCounts)
         assertNull(ranked.next)
         assertEquals("listenbrainz", calls[1].url.queryParameter("source"))
         assertEquals("50", calls[1].url.queryParameter("count"))
         assertEquals("p", calls[2].url.queryParameter("after"))
         val fallback = source.load(api, HomeLayout.restore())
+        assertTrue(fallback.page!!.listenBrainzCounts.isEmpty())
         assertEquals("p", fallback.next)
         assertEquals(listOf("one", "two"), fallback.page!!.tracks.map { it.id })
     }
@@ -98,14 +100,15 @@ class ArtistCatalogTest {
     }
 
     @Test fun chartPlaysOnlyLocalFilesAtExactDiscAndTrackPositions() = runBlocking {
-        val api = session("""{"songs":[{"title":"Local","release_group_mbid":"$other","track_number":3},
-            {"title":"Remote","release_group_mbid":"$other","disc_number":2,"track_number":3},{"title":"Missing"}]}""",
+        val api = session("""{"source":"listenbrainz","songs":[{"title":"Local","listen_count":42,"release_group_mbid":"$other","track_number":3},
+            {"title":"Remote","listen_count":11,"release_group_mbid":"$other","disc_number":2,"track_number":3},{"title":"Missing"}]}""",
             """{"items":[{"source":"remote","release_group_mbid":"$other","disc_number":2,"track_number":3,"track_source_id":"wrong"},
             {"source":"local","release_group_mbid":"$id","track_number":3,"track_source_id":"other"},
             {"source":"local","release_group_mbid":"$other","track_number":3,"track_source_id":"file","duration":42.5,"format":"FLAC"}]}""", "cover")
         val rows = api.artistPage(artist, Discography.TopSongs).entries
         assertEquals(listOf("file", null, null), rows.map { it.song?.id })
         assertEquals(42.5, rows.first().song?.durationSeconds)
+        assertEquals(listOf(42L, 11L, null), rows.map { it.listenBrainzCount })
         val song = requireNotNull(rows.first().song)
         val snapshot = QueueSnapshot(listOf(song), 0, 2100, 0, null)
         val restored = requireNotNull(QueueSnapshot.decode(snapshot.encode())).tracks.single()

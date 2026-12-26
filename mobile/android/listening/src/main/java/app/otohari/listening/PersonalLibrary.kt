@@ -9,25 +9,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun AlbumMembership(session: DroppedNeedle.Session, access: LibraryAccess, pin: Pin, revision: Int,
-                             expired: () -> Unit, changed: () -> Unit) {
+internal fun AlbumMembership(session: DroppedNeedle.Session, access: LibraryAccess, pin: Pin, place: AlbumPlace?,
+                             expired: () -> Unit, changed: () -> Unit, inMenu: Boolean = false) {
     val scope = rememberCoroutineScope()
-    var place by remember(pin.id, access, revision) { mutableStateOf<AlbumPlace?>(null) }
-    var busy by remember(pin.id) { mutableStateOf(false) }
-    var confirm by remember(session, pin.id, access, revision) { mutableStateOf<AlbumPlace?>(null) }
-    var problem by remember(pin.id, revision) { mutableStateOf(false) }
-    var reload by remember { mutableIntStateOf(0) }
-    LaunchedEffect(session, pin.id, access, revision, reload) {
-        try { place = session.albumPlace(pin.id); problem = false }
-        catch (e: CancellationException) { throw e }
-        catch (_: SessionExpired) { expired() }
-        catch (_: Exception) { problem = true }
-    }
-    if (problem) {
-        Key("Check library status again") { reload++ }
+    var busy by remember(pin.id, place) { mutableStateOf(false) }
+    var confirm by remember(session, pin.id, access, place) { mutableStateOf<AlbumPlace?>(null) }
+    var problem by remember(pin.id, place) { mutableStateOf(false) }
+    if (place == null || problem) {
+        Key("Check library status again") { problem = false; changed() }
         return
     }
-    val current = place ?: return
+    val current = place
     val label = when (current) {
         AlbumPlace.Yours -> "Remove from my library"
         AlbumPlace.Server -> if (access.restricted) "Ask to add" else "Add to my library"
@@ -39,17 +31,20 @@ internal fun AlbumMembership(session: DroppedNeedle.Session, access: LibraryAcce
         confirm = null
         busy = true
         scope.launch {
-            try { place = session.changeAlbum(pin.id, current, access); changed() }
+            try { session.changeAlbum(pin.id, current, access); changed() }
             catch (e: CancellationException) { throw e }
             catch (_: SessionExpired) { expired() }
             catch (_: Exception) { problem = true }
             finally { busy = false }
         }
     }
+    if (inMenu) HorizontalDivider()
     if (current != AlbumPlace.Yours) Text(current.label, color = muted)
     if (current != AlbumPlace.Yours && access.restricted) Text("Approval is required to play this album.", color = muted)
     if (busy) Text("Updating library…", color = muted)
-    else Key(label) { if (current == AlbumPlace.Waiting) applyChange() else confirm = current }
+    else MenuAction(!inMenu, if (current == AlbumPlace.Server) R.drawable.oh_plus else R.drawable.oh_minus, label) {
+        if (current == AlbumPlace.Waiting) applyChange() else confirm = current
+    }
     if (confirm == current) AlertDialog(onDismissRequest = { confirm = null }, title = { Text(if (current == AlbumPlace.Yours) "Remove ${pin.title}?" else "$label?") },
         text = { Text(if (current == AlbumPlace.Server)
             "If this album is incomplete, DroppedNeedle may request missing tracks and use your request quota."
@@ -81,7 +76,7 @@ internal fun CopyActions(session: DroppedNeedle.Session, track: Track, expired: 
     }
     if (notice.isNotEmpty()) Text(notice, color = muted)
     if (busy) Text("Checking copies…", color = muted)
-    else if (review == null) Key("Find other copies") { load() }
+    else if (review == null) MenuAction(false, R.drawable.oh_search, "Find other copies") { load() }
     else review?.let { group ->
         for (song in group.songs) Text("${song.album} · ${song.format.orEmpty()} · ${group.ratings[song.id]} ★", color = lettering)
         if (group.sharing) Text("One rating for every copy is enabled.", color = muted)

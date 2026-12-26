@@ -420,8 +420,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
             PhoneGridFrame(grid, grid.overlayHeader, header = {
                 PhoneGridHeader(grid, back = { PlaybackIcon("Back to editing", R.drawable.oh_chevron_down, click = ::back) },
                     output = { TransportGlyph(Transport.Cast, lettering, icon, false) },
-                    queue = { Icon(androidx.compose.ui.res.painterResource(R.drawable.oh_list_music), null, icon, lettering) },
-                    timer = { Icon(androidx.compose.ui.res.painterResource(R.drawable.oh_timer), null, icon, lettering) })
+                    queue = { Icon(androidx.compose.ui.res.painterResource(R.drawable.oh_list_music), null, icon, lettering) })
             }) { canvas(Modifier.fillMaxSize()) }
         } else if (preview) canvas(Modifier.fillMaxSize())
         else if (compactTools) {

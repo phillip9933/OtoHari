@@ -9,6 +9,7 @@ enum class ArtistWidget(val key: String, val title: String, val subtitle: String
     TrackSpotlight("track_spotlight", "Top songs & tracks", "Swipe between Top Songs, My Favorites, and My Rated"),
     FullDiscography("full_discography", "Full discography", "All albums, EPs, and singles with MusicBrainz status"),
     Bio("bio", "Artist bio", "Biography, origin, and tags"),
+    TopSongs("top_songs", "Top Songs", "Standalone list ranked by ListenBrainz when available"),
     Favorites("favorites", "My favorites", "Standalone list of your favorite tracks"),
     Rated("rated", "My rated", "Standalone list of your rated tracks"),
     SimilarArtists("similar_artists", "Similar artists", "Related artists in your library");

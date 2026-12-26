@@ -259,7 +259,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
         } else Box(swipe) {
             if (activeGrid.hasCustomBackground) GridBackgroundOverlay(activeGrid, library, track, Modifier.matchParentSize())
             PhoneGridFrame(activeGrid, activeGrid.overlayHeader && mode == Visualizer.None && !lyricPanel.open,
-                header = { PhonePlaybackHeader(library, activeGrid, close, timer, showQueue) }) {
+                openQueue = showQueue, header = { PhonePlaybackHeader(library, activeGrid, close, showQueue) }) {
                 Column(Modifier.fillMaxSize(), content = body)
             }
         }

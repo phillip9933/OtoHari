@@ -207,6 +207,8 @@ internal fun ColumnScope.Lyrics(session: DroppedNeedle.Session, track: Track, li
         } else if (inline) {
             if (timed && !follow) {
                 TextButton(::resumeFollowing, Modifier.weight(1f)) { Text(language[InterfaceLabel.ResumeLyrics], color = lime) }
+            } else if (lines.isNotEmpty()) {
+                LyricSyncLabel(language[timeline.syncLabel], Modifier.weight(1f))
             } else Spacer(Modifier.weight(1f))
             PhoneIcon(screenLabel, R.drawable.oh_expand_player, screenAction)
         } else {
@@ -249,6 +251,8 @@ internal fun ColumnScope.Lyrics(session: DroppedNeedle.Session, track: Track, li
             else if (!television) Box(Modifier.fillMaxWidth(.45f), contentAlignment = Alignment.CenterEnd) {
                 Key(language[InterfaceLabel.ResumeLyrics], selected = true, click = ::resumeFollowing)
             }
+        } else if (!television && lines.isNotEmpty()) {
+            LyricSyncLabel(language[timeline.syncLabel], Modifier.fillMaxWidth(.4f))
         }
     }
     if (lines.isEmpty()) {
@@ -288,6 +292,14 @@ internal fun ColumnScope.Lyrics(session: DroppedNeedle.Session, track: Track, li
                 seek = if (canJump) click else null
             )
         }
+    }
+}
+
+@Composable
+private fun LyricSyncLabel(label: String, modifier: Modifier) {
+    Box(modifier, contentAlignment = Alignment.CenterEnd) {
+        Text(label, color = lime, fontSize = 13.sp, lineHeight = 17.sp,
+            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

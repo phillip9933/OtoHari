@@ -1052,7 +1052,7 @@ class DroppedNeedleTest {
         val group = "ab000000-1111-4444-aaaa-111111111111"
         val a = "ab000000-1111-4444-aaaa-222222222222"
         val b = "ab000000-1111-4444-aaaa-333333333333"
-        val api = fixture("""{"id":"album","artist_id":"band","artist_name":"Band","release_group_mbid":"$group","track_count":2,"year":2000}""",
+        val api = fixture("""{"id":"album","artist_id":"band","artist_name":"Band","release_group_mbid":"$group","track_count":2,"year":2000,"place":"waiting"}""",
             "missing", """{"summary":" Notes ","tags":[{"name":"pop"},"Pop"," rock "]}""",
             """{"items":[{"id":"tr_a","title":"Song","album_id":"album","album_title":"LP","artist_name":"Band",
                 "disc_number":2,"track_number":3,"recording_mbid":"$a"},
@@ -1064,6 +1064,7 @@ class DroppedNeedleTest {
         val profile = session.albumProfile(pin)
         assertEquals("band", profile.artist?.id)
         assertEquals("2000 · 2 tracks", profile.stats)
+        assertEquals(AlbumPlace.Waiting, profile.place)
         val notes = session.albumNotes(profile.group!!)
         assertTrue(calls.last().url.encodedPath.endsWith("/albums/$group/lastfm"))
         assertEquals("Notes", notes.summary)
@@ -1074,7 +1075,13 @@ class DroppedNeedleTest {
         assertEquals(mapOf("tr_a" to 4, "tr_b" to 0), session.ratings(rows))
         assertTrue(session.albumFlames(rows).isEmpty())
         assertTrue(calls.last().url.encodedPath.endsWith("/me/appearance"))
-        assertEquals(mapOf("tr_a" to Flame.Standout), session.albumFlames(rows))
+        val popularity = session.albumPopularity(rows, includeListens = true)
+        assertEquals(mapOf("tr_a" to Flame.Standout), popularity.flames)
+        assertEquals(mapOf("tr_a" to 90L, "tr_b" to 400L), popularity.listens)
+        assertEquals(rows.reversed(), AlbumTrackOrder.Most.ordered(rows, popularity.listens))
+        assertEquals(rows, AlbumTrackOrder.Fewest.ordered(rows, popularity.listens))
+        assertEquals(rows, AlbumTrackOrder.Most.ordered(rows, mapOf("tr_a" to 2L, "tr_b" to 2L)))
+        assertEquals(rows.reversed(), AlbumTrackOrder.Fewest.ordered(rows, mapOf("tr_b" to 0L)))
         assertTrue(calls.last().url.encodedPath.endsWith("/albums/track-popularity"))
     }
 

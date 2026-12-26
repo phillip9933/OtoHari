@@ -45,7 +45,8 @@ data class Track @JvmOverloads constructor(val id: String, val title: String, va
 }
 data class TrackPage(val tracks: List<Track>, val next: String?, val dailyMix: Pin? = null, val mix: DailyMix? = null,
                      val serverPlays: Map<String, Long> = emptyMap(), val playlistOrder: List<PlaylistSlot>? = null,
-                     val extent: QueueExtent? = null) {
+                     val extent: QueueExtent? = null,
+                     val listenBrainzCounts: Map<String, Long> = emptyMap()) {
     internal var approvalAlbums: List<Pick> = emptyList()
     internal var playStats: JSONObject? = null
     // The complete server order (including unplayable rows) belongs to this exact page.

@@ -575,7 +575,6 @@ internal class LibraryFrame(
     val searchSongActionsState: MutableState<Boolean>,
     val genreMinimumState: MutableIntState,
     val smartDeletionState: MutableState<SmartDeletion?>,
-    val descendingAlbumState: MutableState<Boolean>,
     val showingSongsState: MutableState<Boolean>,
     val localFilterState: MutableState<FeedbackField?>,
     val shelfState: MutableState<OfflineShelf>,
@@ -615,7 +614,6 @@ internal class LibraryFrame(
     var searchSongActions by searchSongActionsState
     var genreMinimum by genreMinimumState
     var smartDeletion by smartDeletionState
-    var descendingAlbum by descendingAlbumState
     var showingSongs by showingSongsState
     var localFilter by localFilterState
     var shelf by shelfState

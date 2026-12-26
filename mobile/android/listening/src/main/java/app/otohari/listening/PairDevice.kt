@@ -70,7 +70,7 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
                         pendingPages: List<String> = emptyList(),
                         retrySignOut: () -> Unit = {},
                         foreground: Boolean = true,
-                        updateHost: PhoneUpdateSettings? = androidx.activity.compose.LocalActivity.current as? PhoneUpdateSettings,
+                        updateHost: PhoneUpdateSettings? = LocalPhoneUpdates.current,
                         linked: (DroppedNeedle.Session) -> Unit) {
     val language = LocalLanguage.current.active
     val updates = directOptions(television, serverRequestsAllowed, updateHost)

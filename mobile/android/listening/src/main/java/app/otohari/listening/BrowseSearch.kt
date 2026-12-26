@@ -16,7 +16,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -92,9 +91,7 @@ internal fun PhoneSearchHeader(
         val stacked = maxWidth < (300 * scale).dp
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 8.dp)) {
             val title: @Composable () -> Unit = {
-                Text(language[InterfaceLabel.Search], Modifier.semantics { heading() }, color = lime,
-                    fontWeight = FontWeight.Bold, fontSize = if (compact || stacked) 22.sp else 32.sp,
-                    letterSpacing = (-0.8).sp)
+                PageTitle(false, language[InterfaceLabel.Search])
             }
             val scope: @Composable () -> Unit = {
                 Row(Modifier.heightIn(min = 48.dp).toggleable(libraryOnly, role = Role.Switch, onValueChange = onLibraryOnly),

@@ -11,12 +11,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -37,7 +35,7 @@ internal fun PhonePlayerMenu(
     mixActions: @Composable ColumnScope.() -> Unit,
     audioActions: @Composable ColumnScope.() -> Unit,
     edit: @Composable () -> Unit,
-    collapse: () -> Unit
+    collapse: (() -> Unit)?
 ) {
     val language = LocalLanguage.current.active
     var tab by remember(track.id) { mutableStateOf(PlayerMenuTab.Song) }
@@ -116,7 +114,7 @@ internal fun PhonePlayerMenu(
                             color = if (active) actionFill else Color.Transparent,
                             contentColor = if (active) actionInk else muted,
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f).heightIn(min = 38.dp)
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                 .semantics { selected = active }
                         ) {
                             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) {
@@ -133,9 +131,10 @@ internal fun PhonePlayerMenu(
                 }
             }
 
-            // Tab body
+            // Keep each tab at its start when switching from a long panel.
+            val contentScroll = key(tab) { rememberScrollState() }
             Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 18.dp),
+                Modifier.fillMaxWidth().verticalScroll(contentScroll).padding(bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (tab) {
@@ -146,7 +145,7 @@ internal fun PhonePlayerMenu(
                             content = queueBar
                         )
                         MenuSectionCard(content = songActions)
-                        MenuSectionCard {
+                        if (collapse != null) MenuSectionCard {
                             edit()
                             MenuAction(false, R.drawable.oh_chevron_down, language[InterfaceLabel.ClosePlayer], click = collapse)
                         }
@@ -177,10 +176,10 @@ internal fun RowScope.QueuePillButton(
         border = BorderStroke(1.dp, muted.copy(alpha = .2f)),
         modifier = Modifier.weight(1f).heightIn(min = 44.dp)
     ) {
-        Row(
-            Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            Modifier.padding(horizontal = 3.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(painterResource(icon), null, Modifier.size(16.dp), tint = lime)
             Text(
@@ -213,53 +212,4 @@ internal fun MenuSectionCard(content: @Composable ColumnScope.() -> Unit) {
 @Composable
 internal fun MenuRowDivider() {
     HorizontalDivider(Modifier.padding(horizontal = 10.dp), color = muted.copy(alpha = .16f))
-}
-
-@Composable
-private fun ActionGroup(title: String, @DrawableRes icon: Int, actions: @Composable () -> Unit) {
-    val language = LocalLanguage.current.active
-    var open by remember { mutableStateOf(false) }
-    HorizontalDivider(color = muted.copy(alpha = .32f))
-    TextButton(
-        onClick = { open = !open },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .semantics { stateDescription = if (open) language[InterfaceLabel.SignalExpanded] else language[InterfaceLabel.SignalCollapsed] },
-        colors = ButtonDefaults.textButtonColors(contentColor = lettering),
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-    ) {
-        Icon(painterResource(icon), null, Modifier.size(19.dp))
-        Text(title, Modifier.weight(1f).padding(start = 12.dp), style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Bold)
-        Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.size(16.dp).rotate(if (open) 180f else 0f))
-    }
-    if (open) actions()
-}
-
-/** Keep common song actions in reach inside a bottom sheet matching Now Playing's menu. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun PhoneTrackMenu(track: Track, close: () -> Unit, actions: @Composable () -> Unit, extra: @Composable () -> Unit) {
-    val language = LocalLanguage.current.active
-    ModalBottomSheet(
-        onDismissRequest = close,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = panel,
-        contentColor = lettering,
-        dragHandle = {
-            BottomSheetDefaults.DragHandle(width = 36.dp, height = 4.dp, color = muted)
-        }
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
-            Text(track.title, Modifier.padding(horizontal = 10.dp, vertical = 10.dp), maxLines = 2,
-                overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                actions()
-                ActionGroup(language[InterfaceLabel.More], R.drawable.oh_ellipsis_vertical, extra)
-            }
-            HorizontalDivider()
-            Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.End) {
-                TextButton(close) { Text(language[InterfaceLabel.Close]) }
-            }
-        }
-    }
 }

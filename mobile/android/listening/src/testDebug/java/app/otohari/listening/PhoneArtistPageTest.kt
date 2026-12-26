@@ -145,7 +145,7 @@ class PhoneArtistPageTest {
         ui.onNodeWithText("Play").assertIsDisplayed()
         ui.onNodeWithText("Shuffle").assertIsDisplayed()
         ui.onNodeWithText("Artist radio").assertIsDisplayed()
-        ui.onAllNodesWithText("Full discography", useUnmergedTree = true).onFirst().assertIsDisplayed()
+        ui.onAllNodesWithText("Full discography", useUnmergedTree = true).assertCountEquals(1)
 
         // In your library with inline Library only checkbox and horizontal album strip.
         ui.onNodeWithText("In your library").assertIsDisplayed()
@@ -172,7 +172,7 @@ class PhoneArtistPageTest {
         ui.onNodeWithText("Alternative rock").performScrollTo().assertIsDisplayed()
     }
 
-    @Test fun fullDiscographyShortcutBackToTopAndSegmentedPillsWork() {
+    @Test fun scrollingToFullDiscographyBackToTopAndSegmentedPillsWork() {
         val server = startServer()
         ui.activity.getSharedPreferences("install", Context.MODE_PRIVATE).edit().clear().apply()
         File(ui.activity.cacheDir, "artist-discography").deleteRecursively()
@@ -180,14 +180,10 @@ class PhoneArtistPageTest {
         mountArtistPage(server, openedPins = opened)
 
         ui.waitUntilExactlyOneExists(hasText("3 albums · 28 tracks in your library"), 5000)
-        // Click the prominent Full discography ↓ shortcut below the hero action cluster.
-        ui.onAllNodesWithText("Full discography").onFirst().performScrollTo().performClick()
-
         ui.waitUntilExactlyOneExists(hasText("In Rainbows"), 5000)
-        // The shortcut itself must reveal releases, not just the section heading.
-        ui.waitForIdle()
-        ui.onNode(hasText("Full discography") and isHeading()).assertIsDisplayed()
-        ui.onNodeWithText("In library").assertIsDisplayed()
+        ui.onAllNodesWithText("Full discography").assertCountEquals(1)
+        ui.onNode(hasText("Full discography") and isHeading()).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("In library").performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("Play OK Computer").assertIsDisplayed()
         ui.onNodeWithText("2007").performScrollTo().assertIsDisplayed()
         ui.onNodeWithContentDescription("Request album In Rainbows").assertIsDisplayed()
@@ -272,6 +268,17 @@ class PhoneArtistPageTest {
         ui.onNodeWithText("Couldn’t refresh discography. Showing saved copy.").performScrollTo().assertIsDisplayed()
     }
 
+    @Test fun topSongsCanStandAloneWithoutSpotlightTabs() {
+        val layout = ArtistPageLayout(listOf(ArtistWidget.TopSongs))
+        val prefs = ui.activity.getSharedPreferences("install", Context.MODE_PRIVATE)
+        prefs.edit().clear().putString(ArtistPageLayout.PREFS_KEY, layout.encode()).apply()
+        mountArtistPage(startServer())
+        ui.waitUntilExactlyOneExists(hasText("Paranoid Android"), 5000)
+        ui.onNode(hasText("Top Songs") and isHeading()).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("My Favorites").assertDoesNotExist()
+        ui.onNodeWithContentDescription("More for Paranoid Android").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun customizeArtistPageReordersTogglesPersistsAndResets() {
         val server = startServer()
         val prefs = ui.activity.getSharedPreferences("install", Context.MODE_PRIVATE)
@@ -283,6 +290,10 @@ class PhoneArtistPageTest {
 
         // Open Customize artist page from More Actions (⋮) menu.
         ui.onNodeWithContentDescription("More artist options").performClick()
+        ui.onNodeWithText("Appears on").assertDoesNotExist()
+        ui.onNodeWithText("Browse music").performClick()
+        ui.onNodeWithText("Appears on").assertIsDisplayed()
+        ui.onAllNodesWithContentDescription("Back").onLast().performClick()
         ui.onNodeWithText("Customize artist page").performClick()
 
         // Toggle Artist bio OFF, enable standalone My favorites, and move Full discography up.

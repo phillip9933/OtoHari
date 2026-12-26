@@ -6,8 +6,9 @@ import org.junit.Test
 class DetailSequenceTest {
     @Test fun playerPanesAreAdjacentAndHorizontalOrShortDragsDoNothing() {
         assertEquals(PlayerPane.Playing, PlayerPane.Mini.swipe(1f, -56f))
-        assertNull(PlayerPane.Playing.swipe(-40f, -65f))
-        assertNull(PlayerPane.Playing.swipe(0f, -90f))
+        assertEquals(PlayerPane.Queue, PlayerPane.Playing.swipe(-40f, -65f))
+        assertEquals(PlayerPane.Queue, PlayerPane.Playing.swipe(0f, -90f))
+        assertNull(PlayerPane.Playing.swipe(0f, -40f))
         assertEquals(PlayerPane.Playing, PlayerPane.Queue.swipe(-4f, 75f))
         assertEquals(PlayerPane.Mini, PlayerPane.Playing.swipe(0f, 57f))
         assertNull(PlayerPane.Mini.swipe(0f, 90f))

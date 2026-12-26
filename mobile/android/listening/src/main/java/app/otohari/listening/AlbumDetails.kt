@@ -44,7 +44,10 @@ internal class AlbumDetails {
     var profile by mutableStateOf<AlbumProfile?>(null)
     var profileLoaded by mutableStateOf(false)
     var notes by mutableStateOf<AlbumNotes?>(null)
-    var flames by mutableStateOf(emptyMap<String, Flame>())
+    var popularity by mutableStateOf(AlbumPopularity())
+    val flames get() = popularity.flames
+    val listens get() = popularity.listens
+    var order by mutableStateOf(AlbumTrackOrder.Number)
     var ratings by mutableStateOf(emptyMap<String, Int>())
     var ratingRevision by mutableIntStateOf(0)
     var ratingError by mutableStateOf(false)
@@ -62,29 +65,35 @@ internal suspend fun <T> optional(expired: () -> Unit, fetch: suspend () -> T): 
 
 @Composable
 internal fun rememberAlbumDetails(session: DroppedNeedle.Session, source: BrowseSource, tracks: List<Track>,
-                                  complete: Boolean, expired: () -> Unit): Pair<AlbumDetails, MutableState<Boolean>> {
+                                  complete: Boolean, television: Boolean, membershipRevision: Int,
+                                  expired: () -> Unit): Pair<AlbumDetails, MutableState<Boolean>> {
     val prefs = LocalContext.current.getSharedPreferences("display", Context.MODE_PRIVATE)
-    val stars = remember { mutableStateOf(prefs.getBoolean("albumStars", false)) }
-    LaunchedEffect(stars.value) { prefs.edit { putBoolean("albumStars", stars.value) } }
+    val stars = remember(television) { mutableStateOf(!television || prefs.getBoolean("albumStars", false)) }
+    if (television) LaunchedEffect(stars.value) { prefs.edit { putBoolean("albumStars", stars.value) } }
     val pin = source.detail
     val state = remember(session, pin?.key) { AlbumDetails() }
     val album = pin?.kind == Kind.Album
     if (album) {
-        LaunchedEffect(state) {
+        LaunchedEffect(state, membershipRevision) {
             state.profile = optional(expired) { session.albumProfile(pin) }
             state.profileLoaded = true
-            val group = state.profile?.group ?: pin.seed?.album
-            if (group != null) state.notes = optional(expired) { session.albumNotes(group) }
+        }
+        val group = state.profile?.group ?: pin.seed?.album
+        LaunchedEffect(state, group) {
+            state.notes = group?.let { optional(expired) { session.albumNotes(it) } }
         }
         LaunchedEffect(state, tracks, complete) {
-            state.flames = if (complete) optional(expired) { session.albumFlames(tracks) }.orEmpty() else emptyMap()
+            state.popularity = if (complete && !session.offlineOnly)
+                optional(expired) { session.albumPopularity(tracks, includeListens = !television) } ?: AlbumPopularity()
+            else AlbumPopularity()
+            if (state.order.byListens && state.listens.isEmpty()) state.order = AlbumTrackOrder.Number
         }
     }
     if (album || source.artistSection == ArtistSection.Rated) {
         LaunchedEffect(state, tracks, stars.value, source.artistSection, state.ratingRevision) {
             state.ratingError = false
             state.ratings = emptyMap()
-            if ((stars.value || !album) && tracks.isNotEmpty()) {
+            if (!session.offlineOnly && (stars.value || !album) && tracks.isNotEmpty()) {
                 val ratings = optional(expired) { session.ratings(tracks) }
                 state.ratingError = ratings == null
                 state.ratings = ratings.orEmpty()
@@ -95,13 +104,13 @@ internal fun rememberAlbumDetails(session: DroppedNeedle.Session, source: Browse
 }
 
 @Composable
-internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: AlbumDetails, stars: MutableState<Boolean>,
-                             tracks: List<Track>, count: Int, loadedOnly: Boolean, descending: Boolean, reverse: () -> Unit,
+internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: AlbumDetails,
+                             tracks: List<Track>, count: Int, loadedOnly: Boolean, sort: (AlbumTrackOrder) -> Unit,
                              savedCount: Int?, availability: PlaylistAvailability, filter: (PlaylistAvailability) -> Unit,
-                             shuffleControl: ShuffleControl, back: () -> Unit, settings: () -> Unit,
+                             shuffleControl: ShuffleControl, back: () -> Unit,
                              download: (() -> Unit)?, versions: () -> Unit, open: (Pin) -> Unit,
                              play: () -> Unit, shuffle: () -> Unit, more: () -> Unit,
-                             artwork: AlbumTurn.Artwork? = null) {
+                             artwork: AlbumTurn.Artwork? = null, membership: @Composable () -> Unit = {}) {
     val profile = state.profile
     val name = profile?.artist?.title ?: pin.detail.ifBlank { tracks.firstNotNullOfOrNull { it.albumArtistName }.orEmpty() }
     val artist = profile?.artist ?: tracks.firstNotNullOfOrNull { if (it.artist == name) TrackLink.Artist.target(it) else null }
@@ -119,8 +128,6 @@ internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: A
                     0f to Color.Transparent, .52f to Color.Transparent, .92f to ink.copy(alpha = .95f), 1f to ink)))
                 Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
                     SubpageBackButton(language[InterfaceLabel.Back], back, overMedia = true)
-                    Spacer(Modifier.weight(1f))
-                    SubpageCircleButton(language[InterfaceLabel.Settings], R.drawable.oh_menu, overMedia = true, click = settings)
                 }
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -138,7 +145,6 @@ internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: A
         FlowRow(Modifier.fillMaxWidth().padding(vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            AlbumIcon(LocalLanguage.current.active[InterfaceLabel.MorePick], R.drawable.oh_ellipsis_vertical, click = more)
             if (count > 0) {
                 AlbumIcon(LocalLanguage.current.active[shuffleControl.label], shuffleControl.icon, click = shuffle)
                 PrimaryButton(onClick = play, modifier = Modifier.heightIn(min = 48.dp).widthIn(min = 128.dp),
@@ -150,45 +156,47 @@ internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: A
             }
             if (download != null) AlbumIcon("Save album offline", R.drawable.oh_download, click = download)
             else AlbumIcon("Browse editions", R.drawable.oh_disc_3, click = versions)
+            AlbumIcon(LocalLanguage.current.active[InterfaceLabel.MorePick], R.drawable.oh_ellipsis_vertical, click = more)
         }
+        membership()
         if (tracks.isNotEmpty()) {
-            var filtering by remember(pin.key) { mutableStateOf(false) }
-            FlowRow(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            HorizontalDivider(color = muted.copy(alpha = .18f))
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 itemVerticalAlignment = Alignment.CenterVertically) {
-                SubpagePillButton(
-                    label = "Track number",
-                    onClick = reverse,
-                    trailingText = if (descending) "↑" else "↓",
-                    modifier = Modifier.semantics { stateDescription = if (descending) "Descending" else "Ascending" }
-                )
-                Text((if (count == 1) "1 track" else "$count tracks") + (if (loadedOnly) " loaded" else ""),
-                    color = muted, style = MaterialTheme.typography.bodyMedium)
-                SubpagePillButton(
-                    label = "Ratings",
-                    onClick = { stars.value = !stars.value },
-                    icon = if (stars.value) R.drawable.oh_star_filled else R.drawable.oh_star,
-                    active = stars.value
-                )
-                if (savedCount != null) SubpageCircleButton(
-                    label = "Filter album tracks",
-                    icon = R.drawable.oh_filter,
-                    raised = true,
-                    active = filtering || availability != PlaylistAvailability.All
-                ) { filtering = !filtering }
-            }
-            if (savedCount != null && filtering) {
-                Text("$savedCount available offline", color = muted)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    for (option in PlaylistAvailability.entries) FilterChip(availability == option, border = null, colors = phoneChipColors(),
-                        onClick = { filter(option); filtering = false }, label = { Text(option.label) })
+                Box {
+                    var expanded by remember(pin.key) { mutableStateOf(false) }
+                    TextButton(onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                        Text(state.order.label, color = lettering)
+                        Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.padding(start = 6.dp).size(16.dp), tint = muted)
+                    }
+                    ListeningMenu(expanded, { expanded = false }) {
+                        for (option in AlbumTrackOrder.entries) {
+                            val enabled = !option.byListens || state.listens.isNotEmpty()
+                            DropdownMenuItem(
+                                text = { Text(option.label) },
+                                trailingIcon = {
+                                    if (state.order == option) Icon(painterResource(R.drawable.oh_check), "Selected", tint = lime)
+                                },
+                                enabled = enabled, onClick = { expanded = false; sort(option) }
+                            )
+                        }
+                        Text(if (state.listens.isEmpty()) "ListenBrainz counts unavailable" else "Listen counts from ListenBrainz",
+                            Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = muted, style = MaterialTheme.typography.bodySmall)
+                    }
                 }
-            } else if (availability != PlaylistAvailability.All) {
-                SubpagePillButton(
-                    label = availability.label + " ×",
-                    onClick = { filter(PlaylistAvailability.All) },
-                    active = true
-                )
+                if (savedCount != null) {
+                    val savedOnly = availability == PlaylistAvailability.Saved
+                    TextButton(
+                        onClick = { filter(if (savedOnly) PlaylistAvailability.All else PlaylistAvailability.Saved) },
+                        modifier = Modifier.semantics { selected = savedOnly },
+                        contentPadding = PaddingValues(horizontal = 4.dp)
+                    ) {
+                        val color = if (savedOnly) lime else muted
+                        Icon(painterResource(if (savedOnly) R.drawable.oh_check else R.drawable.oh_download),
+                            null, Modifier.size(18.dp), tint = color)
+                        Text("Offline only", Modifier.padding(start = 6.dp), color = color)
+                    }
+                }
             }
             if (count == 0) Text("No tracks match this availability.", color = muted)
         }
@@ -196,9 +204,10 @@ internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: A
     AlbumLegend(state)
 }
 
-internal fun AlbumDetails.trackInfo(track: Track, pin: Pin, stars: Boolean, plays: Long?) = buildList {
+internal fun AlbumDetails.trackInfo(track: Track, pin: Pin, plays: Long?) = buildList {
     track.durationSeconds?.let { add(clockText((it * 1000).toLong())) }
-    if (stars) ratings[track.id]?.takeIf { it in 1..5 }?.let { add("★".repeat(it)) }
+    ratings[track.id]?.takeIf { it in 1..5 }?.let { add("★".repeat(it)) }
+    if (order.byListens) listens[track.id]?.let { add(if (it == 1L) "1 listen" else "%,d listens".format(it)) }
     if (track.artist != (profile?.artist?.title ?: pin.detail)) add(track.artist)
     plays?.let { add(if (it == 1L) "1 server play" else "$it server plays") }
 }.joinToString("  ")

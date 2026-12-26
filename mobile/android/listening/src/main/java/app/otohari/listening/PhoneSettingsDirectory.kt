@@ -81,6 +81,9 @@ internal fun AppLanguage.settingsLabels() = when (this) {
         this[InterfaceLabel.BoardHome], this[InterfaceLabel.BoardLibrary], this[InterfaceLabel.BoardDiscover], "ダウンロード設定")
 }
 
+// Forward the host capability through modal contexts even when there is no update to advertise.
+internal val LocalPhoneUpdates = androidx.compose.runtime.staticCompositionLocalOf<PhoneUpdateSettings?> { null }
+
 /** Implemented by the direct phone activity only. Other distributions have no update entry. */
 interface PhoneUpdateSettings {
     @Composable fun availableVersion(): String?
@@ -558,17 +561,19 @@ internal fun PhoneSettingsDirectory(
         shortcut(lang[InterfaceLabel.SignOut], R.drawable.oh_log_out, action = signOut)
     }
     var page by remember(session, player) { mutableStateOf<AppPage?>(null) }
-    val updates = androidx.activity.compose.LocalActivity.current as? PhoneUpdateSettings
+    val updates = LocalPhoneUpdates.current
     var viewingUpdates by remember(updates) { mutableStateOf(false) }
     val offered = updates?.availableVersion()
     if (updates != null && viewingUpdates) updates.UpdatePage { viewingUpdates = false }
     val app = buildList<SettingRow> {
+        val updateLabel = lang[InterfaceLabel.AppUpdates]
+        if (updates != null && words.all {
+                "$updateLabel App updates GitHub download install APK beta stable release notes".contains(it, ignoreCase = true)
+            }) {
+            add(SettingRow(updateLabel, R.drawable.oh_download, offered, offered != null) { viewingUpdates = true })
+        }
         topic(SettingsTopic.Language, InterfaceLabel.Language, R.drawable.oh_languages, lang.title)
         if (policy != null) shortcut(PrivacyPage.Policy.title, R.drawable.oh_info) { privacy = PrivacyPage.Policy }
-        if (updates != null && words.all { "App updates GitHub download install APK beta stable release notes".contains(it, ignoreCase = true) }) {
-            val label = if (offered == null) "App updates" else "App updates · $offered available"
-            add(SettingRow(label, R.drawable.oh_download, offered, offered != null) { viewingUpdates = true })
-        }
         for (item in AppPage.entries) {
             if (offline && (item == AppPage.Web || item == AppPage.Statistics)) continue
             val label = item.label(lang)
@@ -619,7 +624,11 @@ internal fun PhoneSettingsDirectory(
         add(CategoryTile(
             SettingsCategory.App,
             labels.app,
-            if (offered != null) "${lang.title} · $offered" else "${lang.title} · About & tools",
+            when {
+                offered != null -> "${lang[InterfaceLabel.AppUpdates]} · $offered"
+                updates != null -> "${lang.title} · ${lang[InterfaceLabel.AppUpdates]}"
+                else -> "${lang.title} · About & tools"
+            },
             R.drawable.oh_sliders_horizontal
         ))
         if (admin) add(CategoryTile(
