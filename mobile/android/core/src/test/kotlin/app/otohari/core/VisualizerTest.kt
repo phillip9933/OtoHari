@@ -6,10 +6,27 @@ import org.junit.Test
 class VisualizerTest {
     @Test fun liveStylesHaveDistinctLabelsInEveryLanguage() {
         val modes = Visualizer.activeSignals
-        assertEquals(16, modes.size)
+        assertEquals(15, Visualizer.immersive.size)
+        assertEquals(10, Visualizer.oldSchool.size)
+        assertEquals(25, modes.size)
+        assertEquals(listOf(
+            "Silk Current", "Prism Palace", "Spiral Arm", "Magnetic Bloom", "Tidal Echo", "Liquid Chrome",
+            "Abyssal Drift", "Clockwork Iris", "Molten Veins", "Solar Storm", "Glass Garden", "Midnight Drive",
+            "Butterfly Effect", "Polar Lights", "Lotus Temple", "Peak Parade", "Vector Scope", "Twin VU",
+            "Mountain Range", "Star Flight", "Plasma Tile", "Neon Tunnel", "Dot Cyclone", "Frequency Ring",
+            "Spectral Rain"
+        ), modes.map { it.title })
+        for ((index, mode) in modes.withIndex()) {
+            assertEquals(index, mode.sceneIndex)
+            assertEquals(mode, Visualizer.restore(mode.key))
+            assertTrue(mode.audioReactive && !mode.legacy && mode.bands)
+            assertTrue(mode.canvasStyle.audioReactive)
+        }
+        assertEquals(-1, Visualizer.None.sceneIndex)
         for (language in AppLanguage.entries) {
             assertEquals(modes.size, modes.map { it.label(language) }.distinct().size)
-            for (mode in modes) assertEquals(language == AppLanguage.en, mode.title == mode.label(language))
+            for (mode in modes) assertEquals(mode.title, mode.label(language))
+            assertNotEquals(language[InterfaceLabel.VisualImmersive], language[InterfaceLabel.VisualOldSchool])
         }
     }
 
@@ -103,9 +120,9 @@ class VisualizerTest {
 
     @Test fun nextSignalVisitsEveryAudioReactiveModeInSingleCycle() {
         val active = Visualizer.activeSignals.toSet()
-        assertEquals(16, active.size)
+        assertEquals(25, active.size)
         assertTrue(active.all { it.audioReactive && !it.legacy })
-        assertEquals(32, Visualizer.entries.size)
+        assertEquals(41, Visualizer.entries.size)
         assertEquals(Visualizer.entries.size, Visualizer.entries.map { it.key }.distinct().size)
         val visited = mutableListOf<Visualizer>()
         var current = Visualizer.WinampBars
@@ -115,9 +132,9 @@ class VisualizerTest {
         }
         assertEquals(Visualizer.WinampBars, current)
         assertEquals(active, visited.toSet())
-        assertEquals(Visualizer.WinampBars, Visualizer.PrismBloom.nextSignal)
-        assertEquals(Visualizer.FloatingDiscs3D, Visualizer.LaserGrid.nextSignal)
-        assertEquals(Visualizer.Kaleidoscope, Visualizer.CoronaHalo.nextSignal)
+        assertEquals(Visualizer.WinampBars, Visualizer.LotusTemple.nextSignal)
+        assertEquals(Visualizer.SilkPhase, Visualizer.Spectrogram.nextSignal)
+        assertEquals(Visualizer.PrismBloom, Visualizer.CoronaHalo.nextSignal)
     }
 
     @Test fun retiredLegacyModesUpgradeCleanly() {
@@ -140,7 +157,7 @@ class VisualizerTest {
             assertEquals(modern, Visualizer.None.signal(legacy))
             assertEquals(modern, legacy.signal(Visualizer.None))
         }
-        assertEquals(Visualizer.WinampBars, Visualizer.None.signal(Visualizer.None))
+        assertEquals(Visualizer.SilkPhase, Visualizer.None.signal(Visualizer.None))
         assertEquals(Visualizer.EmberFlow, Visualizer.None.signal(Visualizer.EmberFlow))
     }
 

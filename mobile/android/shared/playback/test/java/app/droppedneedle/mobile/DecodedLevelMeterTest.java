@@ -40,6 +40,26 @@ public final class DecodedLevelMeterTest {
         assertEquals(-1, meter.read(2_000_000_002L));
     }
 
+    @Test public void spectrumCatchesShortAttacksAndStopsBetweenRequests() {
+        PlaybackSpectrum spectrum = new PlaybackSpectrum();
+        spectrum.configure(48000);
+        // First window is quiet. A transient 33 ms later must reach the next
+        // reading without waiting for the former 100 ms sampling interval.
+        for (int i = 0; i < 1600; ++i) spectrum.append(0, 0, 10);
+        assertArrayEquals(new int[8], spectrum.snapshot(11));
+        for (int i = 0; i < PlaybackSpectrum.SIZE; ++i) {
+            double sample = Math.sin(2 * Math.PI * 1500 * i / 48000);
+            spectrum.append(sample, sample, 12);
+        }
+        assertTrue(spectrum.snapshot(13)[4] > 200);
+        DecodedLevelMeter meter = new DecodedLevelMeter();
+        meter.read(15);
+        assertNull(meter.spectrum(true, 16));
+        meter.stop();
+        assertNull(meter.spectrum(false, 17));
+        assertEquals(-1, meter.read(18));
+    }
+
     @Test public void spectrumFindsToneInOppositePhaseStereoAndDropsStaleReadings() {
         PlaybackSpectrum spectrum = new PlaybackSpectrum();
         spectrum.configure(48000);

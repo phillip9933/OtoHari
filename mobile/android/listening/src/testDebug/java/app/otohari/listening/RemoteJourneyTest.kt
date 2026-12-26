@@ -15677,7 +15677,7 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Playback visualizer").performScrollTo().assertIsDisplayed()
         capture("player-visual-controls")
         ui.onNodeWithText("Playback visualizer").performClick()
-        ui.onNodeWithText("Solar corona").performScrollTo().performClick()
+        ui.onNodeWithText("Solar Storm").performScrollTo().performClick()
         ui.waitForIdle()
         assertEquals(Visualizer.CoronaHalo, library.preferences.visualizer.value)
         assertEquals(before, geometry())
@@ -15687,18 +15687,35 @@ class RemoteJourneyTest {
             ui.onNodeWithText("Use layout or cover").assertIsDisplayed()
         }
         capture("player-visual-after")
-        hold("Solar corona")
+        hold("Solar Storm")
+        fun verifyPreviews(styles: List<Visualizer>) {
+            ui.waitUntil(5_000) {
+                ui.onAllNodesWithTag("visual-preview", useUnmergedTree = true).fetchSemanticsNodes().size == styles.size
+            }
+            for (style in styles) ui.onNodeWithText(style.title).assertExists()
+        }
+        verifyPreviews(Visualizer.immersive)
         capture("player-visual-styles")
         ui.onNodeWithText("Color & motion").performClick()
         ui.onNodeWithText("Motion speed").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Color & motion").performScrollTo().performClick()
-        for (style in Visualizer.activeSignals) ui.onNodeWithText(style.title).assertExists()
+        ui.onNodeWithText("Peak Parade").assertDoesNotExist()
+        ui.onNodeWithText("Old School").performClick()
+        verifyPreviews(Visualizer.oldSchool)
+        capture("player-visual-old-school")
+        ui.onNodeWithText("Silk Current").assertDoesNotExist()
+        ui.onNodeWithText("Twin VU").performScrollTo().performClick()
+        assertEquals(Visualizer.TwinVU, library.preferences.visualizer.value)
+        assertEquals(before, geometry())
+        hold("Twin VU")
+        ui.onNodeWithText("Vector Scope").assertExists()
+        ui.onNodeWithText("Immersive").performClick()
         for (style in Visualizer.entries.filter { it.disc || it.cassette || it.turntable })
             ui.onNodeWithText(style.title).assertDoesNotExist()
-        ui.onNodeWithText("Crystal kaleidoscope").performScrollTo().performClick()
+        ui.onNodeWithText("Prism Palace").performScrollTo().performClick()
         assertEquals(Visualizer.Kaleidoscope, library.preferences.visualizer.value)
         assertEquals(before, geometry())
-        hold("Crystal kaleidoscope")
+        hold("Prism Palace")
         ui.onNodeWithText("Use layout or cover").performClick()
         assertEquals(before, geometry())
         assertEquals(Visualizer.None, library.preferences.visualizer.value)
@@ -15760,7 +15777,7 @@ class RemoteJourneyTest {
             assertEquals(Visualizer.CoronaHalo, library.preferences.visualizer.value)
             toggle()
         } else {
-            ui.onNodeWithContentDescription("Next visualizer style · Solar corona").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Next visualizer style · Solar Storm").assertIsDisplayed()
             if (tv) {
                 ui.onNodeWithText("Close").assertIsFocused()
                 press(Key.DirectionRight)
@@ -15771,18 +15788,20 @@ class RemoteJourneyTest {
                     ui.onAllNodes(hasText("♫"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
                 }
                 capture("phone-visual-paused")
-                ui.onNodeWithContentDescription("Solar corona").performTouchInput { longClick() }
+                ui.onNodeWithContentDescription("Solar Storm").performTouchInput { longClick() }
                 ui.onNodeWithText("Use layout or cover").assertDoesNotExist()
-                ui.onNodeWithText("Phosphor oscilloscope").performScrollTo().performClick()
-                ui.onNodeWithContentDescription("Next visualizer style · Phosphor oscilloscope").assertIsDisplayed()
-                ui.onNodeWithContentDescription("Phosphor oscilloscope").performTouchInput { longClick() }
-                ui.onNodeWithText("Solar corona").performScrollTo().performClick()
-                ui.onNodeWithContentDescription("Next visualizer style · Solar corona").performClick()
+                ui.onNodeWithText("Old School").performClick()
+                ui.onNodeWithText("Vector Scope").performScrollTo().performClick()
+                ui.onNodeWithContentDescription("Next visualizer style · Vector Scope").assertIsDisplayed()
+                ui.onNodeWithContentDescription("Vector Scope").performTouchInput { longClick() }
+                ui.onNodeWithText("Immersive").performClick()
+                ui.onNodeWithText("Solar Storm").performScrollTo().performClick()
+                ui.onNodeWithContentDescription("Next visualizer style · Solar Storm").performClick()
             }
-            ui.onNodeWithContentDescription("Next visualizer style · Crystal kaleidoscope").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Next visualizer style · Glass Garden").assertIsDisplayed()
             if (tv) press(Key.DirectionCenter) else ui.onNodeWithText("Close").performClick()
             toggle()
-            ui.onNodeWithContentDescription("Next visualizer style · Crystal kaleidoscope").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Next visualizer style · Glass Garden").assertIsDisplayed()
             ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
         }
         ui.onNodeWithText(song.title).assertIsDisplayed()

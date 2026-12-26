@@ -104,7 +104,7 @@ class PlaybackPreferencesTest {
         val first = reopen("a")
         first.setVisualizer(Visualizer.None)
         first.toggleSignal()
-        assertEquals(Visualizer.WinampBars, first.visualizer.value)
+        assertEquals(Visualizer.SilkPhase, first.visualizer.value)
         first.setVisualizer(Visualizer.Kaleidoscope)
         first.toggleSignal()
         assertEquals(Visualizer.None, first.visualizer.value)
@@ -124,7 +124,7 @@ class PlaybackPreferencesTest {
         third.rememberSignal(Visualizer.FloatingDiscs3D)
         assertEquals(Visualizer.None, third.visualizer.value)
         assertEquals(Visualizer.FloatingDiscs3D, reopen("a").lastSignal)
-        assertEquals(Visualizer.WinampBars, Visualizer.PrismBloom.nextSignal)
+        assertEquals(Visualizer.WinampBars, Visualizer.LotusTemple.nextSignal)
     }
 
     @Test fun playbackStyleOnlyAcceptsAudioAndUpgradesOldSignals() {

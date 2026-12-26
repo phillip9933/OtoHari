@@ -1223,6 +1223,8 @@ enum class InterfaceLabel(private val english: String, private val french: Strin
     VisualOptions("Color & motion", "Couleur et mouvement", "Color y movimiento", "Farbe und Bewegung", "Colore e movimento", "色と動き"),
     VisualPaletteName("Palette", "Palette", "Paleta", "Palette", "Tavolozza", "パレット"),
     VisualMotionSpeed("Motion speed", "Vitesse d’animation", "Velocidad de movimiento", "Animationsgeschwindigkeit", "Velocità di animazione", "動きの速さ"),
+    VisualImmersive("Immersive", "Immersif", "Inmersivo", "Immersiv", "Immersivo", "没入型"),
+    VisualOldSchool("Old School", "Rétro", "Retro", "Retro", "Retrò", "レトロ"),
     VisualNext("Next visualizer style", "Style suivant", "Siguiente estilo", "Nächster Stil", "Stile successivo", "次の表示スタイル"),
     VisualLive("Live audio", "Audio en direct", "Audio en directo", "Live-Audio", "Audio in tempo reale", "リアルタイム表示"),
     VisualDecks("Record, cassette and CD", "Vinyle, cassette et CD", "Vinilo, casete y CD", "Schallplatte, Kassette und CD", "Vinile, cassetta e CD", "レコード・カセット・CD"),

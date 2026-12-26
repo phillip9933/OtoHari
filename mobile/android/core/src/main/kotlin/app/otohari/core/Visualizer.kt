@@ -19,22 +19,32 @@ enum class Visualizer(val key: String, val title: String, val bands: Boolean = t
     History("history", "Level history", false),
     Aurora("aurora", "Aurora ribbons"),
     Prism("prism", "Prism bloom"),
-    WinampBars("winamp.bars", "Classic peak-hold bars"),
-    PhosphorScope("phosphor.scope", "Phosphor oscilloscope"),
-    PlasmaFlow("plasma.flow", "Plasma flow"),
-    AmbientHalo("ambient.halo", "Ambient halo"),
-    Stargate3D("stargate.3d", "Stargate 3D"),
-    NebulaWarp("nebula.warp", "Nebula warp"),
-    FrequencyPeaks("frequency.peaks", "3D frequency peaks"),
-    SilkPhase("silk.phase", "Silk phase scope"),
-    CoronaHalo("corona.halo", "Solar corona"),
-    Kaleidoscope("kaleidoscope", "Crystal kaleidoscope"),
-    GalaxyDrift("galaxy.drift", "Spiral galaxy"),
-    Spectrogram("spectrogram", "Hi-res spectrogram"),
-    LaserGrid("laser.grid", "Synthwave grid"),
-    FloatingDiscs3D("discs.3d", "Floating discs 3D"),
-    EmberFlow("ember.flow", "Ember flow"),
-    PrismBloom("prism.bloom", "Prism bloom");
+    // Keep the existing storage keys so an update can restore a selected scene.
+    SilkPhase("silk.phase", "Silk Current"),
+    Kaleidoscope("kaleidoscope", "Prism Palace"),
+    GalaxyDrift("galaxy.drift", "Spiral Arm"),
+    AmbientHalo("ambient.halo", "Magnetic Bloom"),
+    TidalEcho("tidal.echo", "Tidal Echo"),
+    FloatingDiscs3D("discs.3d", "Liquid Chrome"),
+    NebulaWarp("nebula.warp", "Abyssal Drift"),
+    ClockworkIris("clockwork.iris", "Clockwork Iris"),
+    EmberFlow("ember.flow", "Molten Veins"),
+    CoronaHalo("corona.halo", "Solar Storm"),
+    PrismBloom("prism.bloom", "Glass Garden"),
+    LaserGrid("laser.grid", "Midnight Drive"),
+    ButterflyEffect("butterfly.effect", "Butterfly Effect"),
+    PolarLights("polar.lights", "Polar Lights"),
+    LotusTemple("lotus.temple", "Lotus Temple"),
+    WinampBars("winamp.bars", "Peak Parade"),
+    PhosphorScope("phosphor.scope", "Vector Scope"),
+    TwinVU("twin.vu", "Twin VU"),
+    FrequencyPeaks("frequency.peaks", "Mountain Range"),
+    StarFlight("star.flight", "Star Flight"),
+    PlasmaFlow("plasma.flow", "Plasma Tile"),
+    Stargate3D("stargate.3d", "Neon Tunnel"),
+    DotCyclone("dot.cyclone", "Dot Cyclone"),
+    FrequencyRing("frequency.ring", "Frequency Ring"),
+    Spectrogram("spectrogram", "Spectral Rain");
 
     val turntable get() = this == Walnut || this == Studio || this == Ivory
     val cassette get() = this == Tape || this == Portable || this == Deck
@@ -61,159 +71,46 @@ enum class Visualizer(val key: String, val title: String, val bands: Boolean = t
         History -> language[InterfaceLabel.VisualHistory]
         Aurora -> language[InterfaceLabel.VisualAurora]
         Prism -> language[InterfaceLabel.VisualPrism]
-        WinampBars -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Barres à crête classique"
-            AppLanguage.es -> "Barras con pico clásico"
-            AppLanguage.de -> "Klassische Peak-Hold-Balken"
-            AppLanguage.it -> "Barre a picco classico"
-            AppLanguage.ja -> "クラシックピークバー"
-        }
-        PhosphorScope -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Oscilloscope phosphore"
-            AppLanguage.es -> "Osciloscopio de fósforo"
-            AppLanguage.de -> "Phosphor-Oszilloskop"
-            AppLanguage.it -> "Oscilloscopio al fosforo"
-            AppLanguage.ja -> "蛍光オシロスコープ"
-        }
-        PlasmaFlow -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Flux plasma"
-            AppLanguage.es -> "Flujo de plasma"
-            AppLanguage.de -> "Plasmafluss"
-            AppLanguage.it -> "Flusso al plasma"
-            AppLanguage.ja -> "プラズマフロー"
-        }
-        AmbientHalo -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Halo ambiant"
-            AppLanguage.es -> "Halo ambiental"
-            AppLanguage.de -> "Umgebungs-Halo"
-            AppLanguage.it -> "Alone ambientale"
-            AppLanguage.ja -> "アンビエントハロー"
-        }
-        Stargate3D -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Portail 3D"
-            AppLanguage.es -> "Portal estelar 3D"
-            AppLanguage.de -> "Sternentor 3D"
-            AppLanguage.it -> "Portale 3D"
-            AppLanguage.ja -> "スターゲイト 3D"
-        }
-        NebulaWarp -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Distorsion nébulaire"
-            AppLanguage.es -> "Distorsión nebular"
-            AppLanguage.de -> "Nebel-Warp"
-            AppLanguage.it -> "Distorsione nebulosa"
-            AppLanguage.ja -> "ネビュラワープ"
-        }
-        FrequencyPeaks -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Crêtes de fréquence 3D"
-            AppLanguage.es -> "Cimas de frecuencia 3D"
-            AppLanguage.de -> "3D-Frequenzgipfel"
-            AppLanguage.it -> "Picchi di frequenza 3D"
-            AppLanguage.ja -> "3D 周波数ピーク"
-        }
-        SilkPhase -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Oscilloscope de phase soyeux"
-            AppLanguage.es -> "Osciloscopio de fase sedoso"
-            AppLanguage.de -> "Seiden-Phasenoszilloskop"
-            AppLanguage.it -> "Oscilloscopio di fase setoso"
-            AppLanguage.ja -> "シルク位相スコープ"
-        }
-        CoronaHalo -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Couronne solaire"
-            AppLanguage.es -> "Corona solar"
-            AppLanguage.de -> "Sonnenkorona"
-            AppLanguage.it -> "Corona solare"
-            AppLanguage.ja -> "太陽コロナ"
-        }
-        Kaleidoscope -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Kaléidoscope cristallin"
-            AppLanguage.es -> "Caleidoscopio cristalino"
-            AppLanguage.de -> "Kristall-Kaleidoskop"
-            AppLanguage.it -> "Caleidoscopio cristallino"
-            AppLanguage.ja -> "クリスタル万華鏡"
-        }
-        GalaxyDrift -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Galaxie spirale"
-            AppLanguage.es -> "Galaxia espiral"
-            AppLanguage.de -> "Spiralgalaxie"
-            AppLanguage.it -> "Galassia a spirale"
-            AppLanguage.ja -> "渦巻銀河"
-        }
-        Spectrogram -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Spectrogramme HD"
-            AppLanguage.es -> "Espectrograma HD"
-            AppLanguage.de -> "HD-Spektrogramm"
-            AppLanguage.it -> "Spettrogramma HD"
-            AppLanguage.ja -> "高精細スペクトログラム"
-        }
-        LaserGrid -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Grille synthwave"
-            AppLanguage.es -> "Cuadrícula synthwave"
-            AppLanguage.de -> "Synthwave-Gitter"
-            AppLanguage.it -> "Griglia synthwave"
-            AppLanguage.ja -> "シンセウェーブグリッド"
-        }
-        FloatingDiscs3D -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Disques flottants 3D"
-            AppLanguage.es -> "Discos flotantes 3D"
-            AppLanguage.de -> "Schwebende Scheiben 3D"
-            AppLanguage.it -> "Dischi fluttuanti 3D"
-            AppLanguage.ja -> "フローティングディスク 3D"
-        }
-        EmberFlow -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Flux de braises"
-            AppLanguage.es -> "Flujo de brasas"
-            AppLanguage.de -> "Glutfluss"
-            AppLanguage.it -> "Flusso di braci"
-            AppLanguage.ja -> "エンバーフロー"
-        }
-        PrismBloom -> when (language) {
-            AppLanguage.en -> title
-            AppLanguage.fr -> "Réfraction du prisme"
-            AppLanguage.es -> "Refracción de prisma"
-            AppLanguage.de -> "Prismenbrechung"
-            AppLanguage.it -> "Rifrazione del prisma"
-            AppLanguage.ja -> "プリズムリフラクション"
-        }
+        // Scene names are shared across languages and platforms.
         else -> title
     }
 
     fun signal(last: Visualizer) = when {
         audioReactive -> upgraded
         last.audioReactive -> last.upgraded
-        else -> WinampBars
+        else -> SilkPhase
     }
 
-    val nextSignal: Visualizer get() {
-        val index = signalCycle.indexOf(upgraded)
-        return if (index < 0) signalCycle.first() else signalCycle[(index + 1) % signalCycle.size]
+    val sceneIndex get() = activeSignals.indexOf(upgraded)
+    val nextSignal: Visualizer get() = activeSignals[(sceneIndex + 1) % activeSignals.size]
+
+    // Lower-cost Canvas alternatives on devices without a working GLES 3 context.
+    val canvasStyle get() = when (this) {
+        TidalEcho -> SilkPhase
+        ClockworkIris -> Kaleidoscope
+        ButterflyEffect -> PrismBloom
+        PolarLights -> PlasmaFlow
+        LotusTemple -> AmbientHalo
+        TwinVU -> WinampBars
+        StarFlight -> Stargate3D
+        DotCyclone -> GalaxyDrift
+        FrequencyRing -> CoronaHalo
+        else -> this
     }
 
     companion object {
         private val legacyEntries = setOf(Stereo, Spectrum, Mirror, Radial, History, Aurora, Prism)
 
-        val activeSignals: List<Visualizer> = listOf(
-            WinampBars, PhosphorScope, PlasmaFlow, AmbientHalo,
-            Stargate3D, NebulaWarp, FrequencyPeaks, SilkPhase,
-            CoronaHalo, Kaleidoscope, GalaxyDrift, Spectrogram, LaserGrid,
-            FloatingDiscs3D, EmberFlow, PrismBloom
+        // These indices are the shader and thumbnail IDs on both platforms.
+        val immersive = listOf(
+            SilkPhase, Kaleidoscope, GalaxyDrift, AmbientHalo, TidalEcho, FloatingDiscs3D, NebulaWarp,
+            ClockworkIris, EmberFlow, CoronaHalo, PrismBloom, LaserGrid, ButterflyEffect, PolarLights, LotusTemple
         )
-
-        private val signalCycle = activeSignals
+        val oldSchool = listOf(
+            WinampBars, PhosphorScope, TwinVU, FrequencyPeaks, StarFlight, PlasmaFlow,
+            Stargate3D, DotCyclone, FrequencyRing, Spectrogram
+        )
+        val activeSignals: List<Visualizer> = immersive + oldSchool
 
         fun restore(key: String?) = (entries.firstOrNull { it.key == key } ?: None).upgraded
     }
@@ -294,7 +191,7 @@ class VisualTrace(val mode: Visualizer) {
         fun line(x: Double, y: Double, endX: Double, endY: Double, light: Light, width: Double, alpha: Double, dash: Double = 0.0) {
             paths.add(LightPath(listOf(PlotPoint(x, y), PlotPoint(endX, endY)), light, width, alpha, dash))
         }
-        when (mode) {
+        when (mode.canvasStyle) {
             Visualizer.None, Visualizer.Walnut, Visualizer.Studio, Visualizer.Ivory,
             Visualizer.Tape, Visualizer.Portable, Visualizer.Deck, Visualizer.ClearCD, Visualizer.PortableCD -> Unit
             Visualizer.Stereo -> for (i in 0..1) {
@@ -641,6 +538,7 @@ class VisualTrace(val mode: Visualizer) {
                         Light.Rainbow, 4.0, 0.85)
                 }
             }
+            else -> error("Missing canvas style for $mode")
         }
         return paths
     }

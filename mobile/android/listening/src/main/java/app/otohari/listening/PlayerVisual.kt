@@ -1,5 +1,7 @@
 package app.otohari.listening
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -26,7 +28,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.onLongClick
@@ -41,7 +47,9 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlin.math.*
 
 @Composable
@@ -75,6 +83,7 @@ private fun VisualizerPickerDialog(
     val language = LocalLanguage.current.active
     val palette by player.preferences.visualPalette.collectAsState()
     val speed by player.preferences.visualSpeed.collectAsState()
+    var oldSchool by remember(mode) { mutableStateOf(mode in Visualizer.oldSchool) }
     var customize by remember { mutableStateOf(false) }
     fun choose(style: Visualizer) {
         if (fullVisual == null) player.preferences.setVisualizer(style)
@@ -98,7 +107,25 @@ private fun VisualizerPickerDialog(
                         style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     SubpageCircleButton(language[InterfaceLabel.Close], R.drawable.oh_x, click = onClose)
                 }
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                val labels = listOf(language[InterfaceLabel.VisualImmersive], language[InterfaceLabel.VisualOldSchool])
+                if (LocalTelevision.current) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        labels.forEachIndexed { index, name ->
+                            Key(name, oldSchool == (index == 1)) { oldSchool = index == 1 }
+                        }
+                    }
+                } else SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    labels.forEachIndexed { index, name ->
+                        SegmentedButton(
+                            selected = oldSchool == (index == 1),
+                            onClick = { oldSchool = index == 1 },
+                            colors = phoneSegmentColors(),
+                            shape = SegmentedButtonDefaults.itemShape(index, labels.size)
+                        ) { Text(name) }
+                    }
+                }
+                val scroll = key(oldSchool) { rememberScrollState() }
+                Column(Modifier.weight(1f, fill = false).verticalScroll(scroll),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (fullVisual == null && mode.audioReactive) {
                         SecondaryButton({ choose(Visualizer.None) }, Modifier.fillMaxWidth()) {
@@ -116,11 +143,12 @@ private fun VisualizerPickerDialog(
                     if (customize) PaletteAndSpeedCard(palette, speed, player.preferences::setVisualPalette,
                         player.preferences::setVisualSpeed)
                     val columns = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f) 1 else 2
-                    for (pair in Visualizer.activeSignals.chunked(columns)) {
+                    val styles = if (oldSchool) Visualizer.oldSchool else Visualizer.immersive
+                    for (pair in styles.chunked(columns)) {
                         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             for (style in pair) {
-                                VisualPreviewCard(style, style.label(language), mode == style, lime, palette,
+                                VisualPreviewCard(style, style.label(language), mode == style, lime,
                                     Modifier.weight(1f).fillMaxHeight()) { choose(style) }
                             }
                             if (pair.size < columns) Spacer(Modifier.weight(1f))
@@ -216,7 +244,6 @@ private fun VisualPreviewCard(
     title: String,
     selected: Boolean,
     accent: Color,
-    palette: VisualPalette,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -230,8 +257,8 @@ private fun VisualPreviewCard(
         border = BorderStroke(if (selected) 2.dp else 1.dp, borderColor)
     ) {
         Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(10.dp))) {
-                VisualPreviewSwatch(style, accent, palette, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxWidth().aspectRatio(1.6f).clip(RoundedCornerShape(10.dp))) {
+                VisualPreviewSwatch(style)
                 if (selected) {
                     Box(
                         Modifier.align(Alignment.TopEnd).padding(6.dp).size(22.dp)
@@ -249,216 +276,17 @@ private fun VisualPreviewCard(
 }
 
 @Composable
-private fun VisualPreviewSwatch(mode: Visualizer, accent: Color, palette: VisualPalette = VisualPalette.Auto, modifier: Modifier = Modifier) {
-    val palettePrimary = palette.primaryArgb?.let(::Color) ?: accent
-    val paletteSecondary = palette.secondaryArgb?.let(::Color)
-    val paletteGlow = palette.glowArgb?.let(::Color)
-    val swatchSpectrum = if (paletteSecondary != null && paletteGlow != null) {
-        listOf(paletteSecondary, palettePrimary, paletteGlow, paletteSecondary)
-    } else {
-        Light.Rainbow.colors.map { Color(it or 0xff000000.toInt()) }
-    }
-    Canvas(modifier) {
-        val w = size.width
-        val h = size.height
-        val cy = h * 0.5f
-        when (mode) {
-            Visualizer.None, Visualizer.Walnut, Visualizer.Studio, Visualizer.Ivory,
-            Visualizer.Tape, Visualizer.Portable, Visualizer.Deck,
-            Visualizer.ClearCD, Visualizer.PortableCD -> return@Canvas
-            Visualizer.WinampBars -> {
-                drawRect(Color(0xff070b15))
-                val heights = floatArrayOf(0.45f, 0.78f, 0.92f, 0.64f, 0.85f, 0.52f, 0.74f, 0.40f, 0.62f, 0.32f)
-                val peaks = floatArrayOf(0.68f, 0.88f, 0.98f, 0.80f, 0.94f, 0.70f, 0.84f, 0.58f, 0.75f, 0.48f)
-                val step = (w - 20f) / heights.size
-                for (i in heights.indices) {
-                    val x = 12f + i * step
-                    val segments = 8
-                    val lit = (heights[i] * segments).roundToInt()
-                    for (s in 0 until segments) {
-                        val y = h - 10f - s * ((h - 18f) / segments)
-                        val color = if (paletteSecondary != null && paletteGlow != null) {
-                            when {
-                                s >= 6 -> paletteGlow
-                                s >= 4 -> palettePrimary
-                                else -> paletteSecondary
-                            }
-                        } else {
-                            when {
-                                s >= 6 -> Color(0xffff4757)
-                                s >= 4 -> Color(0xffffb020)
-                                else -> Color(0xff3ce864)
-                            }
-                        }
-                        drawRect(
-                            if (s < lit) color else Color.White.copy(alpha = 0.08f),
-                            Offset(x, y - 3.5f),
-                            Size((step - 4f).coerceAtLeast(3f), 3f)
-                        )
-                    }
-                    val py = h - 10f - peaks[i] * (h - 20f)
-                    drawRect(Color.White, Offset(x, py), Size((step - 4f).coerceAtLeast(3f), 2.5f))
-                }
-            }
-            Visualizer.PhosphorScope -> {
-                drawRect(Color(0xff050c09))
-                val gridCol = paletteSecondary?.copy(alpha = 0.35f) ?: Color(0xff1b4d34)
-                val beamCol = if (palette == VisualPalette.Auto) Color(0xff38ff9c) else palettePrimary
-                val trailCol = paletteSecondary ?: Color(0xff189e5a)
-                val coreCol = if (paletteGlow != null) lerp(Color(0xfff4f8eb), paletteGlow, 0.3f) else Color(0xffd2ffe8)
-                drawLine(gridCol, Offset(0f, cy), Offset(w, cy), 1f)
-                val trail = Path()
-                val main = Path()
-                for (i in 0..32) {
-                    val t = i / 32f
-                    val x = 8f + t * (w - 16f)
-                    val yTrail = cy - sin(t * PI * 4.5 + 0.5).toFloat() * (h * 0.24f)
-                    val yMain = cy - (sin(t * PI * 4.5) * 0.7 + sin(t * PI * 9.0) * 0.3).toFloat() * (h * 0.32f)
-                    if (i == 0) { trail.moveTo(x, yTrail); main.moveTo(x, yMain) }
-                    else { trail.lineTo(x, yTrail); main.lineTo(x, yMain) }
-                }
-                drawPath(trail, trailCol.copy(alpha = 0.45f), style = Stroke(3f, cap = StrokeCap.Round))
-                drawPath(main, beamCol, style = Stroke(4f, cap = StrokeCap.Round))
-                drawPath(main, coreCol, style = Stroke(1.6f, cap = StrokeCap.Round))
-            }
-            Visualizer.Stereo -> {
-                drawRect(Color(0xff070b15))
-                val brush = if (paletteSecondary != null && paletteGlow != null) {
-                    Brush.horizontalGradient(listOf(paletteSecondary, palettePrimary, paletteGlow))
-                } else {
-                    Brush.horizontalGradient(listOf(Color(0xff776dff), Color(0xff5ecaff), Color(0xff68ffd5), Color(0xffffce65)))
-                }
-                drawRoundRect(Color.White.copy(alpha = 0.1f), Offset(14f, h * 0.28f), Size(w - 28f, 9f), CornerRadius(4f))
-                drawRoundRect(Color.White.copy(alpha = 0.1f), Offset(14f, h * 0.58f), Size(w - 28f, 9f), CornerRadius(4f))
-                drawRoundRect(brush, Offset(14f, h * 0.28f), Size((w - 28f) * 0.78f, 9f), CornerRadius(4f))
-                drawRoundRect(brush, Offset(14f, h * 0.58f), Size((w - 28f) * 0.62f, 9f), CornerRadius(4f))
-            }
-            Visualizer.Spectrum -> {
-                drawRect(Color(0xff070b15))
-                val bars = floatArrayOf(0.5f, 0.85f, 0.68f, 0.92f, 0.58f, 0.76f, 0.45f, 0.62f, 0.35f)
-                val step = (w - 20f) / bars.size
-                val brush = Brush.horizontalGradient(swatchSpectrum)
-                for (i in bars.indices) {
-                    val x = 12f + i * step
-                    val bh = bars[i] * (h * 0.65f)
-                    drawRoundRect(brush, Offset(x, h * 0.78f - bh), Size((step - 4f).coerceAtLeast(3f), bh), CornerRadius(2f))
-                }
-            }
-            Visualizer.Mirror -> {
-                drawRect(Color(0xff070b15))
-                val bars = floatArrayOf(0.45f, 0.82f, 0.65f, 0.94f, 0.55f, 0.72f, 0.40f, 0.60f, 0.32f)
-                val step = (w - 20f) / bars.size
-                val brush = Brush.horizontalGradient(swatchSpectrum)
-                for (i in bars.indices) {
-                    val x = 12f + i * step
-                    val half = bars[i] * (h * 0.38f)
-                    drawRoundRect(brush, Offset(x, cy - half), Size((step - 4f).coerceAtLeast(3f), half * 2f), CornerRadius(2f))
-                }
-            }
-            Visualizer.History -> {
-                drawRect(Color(0xff070b15))
-                val top = Path().apply { moveTo(8f, cy) }
-                val bot = Path().apply { moveTo(8f, cy) }
-                val heights = floatArrayOf(0.2f, 0.55f, 0.38f, 0.82f, 0.64f, 0.42f, 0.75f, 0.50f, 0.30f)
-                for (i in heights.indices) {
-                    val x = 8f + i * ((w - 16f) / (heights.size - 1))
-                    top.lineTo(x, cy - heights[i] * (h * 0.38f))
-                    bot.lineTo(x, cy + heights[i] * 0.85f * (h * 0.38f))
-                }
-                drawPath(top, paletteSecondary ?: Color(0xff63b8ff), style = Stroke(2.5f, cap = StrokeCap.Round))
-                drawPath(bot, paletteGlow ?: Color(0xffff7c92), style = Stroke(2.5f, cap = StrokeCap.Round))
-            }
-            Visualizer.PlasmaFlow -> {
-                drawRect(Color(0xff0b091c))
-                val orbA = paletteGlow ?: Color(0xffff4fd8)
-                val orbB = paletteSecondary ?: Color(0xff38bdf8)
-                val waveColors = if (paletteSecondary != null && paletteGlow != null) {
-                    listOf(paletteSecondary, palettePrimary, paletteGlow)
-                } else {
-                    listOf(Color(0xffa855f7), Color(0xff38bdf8), Color(0xfff472b6))
-                }
-                drawCircle(
-                    Brush.radialGradient(listOf(orbA.copy(alpha = 0.6f), Color.Transparent), Offset(w * 0.32f, h * 0.45f), h * 0.7f),
-                    h * 0.7f,
-                    Offset(w * 0.32f, h * 0.45f)
-                )
-                drawCircle(
-                    Brush.radialGradient(listOf(orbB.copy(alpha = 0.55f), Color.Transparent), Offset(w * 0.72f, h * 0.55f), h * 0.65f),
-                    h * 0.65f,
-                    Offset(w * 0.72f, h * 0.55f)
-                )
-                val wave = Path()
-                for (i in 0..24) {
-                    val t = i / 24f
-                    val x = t * w
-                    val y = cy + sin(t * PI * 3.0).toFloat() * (h * 0.2f)
-                    if (i == 0) wave.moveTo(x, y) else wave.lineTo(x, y)
-                }
-                drawPath(wave, Brush.horizontalGradient(waveColors), style = Stroke(3f))
-            }
-            Visualizer.AmbientHalo -> {
-                drawRect(Color(0xff090d16))
-                val c = Offset(w * 0.5f, cy)
-                drawCircle(Brush.radialGradient(listOf((paletteGlow ?: palettePrimary).copy(alpha = 0.35f), Color.Transparent), c, h * 0.46f), h * 0.46f, c)
-                for ((idx, r) in listOf(0.16f, 0.27f, 0.39f).withIndex()) {
-                    val ringCol = if (idx == 1 && paletteSecondary != null) paletteSecondary else palettePrimary
-                    drawCircle(ringCol.copy(alpha = 0.85f - idx * 0.22f), h * r, c, style = Stroke(2.2f - idx * 0.4f))
-                }
-            }
-            Visualizer.Radial -> {
-                drawRect(Color(0xff070b15))
-                val c = Offset(w * 0.5f, cy)
-                for (i in 0 until 18) {
-                    val angle = i * (2 * PI / 18)
-                    val len = h * (0.24f + 0.16f * sin(i * 1.4).toFloat().absoluteValue)
-                    val color = swatchSpectrum[i % swatchSpectrum.size]
-                    drawLine(
-                        color,
-                        Offset(c.x + cos(angle).toFloat() * (h * 0.13f), c.y + sin(angle).toFloat() * (h * 0.13f)),
-                        Offset(c.x + cos(angle).toFloat() * len, c.y + sin(angle).toFloat() * len),
-                        2.4f,
-                        StrokeCap.Round
-                    )
-                }
-            }
-            Visualizer.Aurora -> {
-                drawRect(Color(0xff070b15))
-                val brush = Brush.horizontalGradient(swatchSpectrum)
-                for (layer in 0..2) {
-                    val p = Path()
-                    val base = h * (0.42f + layer * 0.16f)
-                    for (i in 0..20) {
-                        val t = i / 20f
-                        val y = base - sin(t * PI * 2.5 + layer).toFloat() * (h * 0.12f)
-                        if (i == 0) p.moveTo(t * w, y) else p.lineTo(t * w, y)
-                    }
-                    drawPath(p, brush, alpha = 0.9f - layer * 0.25f, style = Stroke(2.5f))
-                }
-            }
-            Visualizer.Prism -> {
-                drawRect(Color(0xff070b15))
-                val c = Offset(w * 0.5f, cy)
-                val brush = Brush.horizontalGradient(swatchSpectrum)
-                for (layer in 0..2) {
-                    val poly = Path()
-                    val r = h * (0.20f + layer * 0.10f)
-                    for (v in 0..6) {
-                        val a = v * (2 * PI / 6) + layer * 0.25
-                        val x = c.x + cos(a).toFloat() * r
-                        val y = c.y + sin(a).toFloat() * r
-                        if (v == 0) poly.moveTo(x, y) else poly.lineTo(x, y)
-                    }
-                    drawPath(poly, brush, alpha = 0.85f - layer * 0.2f, style = Stroke(2.2f))
-                }
-            }
-            Visualizer.Stargate3D, Visualizer.NebulaWarp, Visualizer.FrequencyPeaks,
-            Visualizer.SilkPhase, Visualizer.CoronaHalo, Visualizer.Kaleidoscope,
-            Visualizer.GalaxyDrift, Visualizer.Spectrogram, Visualizer.LaserGrid,
-            Visualizer.FloatingDiscs3D, Visualizer.EmberFlow, Visualizer.PrismBloom -> {
-                drawVibeSwatch(mode, accent, palette)
-            }
+private fun VisualPreviewSwatch(mode: Visualizer) {
+    // Still frames from the shader. Never run a second GPU renderer in the picker.
+    val assets = LocalContext.current.assets
+    val preview by produceState<ImageBitmap?>(null, mode) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                assets.open("visuals/${mode.sceneIndex}.png").use { BitmapFactory.decodeStream(it)?.asImageBitmap() }
+            } catch (_: java.io.IOException) { null }
         }
     }
+    preview?.let { Image(it, null, Modifier.fillMaxSize().testTag("visual-preview"), contentScale = ContentScale.Crop) }
 }
 
 @Composable
@@ -491,14 +319,6 @@ internal fun FullVisual(account: DroppedNeedle.Session, library: LibraryPlayer, 
     }
 }
 
-private val Visualizer.usesLiveCanvas get() = when (upgraded) {
-    Visualizer.WinampBars, Visualizer.PhosphorScope, Visualizer.PlasmaFlow, Visualizer.AmbientHalo,
-    Visualizer.Stargate3D, Visualizer.NebulaWarp, Visualizer.FrequencyPeaks, Visualizer.SilkPhase,
-    Visualizer.CoronaHalo, Visualizer.Kaleidoscope, Visualizer.GalaxyDrift, Visualizer.Spectrogram,
-    Visualizer.LaserGrid, Visualizer.FloatingDiscs3D, Visualizer.EmberFlow, Visualizer.PrismBloom -> true
-    else -> false
-}
-
 @Composable
 internal fun PlayerVisual(account: DroppedNeedle.Session, player: LibraryPlayer, track: Track, selected: Visualizer,
                           modifier: Modifier, active: Boolean, interactive: Boolean = true, artwork: PlayerTile? = null,
@@ -529,98 +349,32 @@ internal fun PlayerVisual(account: DroppedNeedle.Session, player: LibraryPlayer,
             onLongClick(language[InterfaceLabel.PlaybackVisual]) { selecting = true; true }
         }
     } else modifier
-    if (mode.usesLiveCanvas) {
-        LiveCanvasVisualizer(account, player, track, mode, surface, language)
-        return
+    LiveCanvasVisualizer(account, player, track, mode, surface, language)
+}
+
+/** Audio-time peak caps, shared by all bands regardless of the display refresh rate. */
+internal class VisualBandPeaks {
+    private val peaks = FloatArray(8)
+    private val remaining = FloatArray(8)
+
+    fun reset() {
+        peaks.fill(0f)
+        remaining.fill(0f)
     }
-    val paths = remember(mode, track) { mutableStateOf(emptyList<LightPath>()) }
-    var unavailable by remember(mode, track) { mutableStateOf(false) }
-    var paused by remember(mode, track) { mutableStateOf(false) }
-    LaunchedEffect(player, mode, track) {
-        val trace = VisualTrace(mode)
-        var waiting = 0
-        try {
-            while (true) {
-                paused = !player.player.isPlaying
-                if (paused) player.stopVisuals()
-                val values = if (paused) null else player.visualSample(mode.bands)
-                trace.sample(values)
-                if (trace.size == 0) {
-                    paths.value = emptyList()
-                    waiting = if (paused) 0 else waiting + 125
-                    unavailable = waiting >= 1600
-                    delay(if (paused) 300 else 125)
-                } else {
-                    unavailable = false
-                    waiting = 0
-                    val reduced = coroutineContext[MotionDurationScale]?.scaleFactor == 0f
-                    if (!reduced) {
-                        paths.value = trace.paths(0.6)
-                        delay(60)
-                    }
-                    paths.value = trace.paths()
-                    delay(if (reduced) 500 else 65)
-                }
-            }
-        } finally { player.stopVisuals() }
-    }
-    val visualPalette by player.preferences.visualPalette.collectAsState()
-    val brushes = remember(visualPalette) {
-        val primary = visualPalette.primaryArgb?.let(::Color)
-        val secondary = visualPalette.secondaryArgb?.let(::Color)
-        val glow = visualPalette.glowArgb?.let(::Color)
-        Light.entries.associateWith { light ->
-            val colors = if (primary != null && secondary != null && glow != null && light != Light.White) {
-                when (light) {
-                    Light.Cool -> listOf(secondary, primary, glow)
-                    Light.Warm -> listOf(glow, primary, secondary)
-                    else -> listOf(secondary, glow, primary, secondary)
-                }
+
+    fun step(bands: FloatArray, dt: Float, reducedMotion: Boolean): FloatArray {
+        for (i in peaks.indices) {
+            val level = bands[i]
+            if (reducedMotion || level >= peaks[i]) {
+                peaks[i] = level
+                remaining[i] = if (reducedMotion) 0f else .18f
             } else {
-                light.colors.map { Color(it or 0xff000000.toInt()) }
-            }
-            Brush.horizontalGradient(colors, 65f, 935f)
-        }
-    }
-    Box(surface.clip(RoundedCornerShape(16.dp)).background(Color(0xff070b15))
-        .semantics { contentDescription = mode.label(language) }, contentAlignment = Alignment.Center) {
-        if (paused || unavailable) {
-            Cover(account, track, Modifier.fillMaxSize(), player.downloads)
-            if (unavailable) Text(language[InterfaceLabel.VisualMissing], Modifier.align(Alignment.BottomCenter)
-                .background(Color.Black.copy(alpha = .8f)).padding(8.dp), color = Color.White, fontSize = 13.sp)
-        } else {
-            Canvas(Modifier.fillMaxSize()) {
-                val unit = size.minDimension / 1000f
-                scale(unit, unit, Offset.Zero) {
-                    for (line in paths.value) {
-                        val brush = brushes.getValue(line.light)
-                        val path = Path()
-                        line.points.forEachIndexed { index, point ->
-                            if (index == 0) path.moveTo(point.x.toFloat(), point.y.toFloat())
-                            else path.lineTo(point.x.toFloat(), point.y.toFloat())
-                        }
-                        val width = line.width.toFloat()
-                        val opacity = line.alpha.toFloat()
-                        val dash = line.dash.toFloat()
-                        val effect = if (dash == 0f) null else PathEffect.dashPathEffect(floatArrayOf(.68f * dash, .32f * dash))
-                        if (line.light != Light.White) drawPath(path, brush, opacity * .105f, style = Stroke(width + 16f))
-                        drawPath(path, brush, opacity, style = Stroke(width, pathEffect = effect))
-                        if (line.fill > 0) {
-                            line.base?.let { base ->
-                                path.lineTo(line.points.last().x.toFloat(), base.toFloat())
-                                path.lineTo(line.points.first().x.toFloat(), base.toFloat())
-                            }
-                            path.close()
-                            drawPath(path, brush, line.fill.toFloat())
-                        }
-                    }
-                }
-            }
-            if (mode == Visualizer.Stereo) {
-                Text("L", Modifier.align(Alignment.TopStart).fillMaxHeight(.79f).wrapContentHeight().padding(start = 12.dp), color = Color.White)
-                Text("R", Modifier.align(Alignment.BottomStart).fillMaxHeight(.79f).wrapContentHeight().padding(start = 12.dp), color = Color.White)
+                val decayTime = (dt - remaining[i]).coerceAtLeast(0f)
+                remaining[i] = (remaining[i] - dt).coerceAtLeast(0f)
+                peaks[i] = (peaks[i] - .62f * decayTime).coerceAtLeast(level)
             }
         }
+        return peaks.copyOf()
     }
 }
 
@@ -637,7 +391,9 @@ internal class LiveVisualFrame(
     val treble: Float = 0f,
     val energy: Float = 0f,
     val centroid: Float = 0.5f,
-    val beatPulse: Float = 0f
+    val beatPulse: Float = 0f,
+    val reducedMotion: Boolean = false,
+    val heldBands: FloatArray = bands
 )
 
 @Composable
@@ -650,6 +406,8 @@ private fun LiveCanvasVisualizer(
     language: AppLanguage
 ) {
     val activeMode = mode.upgraded
+    val accelerated = LocalView.current.isHardwareAccelerated
+    var useGpu by remember(activeMode, accelerated) { mutableStateOf(accelerated) }
     var frame by remember(activeMode, track) { mutableStateOf<LiveVisualFrame?>(null) }
     var unavailable by remember(activeMode, track) { mutableStateOf(false) }
     var paused by remember(activeMode, track) { mutableStateOf(false) }
@@ -660,6 +418,7 @@ private fun LiveCanvasVisualizer(
 
     LaunchedEffect(player, activeMode, track) {
         val smoothedBands = FloatArray(8)
+        val bandPeaks = VisualBandPeaks()
         val bars = FloatArray(24)
         val peaks = FloatArray(24)
         val peakHold = FloatArray(24)
@@ -674,6 +433,7 @@ private fun LiveCanvasVisualizer(
 
         fun resetState() {
             smoothedBands.fill(0f)
+            bandPeaks.reset()
             bars.fill(0f)
             peaks.fill(0f)
             peakHold.fill(0f)
@@ -733,7 +493,7 @@ private fun LiveCanvasVisualizer(
             if (!reduced) {
                 val speedScale = currentSpeed.multiplier
                 phase = (phase + dt * speedScale * (1.1f + 2.6f * energy)) % (PI.toFloat() * 200f)
-                time += dt * speedScale
+                time += dt * speedScale * (0.66f + 0.78f * energy + 0.34f * beatPulse)
             }
             frame = LiveVisualFrame(
                 bands = smoothedBands.copyOf(),
@@ -748,7 +508,9 @@ private fun LiveCanvasVisualizer(
                 treble = treble,
                 energy = energy,
                 centroid = centroid,
-                beatPulse = beatPulse
+                beatPulse = beatPulse,
+                reducedMotion = reduced,
+                heldBands = bandPeaks.step(smoothedBands, dt, reduced)
             )
         }
 
@@ -769,7 +531,8 @@ private fun LiveCanvasVisualizer(
                     it.size == 8 && it.all { v -> v.isFinite() && v in 0.0..1.0 }
                 }
                 if (values == null) {
-                    resetState()
+                    // Keep the context and its last frame through short gaps between audio callbacks.
+                    if (waitingMs >= 250f) resetState()
                     waitingMs += 125f
                     unavailable = waitingMs >= 1600f
                     lastNanos = 0L
@@ -784,7 +547,9 @@ private fun LiveCanvasVisualizer(
                     delay(500)
                 } else {
                     withFrameNanos { now ->
-                        val dt = if (lastNanos == 0L) 1f / 60f else ((now - lastNanos) / 1e9f).coerceIn(0.004f, 0.05f)
+                        // Keep a stable animation budget on high refresh rate displays.
+                        if (lastNanos != 0L && now - lastNanos < 15_000_000L) return@withFrameNanos
+                        val dt = if (lastNanos == 0L) 1f / 60f else ((now - lastNanos) / 1e9f).coerceIn(0.004f, 0.08f)
                         lastNanos = now
                         step(values, dt, reduced = false)
                     }
@@ -795,7 +560,8 @@ private fun LiveCanvasVisualizer(
         }
     }
 
-    val backdrop = vibeBackdrop(activeMode)
+    val fallback = activeMode.canvasStyle
+    val backdrop = vibeBackdrop(fallback)
     Box(
         modifier.clip(RoundedCornerShape(16.dp)).background(backdrop)
             .semantics { contentDescription = activeMode.label(language) },
@@ -812,14 +578,27 @@ private fun LiveCanvasVisualizer(
                     fontSize = 13.sp
                 )
             }
+        } else if (useGpu) {
+            key(activeMode, track.id) {
+                var ready by remember { mutableStateOf(false) }
+                if (!ready) VisualPreviewSwatch(activeMode)
+                AndroidView(
+                    factory = { context ->
+                        VisualSceneView(context, activeMode.sceneIndex, onReady = { ready = true },
+                            onFailure = { useGpu = false })
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    update = { it.present(current, visualPalette, accent.toArgb()) }
+                )
+            }
         } else {
             Canvas(Modifier.fillMaxSize()) {
-                when (activeMode) {
+                when (fallback) {
                     Visualizer.WinampBars -> drawWinampBars(current, accent, visualPalette)
                     Visualizer.PhosphorScope -> drawPhosphorScope(current, visualPalette)
                     Visualizer.PlasmaFlow -> drawPlasmaFlow(current, accent, visualPalette)
                     Visualizer.AmbientHalo -> drawAmbientHalo(current, accent, visualPalette)
-                    else -> drawVibeVisualizer(activeMode, current, accent, visualPalette)
+                    else -> drawVibeVisualizer(fallback, current, accent, visualPalette)
                 }
             }
         }

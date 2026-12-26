@@ -38,7 +38,9 @@ final class PlaybackSpectrum {
         imag[i] = right * window[filled];
         if (++filled != SIZE) return;
         filled = 0;
-        skip = Math.max(0, rate / 10 - SIZE);
+        // Only an active meter requests FFT windows. Catch short attacks between
+        // display frames, without overlapping transforms or queuing audio work.
+        skip = Math.max(0, rate / 30 - SIZE);
         for (int span = 2; span <= SIZE; span *= 2) {
             int half = span / 2, stride = SIZE / span;
             for (int start = 0; start < SIZE; start += span) {
