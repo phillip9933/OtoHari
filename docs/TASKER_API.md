@@ -6,6 +6,7 @@ OtoHari exposes a local Android broadcast API so automation apps (**Tasker**, **
 
 ## 1. Opt-In & Security Model
 
+- Enable **Settings → Account → Devices & services → Services → Tasker automation** on the phone. This grants any installed app access to the commands and listening events, including changes to ratings and favorites. Turn the switch off to revoke access.
 - **Disabled by default:** Both inbound command execution and outbound event broadcasts are gated by an opt-in preference (`SharedPreferences("tasker-api")`, boolean key `enabled`, default `false`). When disabled, `TaskerIntentReceiver` immediately ignores all broadcasts and no outbound events are emitted.
 - **Strict input sanitization:**
   - Any `Intent` with `data` (`Uri`) or `clipData` attached is rejected.

@@ -139,6 +139,7 @@ class WearHostTest {
             library.release()
         }
         assertFalse(bridge.isAttached)
+        assertTrue(WearCodec.decodeSnapshot(transport.snapshots.last())!!.trackId.isEmpty())
     }
 
     @Test fun singletonWearHostBridgeSwapsTransportAndRepublishes() {

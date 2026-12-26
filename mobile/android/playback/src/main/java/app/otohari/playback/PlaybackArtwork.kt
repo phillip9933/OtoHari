@@ -29,6 +29,7 @@ internal class PlaybackArtwork(
     private val idToHandle = HashMap<String, String>()
     private val handleToId = HashMap<String, String>()
     private val mutex = Mutex()
+    private val misses = ArtworkMisses()
     private var cached: Pair<String, Bitmap>? = null
 
     fun address(id: String): Uri? {
@@ -70,12 +71,17 @@ internal class PlaybackArtwork(
         return mutex.withLock {
             if (current() != id) return@withLock null
             cached?.takeIf { it.first == id }?.let { return@withLock it.second }
-            val data = try { read(id) }
+            // MediaSession may request the same missing thumbnail on every progress tick.
+            if (misses.recent(id) && inline == null) return@withLock null
+            val data = try { if (misses.recent(id)) null else read(id) }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
             val bitmap = decodeArtwork(data) ?: decodeArtwork(inline)
             if (current() != id) return@withLock null
-            if (bitmap != null) cached = id to bitmap
+            if (bitmap != null) {
+                cached = id to bitmap
+                misses.clear()
+            } else if (!misses.recent(id)) misses.record(id)
             bitmap
         }
     }
@@ -107,4 +113,19 @@ internal suspend fun decodeArtwork(data: ByteArray?, maxEdge: Int = 512): Bitmap
     while (maxOf(options.outWidth, options.outHeight) > maxEdge * options.inSampleSize)
         options.inSampleSize *= 2
     BitmapFactory.decodeByteArray(data, 0, data.size, options)
+}
+
+/** Only the current artwork can be suppressed. Never store failures on disk. */
+internal class ArtworkMisses(private val clock: () -> Long = System::nanoTime) {
+    private var id: String? = null
+    private var missedAt = 0L
+
+    fun record(key: String) {
+        id = key
+        missedAt = clock()
+    }
+
+    fun clear() { id = null }
+
+    fun recent(key: String) = key == id && clock() - missedAt < 10_000_000_000L
 }

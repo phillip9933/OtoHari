@@ -8,10 +8,10 @@ def playBuild = playOption == 'true'
 def playCode = providers.gradleProperty('otohari.playVersionCode')
 def playUpdate = playCode.isPresent()
 if (playUpdate && (!playBuild || !(playCode.get() ==~ /[1-9][0-9]{1,9}/) ||
-        playCode.get().toLong() <= 71 || playCode.get().toLong() > 2100000000L)) {
-    throw new GradleException('A versioned Play update needs otohari.play=true and an unused code above 71.')
+        playCode.get().toLong() <= 75 || playCode.get().toLong() > 2100000000L)) {
+    throw new GradleException('A versioned Play update needs otohari.play=true and an unused code above 75.')
 }
-def betaVersion = '2.0.0-beta.18'
+def candidateVersion = '2.1.0-alpha.1'
 // The updater and its installer permission must never be bundled with the Play or preview APKs.
 def directOption = providers.gradleProperty('otohari.direct').getOrElse('false')
 if (!(directOption in ['true', 'false'])) throw new GradleException('otohari.direct must be true or false.')
@@ -59,8 +59,8 @@ android {
         manifestPlaceholders.phoneComponents = applicationId
         minSdk = 24
         targetSdk = rootProject.ext.targetSdkVersion
-        versionCode = 3
-        versionName = betaVersion
+        versionCode = 75
+        versionName = candidateVersion
     }
     sourceSets {
         main.java.srcDir rootProject.file('shared/phone/main/java')
@@ -77,7 +77,7 @@ android {
                     applicationId = 'app.droppedneedle.mobile'
                     manifestPlaceholders.phoneComponents = applicationId
                     versionCode = playCode.get().toInteger()
-                    versionName = betaVersion
+                    versionName = candidateVersion
                 }
             }
         }
@@ -91,8 +91,8 @@ android {
                 dimension = 'installation'
                 applicationId = 'app.droppedneedle.mobile'
                 manifestPlaceholders.phoneComponents = applicationId
-                versionCode = 71
-                versionName = betaVersion
+                versionCode = 75
+                versionName = candidateVersion
             }
         }
     }
@@ -124,6 +124,7 @@ dependencies {
     implementation 'androidx.camera:camera-view:1.4.2'
     implementation 'com.google.zxing:core:3.5.3'
     implementation project(':core')
+    implementation 'com.google.android.gms:play-services-wearable:20.0.1'
     implementation 'androidx.browser:browser:1.10.0'
     implementation project(':playback')
     implementation 'androidx.core:core-ktx:1.17.0'

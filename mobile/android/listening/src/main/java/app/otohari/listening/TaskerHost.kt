@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.merge
 /** Implemented by the phone Application to bridge Tasker intents into PlaybackService. */
 interface TaskerHost {
     val taskerBridge: TaskerBridge
+    var taskerEnabled: Boolean
 }
 
 /**

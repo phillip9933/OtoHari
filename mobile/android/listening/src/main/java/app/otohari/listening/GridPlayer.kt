@@ -65,9 +65,15 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
     var position by remember(track) { mutableLongStateOf(player.currentPosition) }
     var length by remember(track) { mutableLongStateOf(library.duration) }
     var buffered by remember(track) { mutableLongStateOf(library.availablePosition) }
+    // Media3 state is not observable by Compose. Refresh even when the duration
+    // and playWhenReady stay unchanged while a stream starts or recovers.
+    var buffering by remember(player, track) { mutableStateOf(player.playbackState == androidx.media3.common.Player.STATE_BUFFERING) }
+    var failed by remember(player, track) { mutableStateOf(library.playbackFailed) }
     var seekable by remember(track) { mutableStateOf(false) }
     if (active || waveformActive) LaunchedEffect(player, track) {
         while (true) {
+            buffering = player.playbackState == androidx.media3.common.Player.STATE_BUFFERING
+            failed = library.playbackFailed
             buffered = library.availablePosition
             position = player.currentPosition
             length = library.duration
@@ -79,7 +85,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
     val toggleForGrid: @Composable (PlayerGrid, Int?) -> Unit = { activeGrid, glyph ->
         val (label, icon) = when {
             radio == RadioStatus.Finding -> language[InterfaceLabel.StopAutoplay] to Transport.Stop
-            library.playbackFailed && !reconnecting -> language[InterfaceLabel.Retry] to Transport.Retry
+            failed && !reconnecting -> language[InterfaceLabel.Retry] to Transport.Retry
             playing || reconnecting -> language[InterfaceLabel.Pause] to Transport.Pause
             else -> language[InterfaceLabel.Play] to Transport.Play
         }
@@ -140,7 +146,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                                 val icon = when {
                                     pause && finding -> Transport.Stop
                                     pause -> Transport.Pause
-                                    library.playbackFailed && !reconnecting -> Transport.Retry
+                                    failed && !reconnecting -> Transport.Retry
                                     else -> Transport.Play
                                 }
                                 val label = when (icon) {
@@ -204,8 +210,8 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                                 val count = library.queueCount(start, queue.size)
                                 val status = if (!television && tile.field == PlayerField.Artist) when {
                                     reconnecting -> "Reconnecting…"
-                                    library.playbackFailed -> if (account.offlineOnly) "Can’t play this track offline" else "Can’t stream this track"
-                                    playing && player.playbackState == androidx.media3.common.Player.STATE_BUFFERING -> language[InterfaceLabel.Buffering]
+                                    failed -> if (account.offlineOnly) "Can’t play this track offline" else "Can’t stream this track"
+                                    playing && buffering -> language[InterfaceLabel.Buffering]
                                     track.artist.isBlank() -> track.album
                                     else -> null
                                 } else null

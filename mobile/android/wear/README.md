@@ -17,15 +17,10 @@ cd mobile/android
 - **`listening` (`WearHost.kt` + `PlaybackService.kt`)**: Singleton `WearHost.bridge` attaches to `LibraryPlayer` + `DroppedNeedle.Session`, publishes sanitized snapshot JSON via `WearTransport`, and executes incoming `WearCommand` payloads (including `GuestDJMode.OfflineLocal` fallback when offline).
 - **`wear` (`WearMainActivity.kt`, `WearApp.kt`, screens)**: 3-page `HorizontalPager` (`Now Playing`, `Queue`, `Quick Mix`) using only cached Compose BOM / Material3 / Foundation dependencies already present in the workspace.
 
-## Wiring Google Play Services Wear DataLayer (`MessageClient` / `DataClient`)
+## Pairing and verification
 
-To connect physical Wear OS watches over Bluetooth/Cloud without changing the UI or `WearBridge` logic:
+The watch and phone must have matching application IDs and signing certificates. Pair the debug watch with the debug phone. Only use `-Potohari.wearDistribution=true` for a separately authorized build matching the Direct/Play phone identity.
 
-1. Add `com.google.android.gms:play-services-wearable` to a DataLayer adapter flavor or plugin module.
-2. **Phone side (`WearHost.setTransport(...)`)**:
-   - Implement `WearTransport.publishSnapshot(json)` using `DataClient.putDataItem(PutDataMapRequest.create(WearCodec.SNAPSHOT_PATH)...)` or `MessageClient.sendMessage(nodeId, WearCodec.SNAPSHOT_PATH, json.toByteArray())`.
-   - Implement `WearableListenerService.onMessageReceived` for `WearCodec.COMMAND_PATH` and forward `String(messageEvent.data)` to the listener registered via `WearTransport.setCommandListener(...)` (or directly `WearHost.bridge.dispatchJson(json)`).
-3. **Watch side (`WearClientRegistry.client`)**:
-   - On `WearableListenerService.onDataChanged` / `onMessageReceived` for `WearCodec.SNAPSHOT_PATH`, call `WearClientRegistry.client.onSnapshotJson(json)`.
-   - Wire `WearClientRegistry.defaultClient.setOutgoingCommandSender { json -> messageClient.sendMessage(phoneNodeId, WearCodec.COMMAND_PATH, json.toByteArray()) }`.
-4. Update `<meta-data android:name="com.google.android.wearable.standalone" android:value="true" />` in `AndroidManifest.xml` only if standalone watch streaming is added later.
+Open OtoHari on the phone and start playback. Open the watch app, check the current title, pause, resume, skip and select a queued song. Check that leaving the watch app clears the local snapshot and disconnecting the phone stops updates. Reconnect and verify that playback state refreshes without replaying commands.
+
+The watch uses live Wear Data Layer messages while visible. It requests a new snapshot every 15 seconds. The phone only replies to recently subscribed nodes. Leaving the phone session clears the snapshot. Standalone watch playback is outside this preview.

@@ -275,6 +275,7 @@ class WearBridge(
                 attached = null
                 lastSnapshot = WearPlaybackSnapshot.Empty
                 lastPublishedJson = null
+                transport.publishSnapshot(WearCodec.encodeSnapshot(WearPlaybackSnapshot.Empty))
             }
         }
     }

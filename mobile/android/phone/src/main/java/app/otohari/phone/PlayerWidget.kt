@@ -29,6 +29,9 @@ class PhoneApplication : Application(), WidgetHost, TaskerHost, app.otohari.play
         app.otohari.playback.SpeakerRoute = app.droppedneedle.mobile.PhoneSpeakers(this, local, client, media)
 
     override val controls = WidgetControls { PlayerWidget.render(this, it) }
+    override var taskerEnabled: Boolean
+        get() = TaskerApi.isEnabled(this)
+        set(value) = TaskerApi.setEnabled(this, value)
     override val taskerBridge = TaskerBridge(
         isEnabled = { TaskerApi.isEnabled(this) },
         emitEvent = { event, snapshot ->
@@ -41,6 +44,11 @@ class PhoneApplication : Application(), WidgetHost, TaskerHost, app.otohari.play
         super.onCreate()
         if (BuildConfig.PLAY_DISTRIBUTION) app.otohari.core.DroppedNeedle.restrictToLibraryMedia()
         controls.refresh()
+        // Play Services is optional for sideloaded phones.
+        if (com.google.android.gms.common.GoogleApiAvailability.getInstance()
+                .isGooglePlayServicesAvailable(this) == com.google.android.gms.common.ConnectionResult.SUCCESS) {
+            app.otohari.listening.WearHost.setTransport(PhoneWearLink(this))
+        }
     }
 }
 

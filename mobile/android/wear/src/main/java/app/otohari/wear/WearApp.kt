@@ -71,10 +71,8 @@ class LocalWearWatchClient(
     }
 
     override fun setConnected(connected: Boolean) {
-        val current = mutableState.value
-        mutableState.value = current.copy(
-            connection = if (connected) WearConnectionState.Connected else WearConnectionState.Disconnected,
-        )
+        mutableState.value = if (connected) mutableState.value.copy(connection = WearConnectionState.Connected)
+            else WearWatchUiState()
     }
 }
 

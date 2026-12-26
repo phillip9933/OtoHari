@@ -7,6 +7,8 @@ import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -272,6 +274,10 @@ internal fun AccountAccess(
                         }
                     }
                 }
+                val automation = context.applicationContext as? TaskerHost
+                if (services && !television && automation != null) item {
+                    AutomationSettings(automation)
+                }
                 if (services) item {
                     val manage: () -> Unit = {
                         if (television) showLink = true
@@ -342,6 +348,37 @@ internal fun AccountAccess(
             dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
             confirmButton = { TextButton(onClick = { confirm = null; load(target) }) { Text("Sign out device") } })
     }
+}
+
+@Composable
+internal fun AutomationSettings(host: TaskerHost) {
+    var enabled by remember(host) { mutableStateOf(host.taskerEnabled) }
+    var confirm by remember(host) { mutableStateOf(false) }
+    fun change(value: Boolean) {
+        host.taskerEnabled = value
+        enabled = host.taskerEnabled
+        confirm = false
+    }
+    AccountSectionCard {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(enabled, role = Role.Switch) { if (it) confirm = true else change(false) },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Tasker automation", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+            ListeningSwitch(enabled, null)
+        }
+        Text("Allow apps on this phone to control playback and receive song details.",
+            style = MaterialTheme.typography.bodyMedium, color = muted)
+    }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Allow automation on this phone?") },
+        text = { Text("Any app on this phone can send playback commands, change favorites and ratings, and receive your listening activity. Only enable this if you trust your installed apps.") },
+        confirmButton = { PrimaryButton(onClick = { change(true) }) { Text("Allow automation") } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
+    )
 }
 
 @Composable

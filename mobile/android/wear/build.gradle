@@ -7,7 +7,9 @@ android {
     compileSdk = rootProject.ext.compileSdkVersion
 
     defaultConfig {
-        applicationId = 'app.otohari.wear'
+        // Data Layer peers must use the same application ID and certificate.
+        applicationId = providers.gradleProperty('otohari.wearDistribution').getOrElse('false') == 'true' ?
+            'app.droppedneedle.mobile' : 'app.otohari.phone'
         minSdk = 26
         targetSdk = rootProject.ext.targetSdkVersion
         versionCode = 1
@@ -34,6 +36,7 @@ android {
 
 dependencies {
     implementation project(':core')
+    implementation 'com.google.android.gms:play-services-wearable:20.0.1'
     implementation 'androidx.core:core-ktx:1.17.0'
     implementation platform('androidx.compose:compose-bom:2025.12.01')
     implementation 'androidx.compose.material3:material3'

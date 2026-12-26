@@ -423,7 +423,7 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
                     Text(link.address, color = muted)
                     Text(language[InterfaceLabel.WaitingPlex], color = lime)
                 } else {
-                    Text(if (television) "On your phone, open OtoHari → Settings → General → Devices & services → Scan TV QR code. Or enter the code at" else language[InterfaceLabel.ConfirmBrowser],
+                    Text(if (television) "On your phone, open OtoHari → Settings → Account → Devices & services → Scan TV QR code. Or enter the code at" else language[InterfaceLabel.ConfirmBrowser],
                         color = muted)
                     Text(link.address, color = muted)
                     Text(link.code, color = lime, fontSize = 38.sp, fontWeight = FontWeight.Bold)
@@ -451,7 +451,7 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
                 val image = remember(setupQR) { setupQR?.let(::linkQR) }
                 if (emptyTV && listening && image != null) {
                     Image(image, "Set up with phone", Modifier.size(210.dp))
-                    Text("On the same network, open OtoHari on your phone, then Settings → General → Devices & services → Scan TV QR code.",
+                    Text("On the same network, open OtoHari on your phone, then Settings → Account → Devices & services → Scan TV QR code.",
                         color = muted, fontSize = 16.sp, lineHeight = 22.sp)
                 } else {
                     Text("Pair with your phone.\nOnly save sign-in on a trusted TV.", fontSize = 18.sp, color = muted, lineHeight = 26.sp)
