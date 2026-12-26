@@ -139,7 +139,6 @@ struct PlaybackSettings: View {
         case topic(SettingsTopic)
     }
     @State private var profileRevision = 0
-    @State private var activeCategory: SettingsCategory?
     @State private var navPath: [SettingsRoute] = []
     #endif
     @State private var access = false
@@ -179,8 +178,6 @@ struct PlaybackSettings: View {
 
     #if os(iOS)
     private func pushCategory(_ next: SettingsCategory) {
-        activeCategory = next
-        settingsTab = next == .storage ? .storage : .audio
         if !navPath.contains(.category(next)) {
             navPath.append(.category(next))
         }
@@ -190,8 +187,6 @@ struct PlaybackSettings: View {
         if let last = navPath.last, case .category = last {
             navPath.removeLast()
         }
-        activeCategory = nil
-        settingsTab = .audio
     }
 
     private func popTopic() {
@@ -234,9 +229,16 @@ struct PlaybackSettings: View {
         }
     }
 
+    // The directory remains visible underneath an interactive pop. Only the
+    // pushed route renders a category, and both views share the same pop policy
+    // because SwiftUI can refresh either one while the sheet is open.
+    private var canSwipeBack: Bool {
+        !navPath.isEmpty && !confirm && !profile && !access && !listening
+    }
+
     private var directory: some View {
         PhoneSettingsDirectory(session: session, player: player, query: $query, tab: $settingsTab,
-            category: $activeCategory, profileRevision: profileRevision,
+            profileRevision: profileRevision,
             offline: prefs.offlineOnly || session.offlineOnly,
             matches: topics(query), back: back, navigate: navigate, layoutEditor: layoutEditor,
             downloadOptions: downloadOptions, signOut: { confirm = true }, open: select,
@@ -250,7 +252,7 @@ struct PlaybackSettings: View {
                 .padding(.top, 12)
                 .background(settingsColors.canvas.ignoresSafeArea())
                 .toolbar(.hidden, for: .navigationBar)
-                .interactivePop(enabled: false)
+                .interactivePop(enabled: canSwipeBack)
                 .navigationDestination(for: SettingsRoute.self) { route in
                     Group {
                         switch route {
@@ -260,7 +262,6 @@ struct PlaybackSettings: View {
                                 player: player,
                                 query: $query,
                                 tab: $settingsTab,
-                                category: $activeCategory,
                                 profileRevision: profileRevision,
                                 offline: prefs.offlineOnly || session.offlineOnly,
                                 matches: topics(query),
@@ -281,19 +282,18 @@ struct PlaybackSettings: View {
                     .padding(.top, 12)
                     .background(settingsColors.canvas.ignoresSafeArea())
                     .toolbar(.hidden, for: .navigationBar)
-                    .interactivePop(enabled: !confirm && !profile && !access && !listening)
+                    .interactivePop(enabled: canSwipeBack)
                 }
         }
         .background(settingsColors.canvas.ignoresSafeArea())
         .onAppear {
             let valid = selected.flatMap { topics("").contains($0) ? $0 : nil }
             if let valid {
-                if navPath != [.topic(valid)] {
+                if navPath.last != .topic(valid) {
                     var t = Transaction(); t.disablesAnimations = true
                     withTransaction(t) { navPath = [.topic(valid)] }
                 }
             } else if settingsTab == .storage && navPath.isEmpty {
-                activeCategory = .storage
                 var t = Transaction(); t.disablesAnimations = true
                 withTransaction(t) { navPath = [.category(.storage)] }
             }
@@ -317,10 +317,8 @@ struct PlaybackSettings: View {
                 if case .category(let c) = route { return c }
                 return nil
             }.last
-            if activeCategory != currentCategory {
-                activeCategory = currentCategory
-                settingsTab = currentCategory == .storage ? .storage : .audio
-            }
+            let tab: SettingsTab = currentCategory == .storage ? .storage : .audio
+            if settingsTab != tab { settingsTab = tab }
         }
         .modalDialog(signOutPrompt, isPresented: $confirm) {
             Button(language[.signOut], role: .destructive, action: signOut)

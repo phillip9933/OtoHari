@@ -143,6 +143,18 @@ final class ListeningJourney: XCTestCase {
         XCTAssertGreaterThan(Int(values[990]) - Int(values[32]), 50, "Missing menu icon")
     }
 
+    private func swipeBackInSettings(from previous: String, to destination: String) throws {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.72))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.72))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        // Wait for the pop to finish, not just the underlying view to appear.
+        let closed = expectation(for: NSPredicate { [self] _, _ in
+            !button(previous).exists && button(destination).isHittable
+        }, evaluatedWith: app)
+        wait(for: [closed], timeout: 8)
+        try requireVisible(button(destination), "edge back to " + destination)
+    }
+
     private func checkIconColors() throws {
         try tap("Appearance")
         try tap("Themes")
@@ -158,26 +170,31 @@ final class ListeningJourney: XCTestCase {
             let selected = expectation(for: NSPredicate { [self] _, _ in button(color).isSelected }, evaluatedWith: app)
             wait(for: [selected], timeout: 5)
             // Leave from the edge and re-open. Read the platform selection in a fresh view.
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: color == "Ocean" ? 0.01 : 0.22, dy: 0.55))
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.78, dy: 0.63))
-            start.press(forDuration: 0.05, thenDragTo: end)
-            try requireVisible(button("Home layout"), "edge back to Settings")
-            // The previous screen can still be visible in the swipe preview.
-            let closed = expectation(for: NSPredicate { [self] _, _ in
-                !button(color).exists && button("Themes").isHittable
-            }, evaluatedWith: app)
-            wait(for: [closed], timeout: 8)
+            try swipeBackInSettings(from: color, to: "Themes")
             try tap("Themes")
             try requireVisible(button(color), "restored icon")
             XCTAssertTrue(button(color).isSelected)
         }
         try tap("Default")
         try tap("Settings")
+        try tap("Settings")
+    }
+
+    private func openLowerSettingsCard(_ title: String) throws {
+        let card = button(title)
+        for _ in 0..<3 {
+            if card.waitForExistence(timeout: 1) && card.isHittable { break }
+            app.swipeUp()
+        }
+        try tap(title)
     }
 
     private func checkPhoneSettings() throws {
         try tap("Settings")
-        try tap("Appearance")
+        try tap("Layouts")
+        try requireVisible(button("Home layout"), "Layouts category")
+        try swipeBackInSettings(from: "Home layout", to: "Layouts")
+        try tap("Layouts")
         try tap("Home layout")
         try requireVisible(button("Save layout"), "Home layout actions")
         let picker = button("Category")
@@ -196,10 +213,14 @@ final class ListeningJourney: XCTestCase {
         XCTAssertTrue(button("Save layout").isHittable)
         XCTAssertTrue(button("Cancel").isHittable)
         try tap("Cancel")
+        try tap("Settings")
+        try tap("Appearance")
         try tap("Themes")
         try tap("Show theme previews")
         try tap("Show theme menu")
         try tap("Settings")
+        try tap("Settings")
+        try tap("Layouts")
         try tap("Now Playing layout")
         try requireVisible(button("Add item"), "phone editor opens directly")
         #if OTOHARI_LOOPBACK_TEST && targetEnvironment(simulator)
@@ -246,7 +267,8 @@ final class ListeningJourney: XCTestCase {
         try tap("Now Playing layout")
         try requireVisible(button("Clock"), "clock persisted on reopening the layout")
         try tap("Exit")
-        try tap("Audio")
+        try tap("Settings")
+        try tap("Playback")
         try tap("Streaming quality")
         let cellularBuffer = app.switches["Buffer full songs on cellular"].firstMatch
         try requireVisible(cellularBuffer, "cellular buffering preference")
@@ -261,13 +283,16 @@ final class ListeningJourney: XCTestCase {
         try tap("Check conversion again")
         try requireVisible(app.staticTexts["DN can convert streams for both profiles."], "conversion recheck")
         try tap("Settings")
-        try tap("General")
+        try tap("Settings")
+        try openLowerSettingsCard("App")
         try tap("Troubleshooting")
         try requireVisible(button("Review report"), "diagnostics consent")
         XCTAssertFalse(button("Save file").exists)
         try tap("Review report")
         try requireVisible(button("Save file"), "reviewed report")
         try tap("Close")
+        try tap("Settings")
+        try openLowerSettingsCard("Server administration")
         try tap("Server diagnostics")
         try requireVisible(button("Refresh statistics"), "server diagnostics")
         try requireVisible(app.staticTexts["Audio"], "administrator work queues")
@@ -289,11 +314,15 @@ final class ListeningJourney: XCTestCase {
         try tap("Move Official down")
         try tap("Close")
         try tap("Discard")
+        try tap("Settings")
+        try openLowerSettingsCard("App")
         try tap("Library statistics")
         let trackTotal = app.descendants(matching: .any).matching(
             NSPredicate(format: "label BEGINSWITH %@", "Playable tracks")).firstMatch
         try requireVisible(trackTotal, "library statistics from DN")
         try tap("Close")
+        try tap("Settings")
+        try openLowerSettingsCard("Account")
         try tap("Devices & services")
         try requireVisible(button("Scan TV QR code"), "TV scanner")
         try tap("Enter code in browser")
@@ -312,8 +341,9 @@ final class ListeningJourney: XCTestCase {
         try requireVisible(app.staticTexts["Refreshing your personal mix in the background."], "refresh result")
         try tap("Cancel")
         #else
-        try tap("Settings")
+        try tap("Exit")
         #endif
+        try tap("Settings")
         try tap("Back")
     }
 
