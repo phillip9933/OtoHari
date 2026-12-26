@@ -130,7 +130,13 @@ class RemoteJourneyTest {
         directory.mkdirs()
         // These fixtures supply every cover. A settled Compose frame can still
         // show placeholders while the background decoder is processing the bitmaps.
-        if (name in setOf("artists", "albums", "tracks", "filters", "discover", "search-results", "playlists", "playlist", "playlist-smart")) {
+        if (name == "playlist" || name == "playlist-smart") {
+            // Both fixtures share one album across their rows. QueueCover uses an icon
+            // placeholder, so wait for the decoded image instead of looking for ♫.
+            ui.waitUntil(5_000) {
+                ui.onAllNodesWithTag("queue-cover", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            }
+        } else if (name in setOf("artists", "albums", "tracks", "filters", "discover", "search-results", "playlists")) {
             ui.waitUntil(5_000) {
                 ui.onAllNodes(hasText("♫"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
             }
@@ -3488,15 +3494,33 @@ class RemoteJourneyTest {
             ui.waitUntilExactlyOneExists(hasText("The Slow Hours"), 5000)
             capture("artists")
             ui.onNodeWithText("The Slow Hours").performClick()
-            ui.waitUntilExactlyOneExists(hasText("Northbound"), 5000)
-            ui.waitUntilExactlyOneExists(hasText("Signals"), 5000)
-            ui.waitUntilExactlyOneExists(hasText("contemporary jazz", substring = true), 5000)
+            // The same album title appears on its tile and in every spotlight song.
+            val albumTile = hasText("Signals") and hasText("The Slow Hours") and hasClickAction()
+            val topSong = hasText("Northbound") and hasText("Signals") and hasClickAction()
+            ui.waitUntilExactlyOneExists(albumTile, 5000)
+            ui.waitUntilExactlyOneExists(topSong, 5000)
+            ui.onNode(albumTile).assertIsDisplayed()
             ui.onNodeWithText("Play").assertIsDisplayed()
             ui.onNodeWithText("Shuffle").assertIsDisplayed()
             capture("artist")
-            ui.onNodeWithText("Rated").performClick().assertIsSelected()
-            ui.onNodeWithText("Favorites").performClick().assertIsSelected()
-            ui.onNodeWithText("contemporary jazz", substring = true).performClick()
+            ui.onNodeWithContentDescription("More artist options").performClick()
+            ui.onNodeWithText("Browse music").assertIsDisplayed()
+            ui.onNodeWithText("Playback & downloads").assertIsDisplayed()
+            ui.onNodeWithText("Artist info & tools").assertIsDisplayed()
+            capture("artist-actions")
+            ui.onNodeWithContentDescription("Close").performClick()
+            ui.onNodeWithText("Top Songs").assertIsSelected()
+            ui.onNode(topSong).performScrollTo().assertIsDisplayed()
+            ui.onNodeWithText("More for Northbound").assertIsDisplayed()
+            capture("artist-top-songs")
+            for (label in listOf("My Rated", "My Favorites")) {
+                ui.onNodeWithText(label).performScrollTo().performClick()
+                ui.waitUntilExactlyOneExists(hasText(label) and isSelected(), 5000)
+            }
+            val biography = hasText("contemporary jazz", substring = true)
+            ui.waitUntilExactlyOneExists(biography, 5000)
+            ui.onNode(biography).performScrollTo().performClick()
+            ui.onNode(biography and hasAnyAncestor(isDialog())).assertIsDisplayed()
             ui.onNodeWithText("Close").performClick()
             server.artistCapture = emptyMap()
         }
