@@ -394,7 +394,7 @@ internal fun TelevisionPlayer(
                 track = track,
                 selected = mode,
                 modifier = Modifier.fillMaxSize().alpha(0.38f),
-                active = true
+                active = true, interactive = false
             )
             Box(
                 Modifier.fillMaxSize().background(

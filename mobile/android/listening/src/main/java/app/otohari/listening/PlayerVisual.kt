@@ -4,11 +4,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -27,7 +28,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -42,192 +44,47 @@ import app.otohari.playback.LibraryPlayer
 import kotlinx.coroutines.delay
 import kotlin.math.*
 
-private enum class VisualGroup(val title: String, val modes: List<Visualizer>) {
-    Artwork("Artwork & Media", listOf(
-        Visualizer.None, Visualizer.Walnut, Visualizer.Studio, Visualizer.Ivory,
-        Visualizer.Tape, Visualizer.Portable, Visualizer.Deck,
-        Visualizer.ClearCD, Visualizer.PortableCD
-    )),
-    Vibes("Vibes · 3D & MilkDrop", listOf(
-        Visualizer.Stargate3D, Visualizer.NebulaWarp, Visualizer.FrequencyPeaks,
-        Visualizer.SilkPhase, Visualizer.CoronaHalo, Visualizer.Kaleidoscope,
-        Visualizer.GalaxyDrift, Visualizer.Spectrogram, Visualizer.LaserGrid,
-        Visualizer.FloatingDiscs3D, Visualizer.EmberFlow, Visualizer.PrismBloom
-    )),
-    Retro("Retro / Winamp-Inspired", listOf(
-        Visualizer.WinampBars, Visualizer.PhosphorScope
-    )),
-    Modern("Modern Reactive", listOf(
-        Visualizer.PlasmaFlow, Visualizer.AmbientHalo
-    ))
-}
-
-private fun Visualizer.tagline(): String = when (this) {
-    Visualizer.None -> "Cover art or active player layout"
-    Visualizer.Walnut -> "Warm wood plinth and vinyl platter"
-    Visualizer.Studio -> "Dark slate deck with precision arm"
-    Visualizer.Ivory -> "Cream turntable finish"
-    Visualizer.Tape -> "Classic cassette deck with reels"
-    Visualizer.Portable -> "Compact pocket cassette window"
-    Visualizer.Deck -> "Brushed silver tape transport"
-    Visualizer.ClearCD -> "Transparent lid over spinning disc"
-    Visualizer.PortableCD -> "Circular portable disc player"
-    Visualizer.Stargate3D -> "Receding 3D perspective portal rings"
-    Visualizer.NebulaWarp -> "Swirling spiral curl vortex & stardust"
-    Visualizer.FrequencyPeaks -> "Scrolling 3D ridge frequency topography"
-    Visualizer.SilkPhase -> "Harmonic Lissajous phase silk ribbons"
-    Visualizer.CoronaHalo -> "Radiant solar corona flares & eclipse core"
-    Visualizer.Kaleidoscope -> "8-fold mirrored crystalline mandala"
-    Visualizer.GalaxyDrift -> "Tilted 3-arm spiral galaxy & starfield"
-    Visualizer.Spectrogram -> "Scrolling waterfall heatmap & live trace"
-    Visualizer.LaserGrid -> "Perspective synthwave horizon & bass sun"
-    Visualizer.FloatingDiscs3D -> "Depth-sorted 3D harmonic discs & orbital drift"
-    Visualizer.EmberFlow -> "Luminous laminar flame ribbons & glowing embers"
-    Visualizer.PrismBloom -> "Faceted crystal refraction & chromatic beams"
-    Visualizer.WinampBars -> "Segmented LED bars with peak caps"
-    Visualizer.PhosphorScope -> "Glowing CRT trace with trails"
-    Visualizer.Stereo -> "Dual-channel L/R level meters"
-    Visualizer.Spectrum -> "Live multi-band frequency bars"
-    Visualizer.Mirror -> "Symmetric dual-direction bars"
-    Visualizer.History -> "Scrolling stereo level trace"
-    Visualizer.PlasmaFlow -> "Swirling bass/treble color ribbons"
-    Visualizer.AmbientHalo -> "Breathing concentric accent rings"
-    Visualizer.Radial -> "360° circular frequency ring"
-    Visualizer.Aurora -> "Layered spectral curtain waves"
-    Visualizer.Prism -> "Polygonal harmonic geometry"
-}
-
 @Composable
-internal fun VisualChoices(player: LibraryPlayer, phoneMenu: Boolean = false,
-                           fullVisual: ((Visualizer) -> Unit)? = null, open: (() -> Unit)? = null) {
+internal fun VisualChoices(
+    player: LibraryPlayer, phoneMenu: Boolean = false,
+    fullVisual: ((Visualizer) -> Unit)? = null,
+    open: (() -> Unit)? = null
+) {
     val language = LocalLanguage.current.active
     val mode by player.preferences.visualizer.collectAsState()
-    val spinCD by player.preferences.spinCD.collectAsState()
-    val speed by player.preferences.recordSpeed.collectAsState()
-    val visualPalette by player.preferences.visualPalette.collectAsState()
-    val visualSpeed by player.preferences.visualSpeed.collectAsState()
-    var speeds by remember { mutableStateOf(false) }
     var selecting by remember { mutableStateOf(false) }
-    MenuAction(!phoneMenu, R.drawable.oh_chart_no_axes_combined,
-        if (open == null) "Visuals" else language[InterfaceLabel.PlaybackVisual], fullVisual == null && mode != Visualizer.None) { selecting = true }
-    if (speeds) RecordSpeedPickerDialog(
-        language = language,
-        current = speed,
-        onSelect = { option ->
-            player.preferences.setRecordSpeed(option)
-            speeds = false
-            selecting = false
-            open?.invoke()
-        },
-        onBack = { speeds = false }
-    ) else if (selecting) VisualizerPickerDialog(
-        language = language,
-        mode = mode,
-        fullVisual = fullVisual,
-        spinCD = spinCD,
-        speed = speed,
-        visualPalette = visualPalette,
-        visualSpeed = visualSpeed,
-        onToggleSpin = { player.preferences.setSpinCD(!spinCD) },
-        onOpenSpeed = { speeds = true },
-        onSelectPalette = player.preferences::setVisualPalette,
-        onSelectSpeed = player.preferences::setVisualSpeed,
-        onSelect = { style ->
-            if (fullVisual != null) {
-                player.preferences.rememberSignal(style)
-                fullVisual(style)
-            } else {
-                player.preferences.setVisualizer(style)
-            }
-            selecting = false
-            open?.invoke()
-        },
-        onClose = { selecting = false }
+    if (phoneMenu) {
+        val value = if (fullVisual == null) mode.label(language) else language[InterfaceLabel.FullScreen]
+        PlayerVisualizerRow(value) { selecting = true }
+    } else MenuAction(true, R.drawable.oh_chart_no_axes_combined,
+        if (open == null) "Visuals" else language[InterfaceLabel.PlaybackVisual],
+        fullVisual == null && mode.audioReactive) { selecting = true }
+    if (selecting) VisualizerPickerDialog(
+        player, if (fullVisual == null) mode else Visualizer.None, fullVisual,
+        onClose = { selecting = false }, onSelected = { open?.invoke() }
     )
 }
 
-@Composable
-private fun RecordSpeedPickerDialog(
-    language: AppLanguage,
-    current: RecordSpeed,
-    onSelect: (RecordSpeed) -> Unit,
-    onBack: () -> Unit
-) {
-    val scroll = rememberLazyListState(
-        initialFirstVisibleItemIndex = (RecordSpeed.choices.indexOf(current) - 2).coerceAtLeast(0)
-    )
-    Dialog(onDismissRequest = onBack, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(
-            Modifier.safeDrawingPadding().padding(14.dp).widthIn(max = 420.dp).heightIn(max = 520.dp).fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            color = panel,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SubpageHeader(
-                    title = language[InterfaceLabel.VisualSpeed],
-                    backLabel = language[InterfaceLabel.Back],
-                    back = onBack,
-                    eyebrow = language[InterfaceLabel.PlaybackVisual]
-                )
-                LazyColumn(
-                    Modifier.weight(1f, fill = false).heightIn(max = 360.dp),
-                    state = scroll,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(RecordSpeed.choices.size) { i ->
-                        val option = RecordSpeed.choices[i]
-                        val active = option == current
-                        Surface(
-                            onClick = { onSelect(option) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (active) actionFill else phoneRaised,
-                            border = BorderStroke(
-                                1.dp,
-                                if (active) actionFill else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                            ),
-                            modifier = Modifier.fillMaxWidth().semantics { selected = active }
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Text(
-                                    option.title,
-                                    Modifier.weight(1f),
-                                    color = if (active) actionInk else lettering,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                                )
-                                if (active) Icon(painterResource(R.drawable.oh_check), null, Modifier.size(18.dp), tint = actionInk)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
+// Artwork finishes belong to the layout editor. Every way into the live picker
+// uses the same list as the next-style shortcut, including full-screen playback.
 @Composable
 private fun VisualizerPickerDialog(
-    language: AppLanguage,
-    mode: Visualizer,
-    fullVisual: ((Visualizer) -> Unit)?,
-    spinCD: Boolean,
-    speed: RecordSpeed,
-    visualPalette: VisualPalette,
-    visualSpeed: VisualSpeed,
-    onToggleSpin: () -> Unit,
-    onOpenSpeed: () -> Unit,
-    onSelectPalette: (VisualPalette) -> Unit,
-    onSelectSpeed: (VisualSpeed) -> Unit,
-    onSelect: (Visualizer) -> Unit,
-    onClose: () -> Unit
+    player: LibraryPlayer, mode: Visualizer, fullVisual: ((Visualizer) -> Unit)?,
+    onClose: () -> Unit, onSelected: () -> Unit = {}
 ) {
-    val groups = if (fullVisual != null) listOf(VisualGroup.Vibes, VisualGroup.Retro, VisualGroup.Modern) else VisualGroup.entries
-    val accent = lime
-    val showCustomizeAtTop = fullVisual != null || mode.audioReactive
+    val language = LocalLanguage.current.active
+    val palette by player.preferences.visualPalette.collectAsState()
+    val speed by player.preferences.visualSpeed.collectAsState()
+    var customize by remember { mutableStateOf(false) }
+    fun choose(style: Visualizer) {
+        if (fullVisual == null) player.preferences.setVisualizer(style)
+        else {
+            player.preferences.rememberSignal(style)
+            fullVisual(style)
+        }
+        onClose()
+        onSelected()
+    }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             Modifier.safeDrawingPadding().padding(14.dp).widthIn(max = 560.dp).heightIn(max = 760.dp).fillMaxWidth(),
@@ -236,109 +93,37 @@ private fun VisualizerPickerDialog(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            language[InterfaceLabel.PlaybackVisual],
-                            color = lettering,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        val note = when {
-                            fullVisual != null -> language[InterfaceLabel.VisualFull]
-                            mode != Visualizer.None -> language[InterfaceLabel.VisualReplace]
-                            else -> "Choose a deck finish or live audio visualizer"
-                        }
-                        Text(note, color = muted, style = MaterialTheme.typography.bodySmall)
-                    }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(language[InterfaceLabel.PlaybackVisual], Modifier.weight(1f), color = lettering,
+                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     SubpageCircleButton(language[InterfaceLabel.Close], R.drawable.oh_x, click = onClose)
                 }
-
-                if (fullVisual == null && (mode.disc || mode.turntable)) {
-                    Surface(
-                        Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        color = phoneRaised,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
-                    ) {
-                        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (mode.disc) {
-                                Row(
-                                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Switch, onClick = onToggleSpin),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(painterResource(R.drawable.oh_disc_3), null, Modifier.size(20.dp), tint = lime)
-                                    Text(language[InterfaceLabel.VisualSpin], Modifier.weight(1f), color = lettering, fontWeight = FontWeight.Medium)
-                                    ListeningSwitch(checked = spinCD, onCheckedChange = { onToggleSpin() })
-                                }
-                            }
-                            if (mode.turntable) {
-                                Row(
-                                    Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onOpenSpeed),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(painterResource(R.drawable.oh_gauge), null, Modifier.size(20.dp), tint = lime)
-                                    Text(language[InterfaceLabel.VisualSpeed], Modifier.weight(1f), color = lettering, fontWeight = FontWeight.Medium)
-                                    Text(speed.title, color = lime, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                                    Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(18.dp), tint = muted)
-                                }
-                            }
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (fullVisual == null && mode.audioReactive) {
+                        SecondaryButton({ choose(Visualizer.None) }, Modifier.fillMaxWidth()) {
+                            Text(language[InterfaceLabel.VisualNone])
                         }
+                    } else if (mode == Visualizer.None) {
+                        Text(language[if (fullVisual != null) InterfaceLabel.VisualFull else InterfaceLabel.VisualReplace],
+                            color = muted, style = MaterialTheme.typography.bodySmall)
                     }
-                }
-
-                Column(
-                    Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    if (showCustomizeAtTop) {
-                        PaletteAndSpeedCard(
-                            palette = visualPalette,
-                            speed = visualSpeed,
-                            onSelectPalette = onSelectPalette,
-                            onSelectSpeed = onSelectSpeed
-                        )
+                    SecondaryButton({ customize = !customize }, Modifier.fillMaxWidth()) {
+                        Text(language[InterfaceLabel.VisualOptions], Modifier.weight(1f))
+                        Icon(painterResource(R.drawable.oh_chevron_down), null,
+                            Modifier.size(20.dp).rotate(if (customize) 180f else 0f))
                     }
-                    for (group in groups) {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(
-                                group.title.uppercase(),
-                                color = muted,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = 0.8.sp
-                            )
-                            for (pair in group.modes.chunked(2)) {
-                                Row(
-                                    Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    for (style in pair) {
-                                        val isSelected = fullVisual == null && mode.upgraded == style
-                                        VisualPreviewCard(
-                                            style = style,
-                                            title = style.label(language),
-                                            tagline = style.tagline(),
-                                            selected = isSelected,
-                                            accent = accent,
-                                            palette = visualPalette,
-                                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                                            onClick = { onSelect(style) }
-                                        )
-                                    }
-                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                                }
+                    if (customize) PaletteAndSpeedCard(palette, speed, player.preferences::setVisualPalette,
+                        player.preferences::setVisualSpeed)
+                    val columns = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.3f) 1 else 2
+                    for (pair in Visualizer.activeSignals.chunked(columns)) {
+                        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            for (style in pair) {
+                                VisualPreviewCard(style, style.label(language), mode == style, lime, palette,
+                                    Modifier.weight(1f).fillMaxHeight()) { choose(style) }
                             }
-                        }
-                        if (!showCustomizeAtTop && group == VisualGroup.Vibes) {
-                            PaletteAndSpeedCard(
-                                palette = visualPalette,
-                                speed = visualSpeed,
-                                onSelectPalette = onSelectPalette,
-                                onSelectSpeed = onSelectSpeed
-                            )
+                            if (pair.size < columns) Spacer(Modifier.weight(1f))
                         }
                     }
                 }
@@ -363,14 +148,9 @@ private fun PaletteAndSpeedCard(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text(
-            "Palette & Speed",
-            color = lime,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold
-        )
+        val language = LocalLanguage.current.active
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Palette", color = muted, style = MaterialTheme.typography.labelSmall)
+            Text(language[InterfaceLabel.VisualPaletteName], color = muted, style = MaterialTheme.typography.labelSmall)
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -405,7 +185,7 @@ private fun PaletteAndSpeedCard(
             }
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Motion speed", color = muted, style = MaterialTheme.typography.labelSmall)
+            Text(language[InterfaceLabel.VisualMotionSpeed], color = muted, style = MaterialTheme.typography.labelSmall)
             Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -434,7 +214,6 @@ private fun PaletteAndSpeedCard(
 private fun VisualPreviewCard(
     style: Visualizer,
     title: String,
-    tagline: String,
     selected: Boolean,
     accent: Color,
     palette: VisualPalette,
@@ -463,25 +242,8 @@ private fun VisualPreviewCard(
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    title,
-                    color = if (selected) accent else lettering,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    tagline,
-                    color = muted,
-                    style = MaterialTheme.typography.bodySmall,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(title, color = if (selected) accent else lettering,
+                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -501,52 +263,9 @@ private fun VisualPreviewSwatch(mode: Visualizer, accent: Color, palette: Visual
         val h = size.height
         val cy = h * 0.5f
         when (mode) {
-            Visualizer.None -> {
-                drawRect(Brush.linearGradient(listOf(Color(0xff1b2530), Color(0xff10161e))))
-                drawRoundRect(
-                    Brush.linearGradient(listOf(accent.copy(alpha = 0.7f), Color(0xff5ecaff).copy(alpha = 0.55f))),
-                    Offset(w * 0.28f, h * 0.16f),
-                    Size(w * 0.44f, h * 0.68f),
-                    CornerRadius(6f)
-                )
-                drawCircle(Color.White.copy(alpha = 0.85f), h * 0.1f, Offset(w * 0.5f, cy))
-            }
-            Visualizer.Walnut, Visualizer.Studio, Visualizer.Ivory -> {
-                val deck = when (mode) {
-                    Visualizer.Walnut -> listOf(Color(0xff8e5836), Color(0xff4c2717))
-                    Visualizer.Ivory -> listOf(Color(0xffefe4ce), Color(0xffbfb39c))
-                    else -> listOf(Color(0xff303744), Color(0xff141820))
-                }
-                drawRect(Brush.linearGradient(deck))
-                val cx = w * 0.44f
-                drawCircle(Color(0xff141519), h * 0.38f, Offset(cx, cy))
-                drawCircle(Color(0xff363942), h * 0.27f, Offset(cx, cy), style = Stroke(1.5f))
-                drawCircle(accent, h * 0.14f, Offset(cx, cy))
-                drawCircle(Color(0xff141519), 2.5f, Offset(cx, cy))
-                drawLine(Color(0xffcfd4db), Offset(w * 0.82f, h * 0.2f), Offset(w * 0.68f, h * 0.74f), 3f, StrokeCap.Round)
-            }
-            Visualizer.Tape, Visualizer.Portable, Visualizer.Deck -> {
-                val shell = when (mode) {
-                    Visualizer.Portable -> Color(0xff2c3d4f)
-                    Visualizer.Deck -> Color(0xffadb7c2)
-                    else -> Color(0xff2b2927)
-                }
-                drawRect(Color(0xff101318))
-                drawRoundRect(shell, Offset(w * 0.12f, h * 0.14f), Size(w * 0.76f, h * 0.72f), CornerRadius(8f))
-                drawRoundRect(Color(0xff111317), Offset(w * 0.22f, h * 0.32f), Size(w * 0.56f, h * 0.36f), CornerRadius(4f))
-                drawCircle(Color(0xffd8dde6), h * 0.11f, Offset(w * 0.35f, cy))
-                drawCircle(Color(0xffd8dde6), h * 0.11f, Offset(w * 0.65f, cy))
-            }
-            Visualizer.ClearCD, Visualizer.PortableCD -> {
-                drawRect(if (mode == Visualizer.ClearCD) Color(0xff161b24) else Color(0xff222a36))
-                drawCircle(
-                    Brush.sweepGradient(listOf(Color(0xff7dd3fc), Color(0xfff472b6), Color(0xffa7f3d0), Color(0xff7dd3fc)), Offset(w * 0.5f, cy)),
-                    h * 0.39f,
-                    Offset(w * 0.5f, cy)
-                )
-                drawCircle(Color(0xff161b24), h * 0.12f, Offset(w * 0.5f, cy))
-                drawCircle(Color.White.copy(alpha = 0.6f), h * 0.16f, Offset(w * 0.5f, cy), style = Stroke(1.5f))
-            }
+            Visualizer.None, Visualizer.Walnut, Visualizer.Studio, Visualizer.Ivory,
+            Visualizer.Tape, Visualizer.Portable, Visualizer.Deck,
+            Visualizer.ClearCD, Visualizer.PortableCD -> return@Canvas
             Visualizer.WinampBars -> {
                 drawRect(Color(0xff070b15))
                 val heights = floatArrayOf(0.45f, 0.78f, 0.92f, 0.64f, 0.85f, 0.52f, 0.74f, 0.40f, 0.62f, 0.32f)
@@ -748,12 +467,12 @@ internal fun FullVisual(account: DroppedNeedle.Session, library: LibraryPlayer, 
                         change: (Visualizer) -> Unit, close: () -> Unit) {
     androidx.activity.compose.BackHandler(onBack = close)
     val language = LocalLanguage.current.active
-    val activeMode = mode.upgraded
+    val activeMode = mode.signal(library.preferences.lastSignal)
     Column(Modifier.fillMaxSize().safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.weight(1f, fill = false), contentAlignment = Alignment.Center) {
-                PlayerVisual(account, library, track, activeMode, Modifier.aspectRatio(1f), active)
+                PlayerVisual(account, library, track, activeMode, Modifier.aspectRatio(1f), active, fullVisual = change)
             }
             Text(track.title, Modifier.padding(top = 12.dp), color = lettering, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, fontSize = 20.sp,
@@ -764,7 +483,7 @@ internal fun FullVisual(account: DroppedNeedle.Session, library: LibraryPlayer, 
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             EntryKey(language[InterfaceLabel.Close], television, click = close)
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                LabeledKey(activeMode.label(language) + "  ›", language[InterfaceLabel.VisualNext] + " · " + activeMode.label(language), false) { change(activeMode.nextSignal) }
+                LabeledKey(language[InterfaceLabel.VisualNext], language[InterfaceLabel.VisualNext] + " · " + activeMode.label(language), false) { change(activeMode.nextSignal) }
             }
             TransportKey(if (playing) language[InterfaceLabel.Pause] else language[InterfaceLabel.Play],
                 if (playing) Transport.Pause else Transport.Play, click = library::toggle)
@@ -782,7 +501,8 @@ private val Visualizer.usesLiveCanvas get() = when (upgraded) {
 
 @Composable
 internal fun PlayerVisual(account: DroppedNeedle.Session, player: LibraryPlayer, track: Track, selected: Visualizer,
-                          modifier: Modifier, active: Boolean, interactive: Boolean = true, artwork: PlayerTile? = null) {
+                          modifier: Modifier, active: Boolean, interactive: Boolean = true, artwork: PlayerTile? = null,
+                          fullVisual: ((Visualizer) -> Unit)? = null) {
     val language = LocalLanguage.current.active
     val layout = if (selected == Visualizer.None) artwork?.artwork else null
     val mode = (layout?.mode(artwork?.playerFinish) ?: selected).upgraded
@@ -794,8 +514,23 @@ internal fun PlayerVisual(account: DroppedNeedle.Session, player: LibraryPlayer,
         MechanicalArtwork(account, player, track, mode, modifier, interactive, layout)
         return
     }
+    val surface = if (interactive && !LocalTelevision.current) {
+        var selecting by remember(player, mode) { mutableStateOf(false) }
+        if (selecting) VisualizerPickerDialog(player, mode, fullVisual, onClose = { selecting = false })
+        // Observe the hold without taking the initial touch from track or queue swipes.
+        modifier.pointerInput(mode, track.id) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val held = awaitLongPressOrCancellation(down.id) ?: return@awaitEachGesture
+                held.consume()
+                selecting = true
+            }
+        }.semantics {
+            onLongClick(language[InterfaceLabel.PlaybackVisual]) { selecting = true; true }
+        }
+    } else modifier
     if (mode.usesLiveCanvas) {
-        LiveCanvasVisualizer(account, player, track, mode, modifier, language)
+        LiveCanvasVisualizer(account, player, track, mode, surface, language)
         return
     }
     val paths = remember(mode, track) { mutableStateOf(emptyList<LightPath>()) }
@@ -847,7 +582,7 @@ internal fun PlayerVisual(account: DroppedNeedle.Session, player: LibraryPlayer,
             Brush.horizontalGradient(colors, 65f, 935f)
         }
     }
-    Box(modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xff070b15))
+    Box(surface.clip(RoundedCornerShape(16.dp)).background(Color(0xff070b15))
         .semantics { contentDescription = mode.label(language) }, contentAlignment = Alignment.Center) {
         if (paused || unavailable) {
             Cover(account, track, Modifier.fillMaxSize(), player.downloads)
@@ -885,7 +620,6 @@ internal fun PlayerVisual(account: DroppedNeedle.Session, player: LibraryPlayer,
                 Text("L", Modifier.align(Alignment.TopStart).fillMaxHeight(.79f).wrapContentHeight().padding(start = 12.dp), color = Color.White)
                 Text("R", Modifier.align(Alignment.BottomStart).fillMaxHeight(.79f).wrapContentHeight().padding(start = 12.dp), color = Color.White)
             }
-            Text(mode.label(language), Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp), color = Color(0xffd2daed), fontSize = 13.sp)
         }
     }
 }
@@ -1088,12 +822,6 @@ private fun LiveCanvasVisualizer(
                     else -> drawVibeVisualizer(activeMode, current, accent, visualPalette)
                 }
             }
-            Text(
-                activeMode.label(language),
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
-                color = Color(0xffd2daed),
-                fontSize = 13.sp
-            )
         }
     }
 }

@@ -128,7 +128,7 @@ fun WearLibraryScreen(
             val offlineActive = activeDj == GuestDJMode.OfflineLocal
             WearMixActionCard(
                 title = GuestDJMode.OfflineLocal.label,
-                subtitle = "100% offline downloaded mix",
+                subtitle = GuestDJMode.OfflineLocal.description,
                 active = offlineActive,
                 enabled = true,
                 onClick = {
@@ -140,7 +140,7 @@ fun WearLibraryScreen(
 
         item {
             Text(
-                text = "Guest DJ",
+                text = "Queue Mix",
                 color = WearColors.Muted,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,

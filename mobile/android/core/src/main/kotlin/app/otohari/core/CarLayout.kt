@@ -22,7 +22,7 @@ enum class CarAction(val key: String, val title: String) {
     Rate("rate", "Star rating"),
     Shuffle("shuffle", "Shuffle"),
     Repeat("repeat", "Repeat"),
-    TrackRadio("radio", "Track radio / Guest DJ"),
+    TrackRadio("radio", "Track radio / Queue Mix"),
     Speed("speed", "Playback speed");
 }
 

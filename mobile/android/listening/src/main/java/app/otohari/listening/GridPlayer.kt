@@ -131,8 +131,11 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                                 LocalDeckTarget provides target.takeIf { activeGrid.needsToggle && deck }) {
                                 ArtworkOrLyrics(lyricPanel, Modifier.fillMaxSize(), account, library, track, lyrics) {
                                     DeckPlacement {
-                                        val cover = if (!television && tile.fadedCover && mode == Visualizer.None)
-                                            Modifier.fillMaxSize().phoneCoverFade() else Modifier.aspectRatio(1f)
+                                        val cover = when {
+                                            television || !tile.fadedCover -> Modifier.aspectRatio(1f)
+                                            mode.audioReactive -> Modifier.fillMaxSize()
+                                            else -> Modifier.fillMaxSize().phoneCoverFade()
+                                        }
                                         PlayerVisual(account, library, track, mode,
                                             cover.trackSwipe(library, !television), active, artwork = tile)
                                     }
@@ -258,7 +261,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
             }
         } else Box(swipe) {
             if (activeGrid.hasCustomBackground) GridBackgroundOverlay(activeGrid, library, track, Modifier.matchParentSize())
-            PhoneGridFrame(activeGrid, activeGrid.overlayHeader && mode == Visualizer.None && !lyricPanel.open,
+            PhoneGridFrame(activeGrid, activeGrid.overlayHeader && !lyricPanel.open,
                 openQueue = showQueue, header = { PhonePlaybackHeader(library, activeGrid, close, showQueue) }) {
                 Column(Modifier.fillMaxSize(), content = body)
             }

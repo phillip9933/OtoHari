@@ -12204,7 +12204,7 @@ class RemoteJourneyTest {
         expandPlayer()
         ui.mainClock.advanceTimeBy(400)
         ui.onNodeWithContentDescription("More actions").performClick()
-        ui.onNodeWithText("Mix & DJ").performClick()
+        ui.onNodeWithText("Mix").performClick()
         ui.onNodeWithText("Find similar tracks").performScrollTo().performClick()
         ui.waitUntilExactlyOneExists(hasText("Late mix"), 5000)
         ui.onNodeWithContentDescription("Preview Late mix").performClick()
@@ -12416,7 +12416,7 @@ class RemoteJourneyTest {
         }
         expandPlayer()
         menu()
-        ui.onNodeWithText("Mix & DJ").performClick()
+        ui.onNodeWithText("Mix").performClick()
         tap("Find similar tracks")
         awaitPlayback(player) { server.plans.get() == 1 }
         assertEquals("genre", server.radioBodies.single().getString("seed_type"))
@@ -12433,7 +12433,7 @@ class RemoteJourneyTest {
         ui.waitUntilExactlyOneExists(hasText("No new library matches for this queue."), 5000)
         ui.onNodeWithContentDescription("Back").performClick()
         menu()
-        ui.onNodeWithText("Mix & DJ").performClick()
+        ui.onNodeWithText("Mix").performClick()
         ui.onNodeWithText("Songs like this one").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Library radio").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Queue suggestions").assertDoesNotExist()
@@ -12456,7 +12456,7 @@ class RemoteJourneyTest {
             assertTrue(server.events.isEmpty())
         }
         menu()
-        ui.onNodeWithText("Mix & DJ").performClick()
+        ui.onNodeWithText("Mix").performClick()
         tap("Track radio")
         tap("Add next")
         ui.onNodeWithText("These songs are already in the queue.").performScrollTo().assertIsDisplayed()
@@ -15655,6 +15655,60 @@ class RemoteJourneyTest {
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneVisualLongPressChangesStyleWithoutResizingThePlayer() {
+        val song = app.otohari.core.Track("1", "Midnight Lines", "Mira", "Night Signals", "record01", 12.0)
+        server.sampleCovers["record01"] = sampleCover(0)
+        lateinit var library: LibraryPlayer
+        launchLibrary(television = false, rememberQueue = true) { library = it }
+        awaitPlayback(library) { library.savedQueues.value != null }
+        ui.runOnIdle {
+            library.preferences.setVisualizer(Visualizer.None)
+            library.load(app.otohari.core.QueueName(java.util.UUID.randomUUID(), "Test", 1),
+                app.otohari.core.QueueSnapshot(listOf(song), 0, 2000, 0, null))
+        }
+        expandPlayer()
+        fun geometry() = listOf("Back to music", "Track position", "More actions").map {
+            ui.onNodeWithContentDescription(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        val before = geometry()
+        capture("player-visual-before")
+        ui.onNodeWithContentDescription("More actions").performClick()
+        ui.onNodeWithText("Audio").performClick()
+        ui.onNodeWithText("Playback visualizer").performScrollTo().assertIsDisplayed()
+        capture("player-visual-controls")
+        ui.onNodeWithText("Playback visualizer").performClick()
+        ui.onNodeWithText("Solar corona").performScrollTo().performClick()
+        ui.waitForIdle()
+        assertEquals(Visualizer.CoronaHalo, library.preferences.visualizer.value)
+        assertEquals(before, geometry())
+        fun hold(label: String) {
+            ui.onNodeWithText(label).assertDoesNotExist()
+            ui.onNodeWithContentDescription(label).performTouchInput { longClick() }
+            ui.onNodeWithText("Use layout or cover").assertIsDisplayed()
+        }
+        capture("player-visual-after")
+        hold("Solar corona")
+        capture("player-visual-styles")
+        ui.onNodeWithText("Color & motion").performClick()
+        ui.onNodeWithText("Motion speed").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Color & motion").performScrollTo().performClick()
+        for (style in Visualizer.activeSignals) ui.onNodeWithText(style.title).assertExists()
+        for (style in Visualizer.entries.filter { it.disc || it.cassette || it.turntable })
+            ui.onNodeWithText(style.title).assertDoesNotExist()
+        ui.onNodeWithText("Crystal kaleidoscope").performScrollTo().performClick()
+        assertEquals(Visualizer.Kaleidoscope, library.preferences.visualizer.value)
+        assertEquals(before, geometry())
+        hold("Crystal kaleidoscope")
+        ui.onNodeWithText("Use layout or cover").performClick()
+        assertEquals(before, geometry())
+        assertEquals(Visualizer.None, library.preferences.visualizer.value)
+        assertEquals(Visualizer.Kaleidoscope, library.preferences.lastSignal)
+        assertFalse(library.player.playWhenReady)
+        assertEquals(2000L, library.player.currentPosition)
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun phoneVisualWithoutArtworkReturnsToCustomControls() = visualShortcut(false, false)
 
     @Test @Config(qualifiers = "w1280dp-h720dp-land-television-mdpi")
@@ -15717,6 +15771,12 @@ class RemoteJourneyTest {
                     ui.onAllNodes(hasText("♫"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
                 }
                 capture("phone-visual-paused")
+                ui.onNodeWithContentDescription("Solar corona").performTouchInput { longClick() }
+                ui.onNodeWithText("Use layout or cover").assertDoesNotExist()
+                ui.onNodeWithText("Phosphor oscilloscope").performScrollTo().performClick()
+                ui.onNodeWithContentDescription("Next visualizer style · Phosphor oscilloscope").assertIsDisplayed()
+                ui.onNodeWithContentDescription("Phosphor oscilloscope").performTouchInput { longClick() }
+                ui.onNodeWithText("Solar corona").performScrollTo().performClick()
                 ui.onNodeWithContentDescription("Next visualizer style · Solar corona").performClick()
             }
             ui.onNodeWithContentDescription("Next visualizer style · Crystal kaleidoscope").assertIsDisplayed()

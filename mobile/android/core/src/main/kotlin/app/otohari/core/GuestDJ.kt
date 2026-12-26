@@ -10,12 +10,12 @@ import java.text.Normalizer
  * Plexamp-style client-side queue-shaping Guest DJ modes.
  */
 enum class GuestDJMode(val label: String, val description: String, val key: String) {
-    Off("Off", "Play your queue as-is", "off"),
-    Twofer("DJ Twofer", "Queues a second track by the same artist after each song", "twofer"),
-    Stretch("DJ Stretch", "Weaves 1–2 sonically similar tracks between queued songs", "stretch"),
-    DeepCuts("DJ Deep Cuts", "Injects lesser-played or unrated album tracks from the artist or genre", "deep_cuts"),
-    ArtistMix("DJ Artist Journey", "Blends tracks from the current artist and closely related artists", "artist_mix"),
-    OfflineLocal("Offline Local DJ", "Works 100% offline using downloaded & cached tracks", "offline_local");
+    Off("Off", "Play your queue without adding songs.", "off"),
+    Twofer("Artist Pairs", "Add another song by the same artist.", "twofer"),
+    Stretch("Similar Sounds", "Add one or two songs with a similar sound.", "stretch"),
+    DeepCuts("Overlooked Tracks", "Add a less-played or unrated song from this artist or genre.", "deep_cuts"),
+    ArtistMix("Related Artists", "Add a song by this artist or a related artist.", "artist_mix"),
+    OfflineLocal("Offline Picks", "Add a song from your downloads or cache.", "offline_local");
 
     val active: Boolean get() = this != Off
     val requiresNetwork: Boolean get() = this != Off && this != OfflineLocal

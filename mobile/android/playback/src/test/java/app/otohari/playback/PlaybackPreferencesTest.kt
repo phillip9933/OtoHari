@@ -100,7 +100,7 @@ class PlaybackPreferencesTest {
         assertEquals(draft.tiles, reader.draft(target)?.tiles)
     }
 
-    @Test fun visualShortcutRemembersSignalAndRestoresPreviousArtwork() {
+    @Test fun visualShortcutRemembersSignalAndReturnsToLayoutArtwork() {
         val first = reopen("a")
         first.setVisualizer(Visualizer.None)
         first.toggleSignal()
@@ -108,18 +108,33 @@ class PlaybackPreferencesTest {
         first.setVisualizer(Visualizer.Kaleidoscope)
         first.toggleSignal()
         assertEquals(Visualizer.None, first.visualizer.value)
-        first.setVisualizer(Visualizer.PortableCD)
+        // Previous versions stored a deck both as the active style and as
+        // the destination of the shortcut. Neither can override the layout.
+        values["visualizer"] = "cd.portable"
+        values["visualizerArtwork"] = "vinyl.walnut"
         val second = reopen("a")
+        assertEquals(Visualizer.None, second.visualizer.value)
         second.toggleSignal()
+        assertFalse(values.containsKey("visualizerArtwork"))
         assertEquals(Visualizer.Kaleidoscope, second.visualizer.value)
         second.setVisualizer(Visualizer.CoronaHalo)
         val third = reopen("a")
         third.toggleSignal()
-        assertEquals(Visualizer.PortableCD, third.visualizer.value)
+        assertEquals(Visualizer.None, third.visualizer.value)
         third.rememberSignal(Visualizer.FloatingDiscs3D)
-        assertEquals(Visualizer.PortableCD, third.visualizer.value)
+        assertEquals(Visualizer.None, third.visualizer.value)
         assertEquals(Visualizer.FloatingDiscs3D, reopen("a").lastSignal)
         assertEquals(Visualizer.WinampBars, Visualizer.PrismBloom.nextSignal)
+    }
+
+    @Test fun playbackStyleOnlyAcceptsAudioAndUpgradesOldSignals() {
+        val first = reopen("a")
+        for (style in Visualizer.entries) {
+            first.setVisualizer(style)
+            val expected = if (style.audioReactive) style.upgraded else Visualizer.None
+            assertEquals(expected, first.visualizer.value)
+            assertEquals(expected, reopen("a").visualizer.value)
+        }
     }
 
     @Test fun cdSpinAndRecordSpeedStayIndependentWhenChangingDecks() {
@@ -129,11 +144,11 @@ class PlaybackPreferencesTest {
         first.setSpinCD(false)
         first.setRecordSpeed(RecordSpeed.restore("45"))
         val second = reopen("a")
-        assertEquals(Visualizer.PortableCD, second.visualizer.value)
+        assertEquals(Visualizer.None, second.visualizer.value)
         assertFalse(second.spinCD.value)
         second.setVisualizer(Visualizer.Portable)
         val third = reopen("b")
-        assertEquals(Visualizer.Portable, third.visualizer.value)
+        assertEquals(Visualizer.None, third.visualizer.value)
         assertFalse(third.spinCD.value)
         assertEquals("45", third.recordSpeed.value.key)
         assertEquals(100, third.volume.value)

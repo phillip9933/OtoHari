@@ -242,7 +242,7 @@ internal class CarCatalog(private val context: Context, private val account: Dro
                     val djActive = audio.guestDJ.value == GuestDJMode.OfflineLocal
                     CommandButton.Builder(CommandButton.ICON_UNDEFINED)
                         .setCustomIconResId(if (djActive) R.drawable.oh_disc_3 else R.drawable.oh_radio)
-                        .setDisplayName(if (djActive) "Offline DJ on" else "Offline DJ")
+                        .setDisplayName(if (djActive) "Offline Picks on" else "Offline Picks")
                         .setSessionCommand(SessionCommand(CMD_RADIO, Bundle.EMPTY))
                         .setEnabled(djActive || track != null)
                         .build()

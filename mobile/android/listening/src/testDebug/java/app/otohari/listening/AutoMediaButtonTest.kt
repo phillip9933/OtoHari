@@ -219,7 +219,7 @@ class AutoMediaButtonTest {
 
             val initialRadio = catalog.customButtons().first { it.sessionCommand?.customAction == CarCatalog.CMD_RADIO }
             assertEquals(R.drawable.oh_radio, initialRadio.iconResId)
-            assertEquals("Offline DJ", initialRadio.displayName.toString())
+            assertEquals("Offline Picks", initialRadio.displayName.toString())
             assertTrue(initialRadio.isEnabled)
 
             // Tapping radio offline activates GuestDJMode.OfflineLocal.
@@ -230,7 +230,7 @@ class AutoMediaButtonTest {
             assertEquals(GuestDJMode.OfflineLocal, libraryWithDownloads.guestDJ.value)
             val activeDj = catalog.customButtons().first { it.sessionCommand?.customAction == CarCatalog.CMD_RADIO }
             assertEquals(R.drawable.oh_disc_3, activeDj.iconResId)
-            assertEquals("Offline DJ on", activeDj.displayName.toString())
+            assertEquals("Offline Picks on", activeDj.displayName.toString())
 
             // Tapping again turns GuestDJMode.Off.
             assertEquals(

@@ -1091,20 +1091,18 @@ internal fun LibraryTrackActionsMenu(frame: LibraryFrame, track: Track) {
                         }
                         if (!phonePlayer) layoutAction()
                     }
-                    // Card 3: Display & visualizer
+                    VisualChoices(
+                        library, phoneMenu = true,
+                        fullVisual = if (custom != null && custom.item(PlayerField.Artwork) == null)
+                            { style -> frame.fullVisual = style } else null
+                    ) { state.actions = null; state.expanded = true; frame.playerQueue = false }
                     MenuSectionCard {
-                        VisualChoices(
-                            library, phoneMenu = true,
-                            fullVisual = if (custom != null && custom.item(PlayerField.Artwork) == null)
-                                { style -> frame.fullVisual = style } else null
-                        ) { state.actions = null; state.expanded = true; frame.playerQueue = false }
-                        MenuRowDivider()
                         Box(Modifier.padding(horizontal = 10.dp, vertical = 2.dp)) {
                             ScreenSetting(library.preferences, false)
                         }
                     }
                 }
-                // Card 4: Transitions / Song fades
+                // Transitions / Song fades
                 if (library.preferences.hasListener && track.id.isNotBlank() && track.id.length <= 256) {
                     MenuSectionCard {
                         Box(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
@@ -1157,13 +1155,13 @@ internal fun GuestDJCard(library: LibraryPlayer, offlineOnly: Boolean) {
             Icon(painterResource(R.drawable.oh_headphones), null, Modifier.size(20.dp), tint = lime)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    "Guest DJ",
+                    "Queue Mix",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = lettering
                 )
                 Text(
-                    if (activeMode.active) activeMode.description else "Shape upcoming songs automatically as you listen.",
+                    if (activeMode.active) activeMode.description else "Add songs between the tracks in your queue.",
                     style = MaterialTheme.typography.bodySmall,
                     color = muted,
                     maxLines = 2,

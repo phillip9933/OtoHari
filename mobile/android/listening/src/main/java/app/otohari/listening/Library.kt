@@ -516,7 +516,7 @@ private fun ColumnScope.LibraryContent(
     val lyricPanel = remember(account, state.expanded, custom, visual, television) {
         LyricPanel(custom?.item(PlayerField.Lyrics)?.lyricsMode ?: LyricsMode.Artwork, television)
     }
-    val overlayHeader = !television && custom?.overlayHeader == true && visual == Visualizer.None && !lyricPanel.open
+    val overlayHeader = !television && custom?.overlayHeader == true && !lyricPanel.open
     SideEffect {
         val visible = state.expanded && !playerQueue && !state.settings && gridTarget == null
         val finish = if (visible) custom?.item(PlayerField.Artwork)?.playerFinish else null

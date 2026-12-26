@@ -865,7 +865,7 @@ private fun OfflineHomeSummaryCard(
                         Icon(painterResource(R.drawable.oh_headphones), null, Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            "Start Offline DJ",
+                            "Start Offline Picks",
                             color = if (offlineDjActive) lime else lettering,
                             fontWeight = FontWeight.SemiBold
                         )

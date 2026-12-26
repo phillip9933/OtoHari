@@ -75,7 +75,10 @@ class PlaybackPreferences internal constructor(
         prefs.edit().putString("recordSpeed", value.key).apply()
     }
 
-    private val visual = MutableStateFlow(Visualizer.restore(prefs.getString("visualizer", null)))
+    // Older builds also stored turntables, cassettes and CDs here. Those are
+    // artwork layers now, so let the current layout supply them if configured.
+    private val visual = MutableStateFlow(Visualizer.restore(prefs.getString("visualizer", null))
+        .takeIf { it.audioReactive } ?: Visualizer.None)
     val visualizer = visual.asStateFlow()
 
     val lastSignal get() = Visualizer.restore(prefs.getString("visualizerSignal", null))
@@ -86,18 +89,14 @@ class PlaybackPreferences internal constructor(
 
     fun toggleSignal() {
         val current = visual.value
-        val previous = Visualizer.restore(prefs.getString("visualizerArtwork", null))
-        setVisualizer(if (current.audioReactive) previous.takeUnless { it.audioReactive } ?: Visualizer.None
-            else current.signal(lastSignal))
+        setVisualizer(if (current.audioReactive) Visualizer.None else current.signal(lastSignal))
     }
 
     fun setVisualizer(style: Visualizer) {
-        val old = visual.value
-        if (style.audioReactive && !old.audioReactive)
-            prefs.edit().putString("visualizerArtwork", old.key).apply()
-        rememberSignal(if (style.audioReactive) style else old)
-        visual.value = style
-        prefs.edit().putString("visualizer", style.key).apply()
+        val next = style.upgraded.takeIf { it.audioReactive } ?: Visualizer.None
+        rememberSignal(if (next.audioReactive) next else visual.value)
+        visual.value = next
+        prefs.edit().putString("visualizer", next.key).remove("visualizerArtwork").apply()
     }
 
     private val paletteState = MutableStateFlow(VisualPalette.restore(prefs.getString("visualPalette", null)))

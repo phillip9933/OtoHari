@@ -467,7 +467,7 @@ internal fun ColumnScope.Queue(library: LibraryPlayer, tracks: List<Track>, inde
     if (showDjPicker) {
         AlertDialog(
             onDismissRequest = { showDjPicker = false },
-            title = { Text("Guest DJ") },
+            title = { Text("Queue Mix") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     for (mode in GuestDJMode.entries) {
@@ -747,8 +747,8 @@ private fun GuestDJQueueBadge(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Key("Guest DJ · ${mode.label}", selected = true, click = switchClick)
-            Key("Turn off Guest DJ", click = offClick)
+            Key("Queue Mix · ${mode.label}", selected = true, click = switchClick)
+            Key("Turn off Queue Mix", click = offClick)
         }
         return
     }
@@ -777,7 +777,7 @@ private fun GuestDJQueueBadge(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Icon(painterResource(R.drawable.oh_chevron_down), "Switch Guest DJ", Modifier.size(14.dp), tint = actionInk)
+                Icon(painterResource(R.drawable.oh_chevron_down), "Switch Queue Mix", Modifier.size(14.dp), tint = actionInk)
             }
         }
         Surface(

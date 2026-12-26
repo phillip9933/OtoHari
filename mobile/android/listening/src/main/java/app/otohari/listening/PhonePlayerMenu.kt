@@ -11,15 +11,31 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.otohari.core.InterfaceLabel
 import app.otohari.core.Track
+
+// The body owns pulls that start over an action. Do not feed leftover drag/fling
+// back into the sheet when the list hits either end. The title and handle retain
+// Material's native swipe-to-dismiss gesture.
+private object MenuScrollBoundary : NestedScrollConnection {
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) =
+        Offset(0f, available.y)
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity) =
+        Velocity(0f, available.y)
+}
 
 private enum class PlayerMenuTab { Song, Mix, Audio }
 
@@ -134,7 +150,9 @@ internal fun PhonePlayerMenu(
             // Keep each tab at its start when switching from a long panel.
             val contentScroll = key(tab) { rememberScrollState() }
             Column(
-                Modifier.fillMaxWidth().verticalScroll(contentScroll).padding(bottom = 18.dp),
+                Modifier.fillMaxWidth().nestedScroll(MenuScrollBoundary)
+                    .verticalScroll(contentScroll, overscrollEffect = null)
+                    .padding(bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 when (tab) {
@@ -206,6 +224,16 @@ internal fun MenuSectionCard(content: @Composable ColumnScope.() -> Unit) {
             Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
             content = content
         )
+    }
+}
+
+@Composable
+internal fun PlayerVisualizerRow(value: String? = null, click: () -> Unit) {
+    MenuSectionCard {
+        Box(Modifier.padding(horizontal = 7.dp)) {
+            DirectoryLink(LocalLanguage.current.active[InterfaceLabel.PlaybackVisual],
+                R.drawable.oh_chart_no_axes_combined, subtitle = value, click = click)
+        }
     }
 }
 
