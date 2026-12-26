@@ -1,7 +1,8 @@
+import OtoHariCore
 #if os(iOS)
 import SwiftUI
-import OtoHariCore
 import OtoHariPlayback
+#endif
 
 enum DownloadSourceChoice: String, CaseIterable {
     case off = "Off", recent = "Recently added songs", favorites = "Favorite songs"
@@ -19,34 +20,48 @@ enum DownloadSourceChoice: String, CaseIterable {
     }
 }
 
+// Infer the mode once. Removing a row from an existing Multiple draft must
+// leave the picker open, even when only one collection (or none) remains.
+struct DownloadSourceDraft {
+    private(set) var mode: DownloadSourceChoice
+    private var savedMultiple: [DownloadCollection]?
+
+    init(_ sources: [DownloadCollection]) {
+        mode = DownloadSourceChoice(sources)
+    }
+
+    func accepts(_ sources: [DownloadCollection]) -> Bool {
+        mode == .multiple ? !sources.isEmpty : DownloadSourceChoice(sources) == mode
+    }
+
+    mutating func choose(_ value: DownloadSourceChoice, from sources: [DownloadCollection]) -> [DownloadCollection] {
+        guard value != mode else { return sources }
+        if mode == .multiple { savedMultiple = sources }
+        mode = value
+        switch value {
+        case .off: return []
+        case .recent: return [.recent]
+        case .favorites: return [.favorites]
+        case .playlist: return sources // Keep the previous draft until a playlist is actually chosen.
+        case .multiple: return savedMultiple ?? sources
+        }
+    }
+}
+
+#if os(iOS)
 struct PhoneDownloadSource: View {
     let session: DroppedNeedle.LibrarySession
     @ObservedObject var store: SavedMusic
-    @Binding var choice: DownloadSourceChoice?
+    @Binding var selection: DownloadSourceDraft
     @Binding var sources: [DownloadCollection]
     @State private var playlists: [DownloadCollection] = []
-    @State private var savedMultiple: [DownloadCollection]?
     @State private var failed = false
     @State private var loading = false
     @State private var attempt = 0
 
-    private var mode: DownloadSourceChoice { choice ?? DownloadSourceChoice(sources) }
     private var online: Bool { store.online && !store.offlineOnly }
     private var selected: String {
         DownloadSourceChoice(sources) == .playlist ? (sources.first?.id ?? "") : ""
-    }
-
-    private func choose(_ value: DownloadSourceChoice) {
-        guard value != mode else { return }
-        if mode == .multiple { savedMultiple = sources }
-        choice = value
-        switch value {
-        case .off: sources = []
-        case .recent: sources = [.recent]
-        case .favorites: sources = [.favorites]
-        case .playlist: break // Keep the previous draft until a playlist is actually chosen.
-        case .multiple: sources = savedMultiple ?? sources
-        }
     }
 
     private var options: [DownloadCollection] {
@@ -58,8 +73,10 @@ struct PhoneDownloadSource: View {
     var body: some View {
         Text("Download source")
         PhoneSettingsChoice(label: "Download source", options: DownloadSourceChoice.allCases,
-                            selection: Binding(get: { mode }, set: choose), name: { $0.rawValue })
-        if mode == .playlist {
+                            selection: Binding(get: { selection.mode }, set: { value in
+                                sources = selection.choose(value, from: sources)
+                            }), name: { $0.rawValue })
+        if selection.mode == .playlist {
             Text("DN playlist")
             let available = options
             let ids = available.map(\.id)

@@ -493,15 +493,24 @@ extension Library {
         return { refreshBoard() }
     }
 
-    func playlistSongs(_ pin: Pin) -> some View {
-        let fallback: OfflineBatchButton?
-        if (loading || failed) && next == nil && tracks.isEmpty, let store = player.downloads {
-            fallback = OfflineBatchButton(store: store, model: model, detail: pin) {
-                player.play($0, at: 0, session: session)
+    private var pendingPlaylistRead: Bool {
+        (loading || failed) && next == nil && tracks.isEmpty && (detail?.kind == .playlist || detail?.kind == .smart)
+    }
+
+    @ViewBuilder func playlistSongs(_ pin: Pin) -> some View {
+        if pendingPlaylistRead, let store = player.downloads {
+            PhoneDownloadedPlaylist(store: store, layout: model.layout, pin: pin, session: session, player: player,
+                                    showRows: failed) { choice in
+                shuffling = nil
+                player.play(choice.tracks, at: choice.index, session: session)
             }
-        } else { fallback = nil }
-        return PhonePlaylistSongs(session: session, player: player, order: playlistOrder, unavailable: unavailableRow, tracks: tracks, paged: next != nil, downloads: player.downloads,
-                                  fallback: fallback,
+        } else {
+            livePlaylistSongs(pin)
+        }
+    }
+
+    private func livePlaylistSongs(_ pin: Pin) -> some View {
+        PhonePlaylistSongs(session: session, player: player, order: playlistOrder, unavailable: unavailableRow, tracks: tracks, paged: next != nil, downloads: player.downloads,
                                   queue: player.queue, playingIndex: player.index,
                                   refresh: playlistRefreshAction, refreshing: loading,
                                   play: { songs, index, natural in
@@ -844,7 +853,7 @@ extension Library {
         return PhonePlaylistTitle(session: session, pin: currentPlaylist?.pin ?? detail,
                                   parts: model.gallery.art(detail.id).parts,
                                   backTitle: playlistBackLabel, back: backToList, rename: rename,
-                                  artworkTracks: tracks, expired: forget, changed: applyCover)
+                                  artworkTracks: pendingPlaylistRead ? nil : tracks, expired: forget, changed: applyCover)
     }
 
     private func deleteSmartPlaylist(_ pin: Pin, _ deletion: SmartDeletion) {

@@ -307,9 +307,29 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
         return otherGestureRecognizer === nav.interactivePopGestureRecognizer
     }
 
+    // In the expanded player the enclosing sheet can claim a vertical drag
+    // before the grid gets the upward swipe. Only defer ancestor pans when
+    // the grid is at its bottom. Downward motion still fails our direction
+    // check and goes to the sheet, and child controls keep their own gestures.
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard enabled, source == .player(.playing), scroll == .bottom,
+              otherGestureRecognizer is UIPanGestureRecognizer,
+              let host = hostView, let ancestor = otherGestureRecognizer.view,
+              ancestor !== host, !(ancestor is UIScrollView) else { return false }
+        return host.isDescendant(of: ancestor)
+    }
+
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard enabled, let pan = gestureRecognizer as? UIPanGestureRecognizer,
               let host = hostView, window != nil else { return false }
+        // Child presentations owned by a tile (e.g. Signal Path) can also
+        // cover the player without changing its parent route.
+        if source == .player(.playing), let controller = host.next as? UIViewController,
+           let presented = controller.presentedViewController?.viewIfLoaded,
+           !isDescendant(of: presented) { return false }
         let point = pan.location(in: self)
         let displacement = pan.translation(in: self)
         let localStart = CGPoint(x: point.x - displacement.x, y: point.y - displacement.y)
@@ -345,6 +365,11 @@ private final class PhonePanMarker: UIView, UIGestureRecognizerDelegate {
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
     ) -> Bool {
+        // The system sheet and SwiftUI controls (including the zero-distance
+        // seek drag) can otherwise prevent the player from receiving .began.
+        // The player already checks direction, bounds, scroll and reserved
+        // controls in gestureRecognizerShouldBegin.
+        if source == .player(.playing) { return true }
         // A vertical UIScrollView can begin even on a sideways drag.
         // The page recognizer has already locked to the horizontal axis.
         guard !source.vertical, let scrollView = otherGestureRecognizer.view as? UIScrollView,

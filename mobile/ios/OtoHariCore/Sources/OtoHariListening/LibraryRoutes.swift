@@ -1419,17 +1419,29 @@ extension Library {
     }
 
     #if os(iOS)
-    // Keep the optional swipe callback out of SwiftUI's generic header and
-    // content builders. The player sheet can also exist with an empty queue.
+    // The player stays mounted behind its sheets. A drag in Lyrics or the
+    // track menu must scroll that sheet, never open Queue underneath it.
+    private var playerSwipeAvailable: Bool {
+        player.current != nil && !playerQueue && !lyrics && !timerOpen && !settings &&
+            !showQueueSuggestions && playerActions == nil && actions == nil &&
+            ratingTrack == nil && radioTrack == nil && playlistTool == nil &&
+            gridTarget == nil && fullVisual == nil
+    }
+
+    private func moveFromPlayerSwipe(_ pane: PlayerPane) {
+        guard playerSwipeAvailable else { return }
+        playerPane(pane)
+    }
+
     private var phonePlayerMove: ((PlayerPane) -> Void)? {
-        guard player.current != nil else { return nil }
-        return { pane in self.playerPane(pane) }
+        guard playerSwipeAvailable else { return nil }
+        return moveFromPlayerSwipe
     }
 
     private func immersivePlayerContent(_ activeLayout: LayoutTarget) -> some View {
         LibraryContent { self.playerPanel(target: activeLayout) }
             .background { playlistActionTarget }
-            .playerSwipe(.playing, enabled: player.current != nil, scroll: .bottom) { pane in self.playerPane(pane) }
+            .playerSwipe(.playing, enabled: playerSwipeAvailable, scroll: .bottom, move: moveFromPlayerSwipe)
             .statusBarHidden()
             .persistentSystemOverlays(.hidden)
             .accessibilityElement(children: .contain)

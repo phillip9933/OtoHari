@@ -55,6 +55,22 @@ struct SourceAudio: Encodable, Equatable, Sendable {
 
 private let losslessAlbumFormats: Set<String> = ["FLAC", "ALAC", "WAV", "PCM", "AIFF", "APE", "WAVPACK-LOSSLESS"]
 
+/// Evaluate each file or decoder format independently, before its measurements become display text.
+public enum SignalFidelity: Sendable {
+    case unknown, standard, lossless, hiRes
+
+    public var isLossless: Bool { self == .lossless || self == .hiRes }
+
+    public init(_ codec: String?, rate: Int?, depth: Int?) {
+        let name = codec?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
+        if losslessAlbumFormats.contains(name) || name == "DSD" {
+            self = (17...64).contains(depth ?? 0) || (48_001...1_000_000).contains(rate ?? 0) ? .hiRes : .lossless
+        } else {
+            self = ["MP3", "AAC", "OPUS", "VORBIS"].contains(name) ? .standard : .unknown
+        }
+    }
+}
+
 /// Use every known file in the album. A partial page cannot establish album-wide quality.
 public func albumQuality(_ tracks: [Track], language: AppLanguage, paged: Bool, total: Int?) -> String? {
     guard !paged, !tracks.isEmpty, (total ?? 0) <= tracks.count else { return nil }
@@ -75,6 +91,7 @@ public struct TrackReport: Sendable {
         artist != nil || album != nil || albumArtist != nil || genre != nil ||
             year != nil || disc != nil || number != nil || added != nil
     }
+    public var fidelity: SignalFidelity { SignalFidelity(codec, rate: sampleRate, depth: depth) }
     public var audio: String {
         audioDescription(codec, rate: sampleRate ?? 0, channels: channels ?? 0, depth: depth ?? 0, kbps: bitrate ?? 0)
     }

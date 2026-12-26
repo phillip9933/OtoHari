@@ -504,7 +504,6 @@ struct MixBuilder: View {
 }
 
 struct OfflineBatchButton: View {
-    @Environment(\.appLanguage) private var language
     @ObservedObject var store: SavedMusic
     @ObservedObject var model: HomeModel
     let detail: Pin
@@ -513,19 +512,30 @@ struct OfflineBatchButton: View {
     var body: some View {
         let saved = store.downloaded(ids: ids)
         if !saved.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                if detail.kind == .playlist || detail.kind == .smart {
-                    Text("Only downloaded tracks from the last sync will play.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-                Button {
-                    let available = store.downloaded(ids: ids)
-                    if !available.isEmpty { play(available) }
-                } label: {
-                    Label(language[.mixPlayDownloaded].replacingOccurrences(of: "{n}", with: String(saved.count)), systemImage: "play.fill")
-                        .frame(minHeight: 32)
-                }.listeningPrimary()
+            DownloadedBatchAction(detail: detail, count: saved.count) {
+                let available = store.downloaded(ids: ids)
+                if !available.isEmpty { play(available) }
             }
+        }
+    }
+}
+
+struct DownloadedBatchAction: View {
+    @Environment(\.appLanguage) private var language
+    let detail: Pin
+    let count: Int
+    let play: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if detail.kind == .playlist || detail.kind == .smart {
+                Text("Only downloaded tracks from the last sync will play.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Button(action: play) {
+                Label(language[.mixPlayDownloaded].replacingOccurrences(of: "{n}", with: String(count)), systemImage: "play.fill")
+                    .frame(minHeight: 32)
+            }.listeningPrimary()
         }
     }
 }

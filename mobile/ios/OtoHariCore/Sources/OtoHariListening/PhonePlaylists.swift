@@ -612,6 +612,75 @@ private struct PlaylistMenuButton: ButtonStyle {
     }
 }
 
+private struct PlaylistSongButton: View {
+    @Environment(\.listeningColors) private var colors
+    let song: Track
+    let position: Int
+    let session: DroppedNeedle.LibrarySession
+    let player: LibraryPlayer
+    let active: Bool
+    let saved: Bool?
+    var cacheOnly = false
+    let play: () -> Void
+
+    var body: some View {
+        Button(action: play) {
+            HStack(spacing: 8) {
+                Text(String(position + 1)).font(.caption.monospacedDigit()).frame(minWidth: 25)
+                QueueCover(track: song, session: session, player: player, side: 44, cacheOnly: cacheOnly)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(song.title).font(.headline).foregroundStyle(active ? colors.accent : colors.text).lineLimit(2)
+                    Text(song.artistName).font(.subheadline).lineLimit(1)
+                    if let saved {
+                        Label(saved ? "Available offline" : "Online only", systemImage: saved ? "arrow.down.circle" : "cloud")
+                            .font(.caption)
+                    }
+                }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                if let value = song.durationSeconds, (0...604800).contains(value) {
+                    Text(String(format: "%d:%02d", Int(value) / 60, Int(value) % 60)).font(.caption.monospacedDigit())
+                }
+                if active { AppGlyph(name: "audio_lines").frame(width: 15, height: 15) }
+            }.foregroundStyle(colors.muted).frame(minHeight: 52).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityAddTraits(active ? .isSelected : [])
+    }
+}
+
+/// A partial download has no DN entry positions or edit permissions. Keep it
+/// separate from the live playlist and address repeated songs by occurrence.
+struct PhoneDownloadedPlaylist: View {
+    @Environment(\.listeningColors) private var colors
+    @ObservedObject var store: SavedMusic
+    let layout: HomeLayout
+    let pin: Pin
+    let session: DroppedNeedle.LibrarySession
+    @ObservedObject var player: LibraryPlayer
+    let showRows: Bool
+    let play: (QuickSelection) -> Void
+
+    var body: some View {
+        let saved = store.downloaded(ids: layout.savedBatch(pin, downloads: store.index))
+        if !saved.isEmpty {
+            DownloadedBatchAction(detail: pin, count: saved.count) {
+                if let choice = store.selection(saved, at: nil) { play(choice) }
+            }
+            if showRows {
+                let current = saved.playingRow(in: player.queue, at: player.index)
+                LazyVStack(spacing: 0) {
+                    ForEach(saved.indices, id: \.self) { index in
+                        PlaylistSongButton(song: saved[index], position: index, session: session, player: player,
+                                           active: current == index, saved: true, cacheOnly: true) {
+                            if let choice = store.selection(saved, at: index) { play(choice) }
+                        }
+                        .padding(.vertical, 6)
+                        .overlay(alignment: .bottom) { Rectangle().fill(colors.line).frame(height: 1) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct PhonePlaylistSongs<Actions: View, Shuffle: View>: View {
     @Environment(\.appLanguage) private var language
     let session: DroppedNeedle.LibrarySession
@@ -622,7 +691,6 @@ struct PhonePlaylistSongs<Actions: View, Shuffle: View>: View {
     let tracks: [Track]
     let paged: Bool
     let downloads: SavedMusic?
-    let fallback: OfflineBatchButton?
     let queue: [Track]
     let playingIndex: Int
     let refresh: (() -> Void)?
@@ -648,25 +716,10 @@ struct PhonePlaylistSongs<Actions: View, Shuffle: View>: View {
     private func row(_ song: Track, index: Int, position: Int, in songs: [Track], active: Bool) -> some View {
         let saved = offline.contains(song.id)
         return HStack(spacing: 2) {
-            Button { play(songs, index, natural) } label: {
-                HStack(spacing: 8) {
-                    Text(String(position + 1)).font(.caption.monospacedDigit()).frame(minWidth: 25)
-                    QueueCover(track: song, session: session, player: player, side: 44)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(song.title).font(.headline).foregroundStyle(active ? colors.accent : colors.text).lineLimit(2)
-                        Text(song.artistName).font(.subheadline).lineLimit(1)
-                        if canFilter {
-                            Label(saved ? "Available offline" : "Online only", systemImage: saved ? "arrow.down.circle" : "cloud")
-                                .font(.caption)
-                        }
-                    }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                    if let value = song.durationSeconds, (0...604800).contains(value) {
-                        Text(String(format: "%d:%02d", Int(value) / 60, Int(value) % 60)).font(.caption.monospacedDigit())
-                    }
-                    if active { AppGlyph(name: "audio_lines").frame(width: 15, height: 15) }
-                }.foregroundStyle(colors.muted).frame(minHeight: 52).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-                .accessibilityAddTraits(active ? .isSelected : [])
+            PlaylistSongButton(song: song, position: position, session: session, player: player,
+                               active: active, saved: canFilter ? saved : nil) {
+                play(songs, index, natural)
+            }
             PhoneAlbumButton(label: "More for " + song.title, icon: "ellipsis_vertical", raised: false) { more(song) }
         }.selectSong(songs, at: index)
             .padding(.vertical, 6).overlay(alignment: .bottom) { Rectangle().fill(colors.line).frame(height: 1) }
@@ -699,8 +752,6 @@ struct PhonePlaylistSongs<Actions: View, Shuffle: View>: View {
                 if !tracks.isEmpty {
                     PlaylistPlayButton { play(songs, 0, natural) }.disabled(songs.isEmpty)
                     shuffle(songs).disabled(songs.isEmpty)
-                } else if let fallback {
-                    fallback
                 }
                 if let refresh {
                     SubpageIconButton(label: language[refreshing ? .discoverRefresh : .homeRefreshMatches], icon: "refresh_cw") {

@@ -1,6 +1,39 @@
+import Foundation
+import OtoHariCore
+
+// A pushed category has its own lifecycle. Never reuse the directory's
+// earlier permission result after changing accounts, going offline or retrying.
+struct ServerPermissionCheck: Equatable {
+    let session: UUID
+    let offline: Bool
+    let profileRevision: Int
+    let attempt: Int
+
+    enum Access: Equatable {
+        case checking, offline, allowed, restricted, failed
+
+        var message: InterfaceLabel? {
+            switch self {
+            case .checking: return .serverPermissionChecking
+            case .offline: return .serverPermissionOffline
+            case .restricted: return .serverPermissionRestricted
+            case .failed: return .serverPermissionFailed
+            case .allowed: return nil
+            }
+        }
+
+        var canRetry: Bool { self == .failed || self == .restricted }
+    }
+
+    func access(after result: (check: Self, access: Access)?) -> Access {
+        if offline { return .offline }
+        guard let result, result.check == self else { return .checking }
+        return result.access
+    }
+}
+
 #if os(iOS) || os(tvOS)
 import SwiftUI
-import OtoHariCore
 import OtoHariPlayback
 
 typealias SettingsLabels = (
@@ -154,8 +187,7 @@ private struct PhoneSettingsDirectoryBody: View {
     @ScaledMetric(relativeTo: .footnote) private var minimumWidth: CGFloat = 58
     @FocusState private var searching: Bool
     @State private var page: AppPage?
-    @State private var admin = false
-    @State private var roleFailed = false
+    @State private var permissionResult: (check: ServerPermissionCheck, access: ServerPermissionCheck.Access)?
     @State private var permissions = 0
     @State private var tool: AdminPage?
     @State private var showServerQR = false
@@ -214,10 +246,27 @@ private struct PhoneSettingsDirectoryBody: View {
         var id: String { title }
     }
 
-    private struct PermissionCheck: Equatable {
-        let player: ObjectIdentifier
-        let offline: Bool
-        let attempt: Int
+    private var permissionCheck: ServerPermissionCheck {
+        ServerPermissionCheck(session: session.sessionScope, offline: offline,
+                              profileRevision: profileRevision, attempt: permissions)
+    }
+
+    private var access: ServerPermissionCheck.Access { permissionCheck.access(after: permissionResult) }
+    private var admin: Bool { access == .allowed }
+
+    @ViewBuilder private var permissionStatus: some View {
+        if let message = access.message {
+            VStack(alignment: .leading, spacing: 8) {
+                if access == .checking {
+                    ProgressView { Text(language[message]) }
+                } else {
+                    Text(language[message]).font(.subheadline).foregroundStyle(colors.muted)
+                }
+                if access.canRetry {
+                    Button(language[.serverPermissionRetry]) { permissions += 1 }.listeningSecondary()
+                }
+            }.padding(.top, 18)
+        }
     }
 
     private var qualityValue: String {
@@ -375,10 +424,10 @@ private struct PhoneSettingsDirectoryBody: View {
         }
 
         var server: [Row] = []
-        if admin && !offline {
+        if admin {
             for item in AdminPage.allCases {
                 let search = "Server administration " + item.rawValue + " " + item.keywords
-                if words.allSatisfy({ search.localizedCaseInsensitiveContains($0) }) {
+                if fixedCategory == .server || words.allSatisfy({ search.localizedCaseInsensitiveContains($0) }) {
                     server.append(Row(title: item.rawValue, icon: item.icon) {
                         searching = false
                         tool = item
@@ -736,6 +785,7 @@ private struct PhoneSettingsDirectoryBody: View {
                     case .app:
                         section(labels.app, rows: data.app)
                     case .server:
+                        permissionStatus
                         section("Server administration", rows: data.server)
                     }
                 } else {
@@ -770,11 +820,8 @@ private struct PhoneSettingsDirectoryBody: View {
                             }
                         }
                         .padding(.top, 14)
-                        if roleFailed && !offline {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Couldn’t check server permissions.").font(.subheadline).foregroundStyle(colors.muted)
-                                Button("Reload permissions") { permissions += 1 }.listeningSecondary()
-                            }.padding(.top, 18)
+                        if access == .failed || (permissions > 0 && access == .checking) {
+                            permissionStatus
                         }
                     }
                 }
@@ -812,22 +859,28 @@ private struct PhoneSettingsDirectoryBody: View {
                 // Keep fallback initials or icon if profile or photo fetch fails.
             }
         }
-        .task(id: PermissionCheck(player: ObjectIdentifier(player), offline: offline, attempt: permissions)) {
-            roleFailed = false
-            admin = false
-            guard !offline else { tool = nil; return }
+        .task(id: permissionCheck) { [check = permissionCheck] in
+            permissionResult = nil
+            guard !check.offline else { tool = nil; return }
+            let result: ServerPermissionCheck.Access
             do {
-                let allowed = try await session.isServerAdmin()
-                if !Task.isCancelled { admin = allowed }
-            } catch { if !Task.isCancelled { roleFailed = true } }
+                result = try await session.isServerAdmin() ? .allowed : .restricted
+            } catch {
+                result = .failed
+            }
+            guard !Task.isCancelled else { return }
+            permissionResult = (check, result)
+            if result != .allowed { tool = nil }
         }
         .sheet(item: $tool, onDismiss: { permissions += 1 }) { item in
-            if admin && !offline {
+            if admin {
                 if item == .releases || item == .editions {
                     ReleasePreferencesScreen(session: session, editions: item == .editions)
                 } else {
                     AdminScreen(session: session, page: item)
                 }
+            } else {
+                permissionStatus.padding()
             }
         }
         .sheet(item: $page) { item in

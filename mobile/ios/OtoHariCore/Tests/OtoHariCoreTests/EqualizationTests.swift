@@ -32,6 +32,27 @@ final class EqualizationTests: XCTestCase {
         XCTAssertNil(bad.sourceAudio)
     }
 
+    func testCachedSignalUsesOnlyConfirmedDecoderQuality() throws {
+        let song = try library(#""format":"flac","sample_rate":96000,"bit_depth":24"#)
+        XCTAssertEqual(TrackReport(song).fidelity, .hiRes)
+        let cache = StreamInfo(source: "Playback cache",
+            decoder: .init("PCM", rate: 44100, channels: 1, depth: 16, kbps: 0), delivery: nil)
+        XCTAssertTrue(cache.local)
+        XCTAssertFalse(cache.original)
+        XCTAssertEqual(cache.fidelity, .lossless)
+        XCTAssertEqual(cache.format, "PCM · 16-bit · 44100 Hz · Mono")
+        XCTAssertEqual(StreamInfo(source: "Playback cache", decoder: nil, delivery: nil).fidelity, .unknown)
+        XCTAssertEqual(SignalFidelity("MP3", rate: 96000, depth: 24), .standard)
+        XCTAssertEqual(SignalFidelity("FLAC", rate: 96000, depth: nil), .hiRes)
+        XCTAssertEqual(SignalFidelity("ALAC", rate: 44100, depth: 24), .hiRes)
+        XCTAssertEqual(SignalFidelity("FLAC", rate: 48000, depth: 16), .lossless)
+        XCTAssertEqual(SignalFidelity(nil, rate: 96000, depth: 24), .unknown)
+        let fallback = StreamDelivery(quality: StreamQuality(), wifi: true, opusSupported: true, result: .declined)
+        let original = StreamInfo(source: "Original stream", decoder: cache.decoder, delivery: fallback)
+        XCTAssertTrue(original.original)
+        XCTAssertFalse(original.converted)
+    }
+
     func testAlbumQualityRequiresAllFilesAndCompletePaging() throws {
         let depth = try library(#""format":"flac","bit_depth":24"#)
         let rate = try library(#""format":"alac","sample_rate":88200"#)

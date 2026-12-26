@@ -107,6 +107,9 @@ struct DownloadOptions: View {
     }
 
     private func save() {
+        #if os(iOS)
+        guard canSave else { return }
+        #endif
         store.update(lists, filters: filters, next: draft)
         close()
     }
@@ -114,6 +117,9 @@ struct DownloadOptions: View {
     private func selected(_ source: DownloadCollection) -> Bool { draft.sources.contains { $0.id == source.id } }
 
     private func commit() {
+        #if os(iOS)
+        guard canSave else { return }
+        #endif
         guard let old = store.index?.policy, !store.busy, draft.valid else { return }
         if old.sources.contains(where: { !selected($0) }) || old.limitMiB > draft.limitMiB || old.cacheMiB > draft.cacheMiB { confirm = true }
         else { save() }
@@ -274,8 +280,22 @@ struct DownloadOptions: View {
 
     #if os(iOS)
     @Environment(\.appLanguage) private var language
-    @State private var choice: DownloadSourceChoice?
-    private var mode: DownloadSourceChoice { choice ?? DownloadSourceChoice(draft.sources) }
+    @State private var selection: DownloadSourceDraft
+
+    init(store: SavedMusic, draft: DownloadPolicy, lists: [DeviceList], filters: [FilteredSection],
+         session: DroppedNeedle.LibrarySession, close: @escaping () -> Void) {
+        self.store = store
+        _draft = State(initialValue: draft)
+        _selection = State(initialValue: DownloadSourceDraft(draft.sources))
+        self.lists = lists
+        self.filters = filters
+        self.session = session
+        self.close = close
+    }
+
+    private var canSave: Bool {
+        !store.busy && store.ready && store.index != nil && draft.valid && selection.accepts(draft.sources)
+    }
 
     private var phone: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -285,8 +305,13 @@ struct DownloadOptions: View {
                     Text(language.settingsLabels.downloads).font(.largeTitle.bold()).foregroundStyle(colors.heading)
                     Text("Automatic downloads").font(.headline).foregroundStyle(colors.accent)
                     VStack(alignment: .leading, spacing: 9) {
-                        PhoneDownloadSource(session: session, store: store, choice: $choice, sources: $draft.sources)
-                        if mode == .multiple { sources }
+                        PhoneDownloadSource(session: session, store: store, selection: $selection, sources: $draft.sources)
+                        if selection.mode == .multiple {
+                            if draft.sources.isEmpty {
+                                Text("Select at least one collection or choose Off.").foregroundStyle(colors.muted)
+                            }
+                            sources
+                        }
                         if store.offlineOnly || !store.online {
                             Text("You can edit settings offline. New downloads wait for a connection.")
                                 .font(.caption).foregroundStyle(colors.muted)
@@ -310,9 +335,7 @@ struct DownloadOptions: View {
             HStack {
                 Button("Cancel", action: close).buttonStyle(.plain)
                 Spacer()
-                Button("Save", action: commit).listeningPrimary()
-                    .disabled(store.busy || !store.ready || !draft.valid ||
-                              mode == .playlist && DownloadSourceChoice(draft.sources) != .playlist)
+                Button("Save", action: commit).listeningPrimary().disabled(!canSave)
             }.font(.headline).controlSize(.large).frame(minHeight: 48)
         }
     }

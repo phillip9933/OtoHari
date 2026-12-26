@@ -334,18 +334,6 @@ private enum SignalTone {
     }
 }
 
-private func signalIsLossless(_ text: String?) -> Bool {
-    guard let upper = text?.uppercased(), !upper.isEmpty else { return false }
-    return upper.contains("FLAC") || upper.contains("ALAC") || upper.contains("WAV") ||
-        upper.contains("AIFF") || upper.contains("PCM") || upper.contains("DSD")
-}
-
-private func signalIsHiRes(_ text: String?) -> Bool {
-    guard signalIsLossless(text), let upper = text?.uppercased() else { return false }
-    if upper.contains("24-BIT") || upper.contains("32-BIT") { return true }
-    return upper.range(of: #"\b(88\.2|96|176\.4|192|352\.8|384)\s*K?HZ\b"#, options: .regularExpression) != nil
-}
-
 private struct SignalPill: View {
     @Environment(\.listeningColors) private var colors
     let label: String
@@ -489,15 +477,15 @@ private struct SignalDetails: View {
     @ObservedObject var prefs: PlaybackPreferences
     let track: Track
     var dismiss: (() -> Void)? = nil
-    @State private var source: String?
+    @State private var source: (text: String, fidelity: SignalFidelity)?
     @State private var selectedStage: SignalStage?
     @State private var showAudioDsp = false
     @State private var pendingOpenAudioDsp = false
 
     var body: some View {
-        let sourceText = source ?? language[.signalChecking]
-        let sourceLossless = signalIsLossless(source)
-        let sourceHiRes = signalIsHiRes(source)
+        let sourceText = source?.text ?? language[.signalChecking]
+        let sourceLossless = source?.fidelity.isLossless == true
+        let sourceHiRes = source?.fidelity == .hiRes
         let sourceTone: SignalTone = sourceLossless ? .lossless : .standard
         let sourceBadge: String? = sourceHiRes ? "HI-RES" : (sourceLossless ? "LOSSLESS" : nil)
         let current = track.id == player.current?.id
@@ -507,12 +495,13 @@ private struct SignalDetails: View {
         let ready = current && stream != nil && failure == nil
         let format = stream?.format ?? ""
         // “Original after conversion declined” still delivers the original file.
-        let converted = stream?.delivery?.response == AppLanguage.en[.signalFileLive]
-        let streamLossless = ready && !converted && (signalIsLossless(format) || (sourceLossless && format.isEmpty))
+        let converted = stream?.converted == true
+        let fidelity = stream?.fidelity ?? .unknown
+        let streamLossless = ready && !converted && fidelity.isLossless
         let deliveryTone: SignalTone = streamLossless ? .lossless : .standard
         let deliveryBadge: String? = !ready ? nil : converted ? "CONVERTED"
-            : (stream?.source.localizedCaseInsensitiveContains("download") == true || stream?.source.localizedCaseInsensitiveContains("cache") == true ? "LOCAL"
-            : (streamLossless ? "DIRECT" : nil))
+            : (stream?.local == true ? "LOCAL"
+            : (streamLossless && stream?.original == true ? "DIRECT" : nil))
         let sound = current ? player.signalProcessing : nil
         let dspSummary = sound?.signalPathSummary(speed: Double(player.speed))
         let dspActive = dspSummary?.active ?? (abs(player.speed - 1) > 0.01)
@@ -525,15 +514,23 @@ private struct SignalDetails: View {
         VStack(alignment: .leading, spacing: 0) {
             if current {
                 let overallTone: SignalTone = !streamLossless ? .standard : (dspActive ? .enhanced : .lossless)
-                let overallLabel = !ready ? language[.signalPlayback] : overallTone == .lossless && sourceHiRes ? "Hi-Res Lossless"
-                    : overallTone == .lossless ? "Lossless"
-                    : overallTone == .enhanced ? "Enhanced"
-                    : converted ? "Converted" : "Standard"
-
-                // Overall path quality summary strip
-                let summaryDetail = !ready ? language[failure == nil ? .signalPreparing : .signalFailed] : overallTone == .lossless ? "Direct lossless"
-                    : overallTone == .enhanced ? "DSP active"
-                    : converted ? "Server stream" : "Direct stream"
+                let overallLabel: String = {
+                    if !ready { return language[.signalPlayback] }
+                    if converted { return "Converted" }
+                    if fidelity == .unknown { return language[.signalPlayback] }
+                    if overallTone == .enhanced { return "Enhanced" }
+                    if streamLossless { return language[fidelity == .hiRes ? .albumHiRes : .albumLossless] }
+                    return "Standard"
+                }()
+                let summaryDetail: String = {
+                    if !ready { return language[failure == nil ? .signalPreparing : .signalFailed] }
+                    if converted { return "Server stream" }
+                    if fidelity == .unknown { return language[.signalFormat] }
+                    if overallTone == .enhanced { return "DSP active" }
+                    if stream?.local == true { return language[.pinDeviceOnly] }
+                    if stream?.original != true { return language[.signalDN] }
+                    return streamLossless ? "Direct lossless" : "Direct stream"
+                }()
                 HStack(spacing: 8) {
                     Circle().fill(overallTone.color(colors)).frame(width: 8, height: 8)
                     Text(overallLabel).font(.subheadline.weight(.semibold))
@@ -640,12 +637,16 @@ private struct SignalDetails: View {
         .task(id: track.id) {
             if track.id == player.current?.id { player.refreshOutput() }
             source = nil
-            let value = try? await session.libraryAudio(track)
+            let report = try? await session.trackReport(track)
             guard !Task.isCancelled else { return }
-            // Stream format can differ from the original, especially for a cached transcode.
-            let saved = player.downloads?.downloaded(ids: [track.id]).first
-            let audio = TrackReport(track, stored: saved).audio
-            source = value ?? (audio.isEmpty ? language[.appUnavailable] : audio + " · " + language[.signalMetadata])
+            if let report, !report.audio.isEmpty {
+                source = (report.audio, report.fidelity)
+            } else {
+                let saved = player.downloads?.downloaded(ids: [track.id]).first
+                let metadata = TrackReport(track, stored: saved)
+                let text = metadata.audio.isEmpty ? language[.appUnavailable] : metadata.audio + " · " + language[.signalMetadata]
+                source = (text, metadata.fidelity)
+            }
         }
         .onChange(of: track.id) { _ in selectedStage = nil }
         .sheet(item: $selectedStage, onDismiss: {
@@ -782,11 +783,11 @@ private struct SignalStageDetailSheet: View {
             if converted {
                 return "DroppedNeedle is transcoding the library file in real time to match your active streaming quality setting."
             }
-            if stream?.source.localizedCaseInsensitiveContains("download") == true ||
-                stream?.source.localizedCaseInsensitiveContains("cache") == true {
+            if stream?.local == true {
                 return "Audio is read directly from a local copy stored on this device without streaming over the network."
             }
-            if streamLossless {
+            if stream == nil { return language[.signalPreparing] }
+            if streamLossless && stream?.original == true {
                 return "Streaming the original lossless file directly from DroppedNeedle with no server-side transcoding."
             }
             return "Streaming directly from DroppedNeedle using the active playback source."

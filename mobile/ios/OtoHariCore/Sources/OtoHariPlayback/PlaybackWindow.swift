@@ -309,14 +309,14 @@ final class PlaybackItem {
     let sound = ItemSound()
     var albumIntro = false
     var pendingEnd = PlaybackEnd()
-    private var signalFormat = ""
+    private var signalFormat: StreamInfo.DecoderFormat?
     var signal: StreamInfo {
         // Wait for the decoder, then reuse the format across player clock ticks.
-        if signalFormat.isEmpty { signalFormat = StreamInfo.format(item) }
+        if signalFormat == nil { signalFormat = StreamInfo.format(item) }
         let delivery = stream.map { StreamDelivery(quality: source.quality, wifi: source.wifi,
                                                   opusSupported: $0.opusSupported, result: $0.response) }
         return StreamInfo(source: source.localSource ?? stream?.playbackSource ?? "DN stream",
-                          format: signalFormat, delivery: delivery)
+                          decoder: signalFormat, delivery: delivery)
     }
     private var stream: LibraryStream?
     var retryable: Bool? { stream?.retryable }
@@ -324,7 +324,7 @@ final class PlaybackItem {
     var attemptedSignal: StreamInfo {
         let delivery = stream.map { StreamDelivery(quality: source.quality, wifi: source.wifi,
                                                   opusSupported: $0.opusSupported, result: nil) }
-        return StreamInfo(source: source.localSource ?? "DN stream", format: "", delivery: delivery)
+        return StreamInfo(source: source.localSource ?? "DN stream", decoder: nil, delivery: delivery)
     }
 
     /// Each decoder gets a fresh asset. Never fall back to scanning item.asset

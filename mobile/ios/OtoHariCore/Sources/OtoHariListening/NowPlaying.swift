@@ -744,7 +744,7 @@ struct NowPlaying: View {
                 if inlineLyrics && expanded && !artworkOpen {
                     LyricsView(session: session, track: track, player: player, expand: showLyrics,
                                close: { inlineLyrics = false })
-                        .id(track.id).buttonStyle(.automatic)
+                        .id(track.id).buttonStyle(.automatic).preserveVerticalScroll()
                 } else {
                     DeckPlacement { playerCover(onGrid: onGrid, fits: fits, bleed: bleed) }
                 }

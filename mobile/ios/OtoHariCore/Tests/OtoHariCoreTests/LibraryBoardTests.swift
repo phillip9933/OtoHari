@@ -116,6 +116,27 @@ final class LibraryBoardClientTests: ClientFixture {
         XCTAssertTrue(layout.savedBatch(Pin(.album, "shared", "Road trip"), downloads: downloads).isEmpty)
     }
 
+    func testFailedPlaylistReadPlaysOnlySavedOccurrencesAndRechecksOnTap() throws {
+        let first = Track(id: "a", title: "First", artistName: "Band", albumId: "one", albumTitle: "Record")
+        let repeated = Track(id: "b", title: "Encore", artistName: "Band", albumId: "one", albumTitle: "Record")
+        for pin in [Pin(.playlist, "shared", "Regular"), Pin(.smart, "shared", "Smart")] {
+            let source = try XCTUnwrap(DownloadCollection(pin))
+            var index = DownloadIndex()
+            index.policy.sources = [source]
+            index.members[source.id] = ["b", "missing", "a", "b"]
+            var files = [first.id: first, repeated.id: repeated]
+            let rows = HomeLayout().savedBatch(pin, downloads: index).compactMap { files[$0] }
+            XCTAssertEqual(rows, [repeated, first, repeated])
+            files[first.id] = nil
+            XCTAssertNil(QuickSelection.fromDownloads(rows, at: 1) { files[$0] })
+            let choice = try XCTUnwrap(QuickSelection.fromDownloads(rows, at: 2) { files[$0] })
+            XCTAssertEqual(choice.tracks, [repeated, repeated])
+            XCTAssertEqual(choice.index, 1)
+            XCTAssertEqual(rows.playingRow(in: choice.tracks, at: choice.index), 2)
+            XCTAssertNil(choice.next)
+        }
+    }
+
     func testMixedHomeChartsKeepRankAndOfferCatalogActions() async throws {
         let api = try await fixture(providers, challenge, token, #"{"sections":[{"key":"trending_artists","content":{"shape":"shelf","shelf":{"type":"artists","source":"listenbrainz","items":[{"kind":"artist","name":"Band","musicbrainz_id":"514914c2-19cb-4909-930b-c271b6d672af"}]}}},{"key":"popular_albums","content":{"shape":"shelf","shelf":{"type":"albums","source":"listenbrainz","items":[{"kind":"album","title":"New","artist_name":"Band","musicbrainz_id":"5e23baec-7626-4d0f-a73a-5a41d51ceb74","in_library":false},{"kind":"album","title":"Owned","artist_name":"Band","in_library":true,"local_id":"mine"}]}}},{"key":"your_top_albums","content":{"shape":"shelf","shelf":{"type":"albums","source":"listenbrainz","items":[{"kind":"album","title":"Owned","artist_name":"Band","in_library":true,"local_id":"mine"}]}}},{"key":"favorite_artists","content":{"shape":"shelf","shelf":{"type":"tracks","source":"listenbrainz","items":[{"kind":"track","title":"Favorite","artist_name":"Band"}]}}}]}"#, #"{"items":[{"id":"fav1","album_id":"signal","album_title":"Station","artist_name":"Band","title":"Favorite"}]}"#, #"{"limit":10,"items":[{"artist_mbid":"514914c2-19cb-4909-930b-c271b6d672af","artist_name":"Band","stated_at":100}]}"#, #"{"sections":[{"key":"new_from_your_artists","content":{"shape":"new_releases","new_releases":{"releases":[{"album":{"kind":"album","title":"New","artist_name":"Band","musicbrainz_id":"5e23baec-7626-4d0f-a73a-5a41d51ceb74","in_library":false}}]}}}]}"#)
             .link(name: "TV") { _ in }

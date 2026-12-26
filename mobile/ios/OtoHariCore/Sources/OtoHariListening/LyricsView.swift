@@ -283,8 +283,10 @@ struct LyricsView: View {
                 player.seek(to: start)
                 resumeFollowing()
             } label: { label }
+            #if os(iOS)
+            .buttonStyle(LyricTapStyle())
+            #else
             .buttonStyle(.plain)
-            #if os(tvOS)
             .focused($focused, equals: .line(index))
             #endif
         } else {
@@ -316,6 +318,18 @@ struct LyricsView: View {
         }
     }
 }
+
+#if os(iOS)
+// A plain button can still activate when a press becomes a scroll.
+// Let the tap recognizer reject movement and keep VoiceOver activation.
+private struct LyricTapStyle: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .onTapGesture { configuration.trigger() }
+            .accessibilityAction { configuration.trigger() }
+    }
+}
+#endif
 
 enum KaraokeWordPhase: Equatable {
     case past

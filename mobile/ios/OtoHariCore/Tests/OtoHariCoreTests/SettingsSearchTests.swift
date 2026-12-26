@@ -1,7 +1,30 @@
 import XCTest
 import OtoHariCore
+@testable import OtoHariListening
 
 final class SettingsSearchTests: XCTestCase {
+    func testServerCategoryChecksEachSessionAndHasVisibleRecovery() {
+        let session = UUID()
+        func request(_ id: UUID, offline: Bool = false, revision: Int = 0, attempt: Int = 0) -> ServerPermissionCheck {
+            ServerPermissionCheck(session: id, offline: offline, profileRevision: revision, attempt: attempt)
+        }
+        let check = request(session)
+        let admin = (check, ServerPermissionCheck.Access.allowed)
+        XCTAssertEqual(check.access(after: nil), .checking)
+        XCTAssertEqual(check.access(after: admin), .allowed)
+        XCTAssertNil(check.access(after: admin).message)
+        XCTAssertEqual(request(UUID()).access(after: admin), .checking)
+        XCTAssertEqual(request(session, revision: 1).access(after: admin), .checking)
+        XCTAssertEqual(request(session, attempt: 1).access(after: (check, .failed)), .checking)
+        XCTAssertEqual(request(session, offline: true).access(after: admin), .offline)
+        for status in [ServerPermissionCheck.Access.checking, .restricted, .offline, .failed] {
+            let access = check.access(after: (check, status))
+            XCTAssertEqual(access.canRetry, status == .restricted || status == .failed)
+            guard let label = access.message else { return XCTFail("Missing status for \(status)") }
+            for language in AppLanguage.allCases { XCTAssertFalse(language[label].isEmpty) }
+        }
+    }
+
     private func matches(_ query: String, full: Bool = true) -> Set<SettingsTopic> {
         SettingsTopic.matching(query, downloads: full, online: full,
                                cache: full, listener: full, history: full)
