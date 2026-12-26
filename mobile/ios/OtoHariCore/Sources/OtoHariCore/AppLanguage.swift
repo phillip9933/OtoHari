@@ -1257,6 +1257,8 @@ public struct InterfaceLabel: Sendable, Equatable {
     public static let continueQueue = InterfaceLabel("Continue queue", "Suite de la file", "Continuar cola", "Weiter in der Warteschlange", "Continua coda", "元のキューの続き")
     public static let upNext = InterfaceLabel("Up next", "À suivre", "A continuación", "Als Nächstes", "In coda", "次に再生")
     public static let playbackVisual = InterfaceLabel("Playback visualizer", "Visualiseur audio", "Visualizador de audio", "Audiovisualisierung", "Visualizzatore audio", "再生ビジュアライザー")
+    public static let visualImmersive = InterfaceLabel("Immersive", "Immersif", "Inmersivo", "Immersiv", "Immersivo", "没入型")
+    public static let visualOldSchool = InterfaceLabel("Old School", "Rétro", "Retro", "Retro", "Retrò", "レトロ")
     public static let visualOptions = InterfaceLabel("Color & motion", "Couleur et mouvement", "Color y movimiento", "Farbe und Bewegung", "Colore e movimento", "色と動き")
     public static let visualPaletteName = InterfaceLabel("Palette", "Palette", "Paleta", "Palette", "Tavolozza", "パレット")
     public static let visualMotionSpeed = InterfaceLabel("Motion speed", "Vitesse d’animation", "Velocidad de movimiento", "Animationsgeschwindigkeit", "Velocità di animazione", "動きの速さ")

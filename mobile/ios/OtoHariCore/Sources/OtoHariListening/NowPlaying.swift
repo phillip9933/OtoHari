@@ -54,7 +54,7 @@ struct NowPlaying: View {
     let playlist: (Track) -> Void
     let soundMix: (Track) -> Void
     let fullVisual: (Visualizer) -> Void
-    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.spectrum
+    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.defaultSignal
     var feedbackRevision = 0
     @FocusState private var splitFocus: PlayerField?
     @State private var embeddedTransport = false
@@ -205,7 +205,7 @@ struct NowPlaying: View {
         ZStack {
             uiColors.canvas
             if visual.audioReactive && phase == .active && player.rendering && !player.failed {
-                PlayerVisual(player: player)
+                PlayerVisual(player: player, backdrop: true)
                     .opacity(0.28)
                     .blur(radius: 12)
                     .allowsHitTesting(false)

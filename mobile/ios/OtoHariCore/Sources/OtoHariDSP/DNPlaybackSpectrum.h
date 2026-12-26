@@ -36,7 +36,10 @@ static inline bool DNAppendSpectrum(DNSpectrum *s, float left, float right, uint
     s->im[i] = isfinite(right) ? right * s->window[s->filled] : 0;
     if (++s->filled != DNSpectrumSize) return false;
     s->filled = 0;
-    s->skip = s->rate / 10 > DNSpectrumSize ? s->rate / 10 - DNSpectrumSize : 0;
+    // Only called while a visible visualizer requests spectrum data. At up
+    // to 30 updates/second short attacks are not lost in 100 ms gaps.
+    unsigned period = (s->rate + 29u) / 30u;
+    s->skip = period > DNSpectrumSize ? period - DNSpectrumSize : 0;
     for (unsigned span = 2; span <= DNSpectrumSize; span *= 2) {
         unsigned half = span / 2, stride = DNSpectrumSize / span;
         for (unsigned start = 0; start < DNSpectrumSize; start += span) {

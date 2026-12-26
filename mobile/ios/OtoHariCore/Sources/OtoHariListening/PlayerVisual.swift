@@ -68,13 +68,18 @@ private struct VisualStylePicker: View {
     @Environment(\.listeningColors) private var colors
     @Environment(\.dynamicTypeSize) private var textSize
     @AppStorage(Visualizer.preference) private var mode = Visualizer.none
-    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.winampBars
+    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.defaultSignal
     @AppStorage(VisualPalette.preference) private var palette = VisualPalette.auto
     @AppStorage(VisualSpeed.preference) private var motionSpeed = VisualSpeed.normal
     let current: Visualizer?
     let fullScreen: Bool
     @Binding var selecting: Bool
     let selected: (Visualizer) -> Void
+    @State private var selectedGroup: Visualizer.PickerGroup?
+
+    private var group: Visualizer.PickerGroup {
+        selectedGroup ?? (current?.pickerGroup == .retro ? .retro : .modern)
+    }
 
     private func choose(_ style: Visualizer) {
         selecting = false
@@ -105,6 +110,13 @@ private struct VisualStylePicker: View {
                 Button(language[.close]) { selecting = false }
                 #endif
             }
+            Picker(language[.playbackVisual], selection: Binding(get: { group }, set: { selectedGroup = $0 })) {
+                ForEach([Visualizer.PickerGroup.modern, .retro], id: \.self) { option in
+                    Text(option.label(language)).tag(option)
+                }
+            }
+            .pickerStyle(.segmented)
+            .frame(minHeight: 44)
             ScrollView {
                 VStack(alignment: .leading, spacing: television ? 26 : 18) {
                     if !fullScreen && mode.audioReactive {
@@ -127,8 +139,8 @@ private struct VisualStylePicker: View {
                         count: television ? 3 : (textSize.isAccessibilitySize ? 1 : 2)
                     )
                     LazyVGrid(columns: columns, spacing: television ? 18 : 10) {
-                        ForEach(Visualizer.activeSignals) { style in
-                            VisualChoiceCard(style: style, label: style.label(language), palette: palette, active: current == style) {
+                        ForEach(group.styles) { style in
+                            VisualChoiceCard(style: style, label: style.label(language), active: current == style) {
                                 choose(style)
                             }
                         }
@@ -136,6 +148,7 @@ private struct VisualStylePicker: View {
                 }
                 .padding(.bottom, 12)
             }
+            .id(group)
         }
         .padding(television ? 60 : 20)
         .listeningSheetSurface()
@@ -242,7 +255,6 @@ private struct VisualChoiceCard: View {
     @Environment(\.listeningColors) private var colors
     let style: Visualizer
     let label: String
-    let palette: VisualPalette
     let active: Bool
     let action: () -> Void
 
@@ -250,9 +262,8 @@ private struct VisualChoiceCard: View {
         let shape = RoundedRectangle(cornerRadius: 14)
         Button(action: action) {
             VStack(alignment: .leading, spacing: 8) {
-                VisualPreviewSwatch(style: style, accent: colors.accent, palette: palette)
-                    .frame(height: television ? 96 : 56)
-                    .frame(maxWidth: .infinity)
+                Color.clear.aspectRatio(1.75, contentMode: .fit)
+                    .overlay { SceneArtwork(style: style) }
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     .overlay(alignment: .topTrailing) {
                         if active {
@@ -289,243 +300,18 @@ private struct VisualChoiceCard: View {
     }
 }
 
-private struct VisualPreviewSwatch: View {
-    @Environment(\.listeningColors) private var colors
+/// Frames rendered from the packaged shaders. The picker never spins up a GPU
+/// pipeline or acquires a visual audio observer for each visible choice.
+private struct SceneArtwork: View {
     let style: Visualizer
-    let accent: Color
-    let palette: VisualPalette
-
-    private var resolvedAccent: Color {
-        palette.primaryRGB.map { Color(red: $0.0, green: $0.1, blue: $0.2) } ?? accent
-    }
-
-    private var resolvedSecondary: Color {
-        palette.secondaryRGB.map { Color(red: $0.0, green: $0.1, blue: $0.2) } ?? .cyan
-    }
-
-    private var resolvedHighlight: Color {
-        let hl = palette.highlightRGB
-        return Color(red: hl.0, green: hl.1, blue: hl.2)
-    }
 
     var body: some View {
-        Canvas { context, size in
-            let w = size.width
-            let h = size.height
-            let rect = CGRect(origin: .zero, size: size)
-            let activeAccent = resolvedAccent
-            let activeSecondary = resolvedSecondary
-            let activeHighlight = resolvedHighlight
-
-            switch style {
-            case .none:
-                context.fill(Path(rect), with: .linearGradient(
-                    Gradient(colors: [colors.raised, colors.surface]),
-                    startPoint: .zero, endPoint: CGPoint(x: w, y: h)))
-                let card = CGRect(x: w * 0.31, y: h * 0.16, width: w * 0.38, height: h * 0.68)
-                context.fill(Path(roundedRect: card, cornerRadius: 5), with: .color(accent.opacity(0.25)))
-                context.stroke(Path(roundedRect: card, cornerRadius: 5), with: .color(accent.opacity(0.7)), lineWidth: 1.5)
-            case .walnut, .studio, .ivory:
-                let deckColor: Color = style == .walnut ? Color(red: 0.42, green: 0.24, blue: 0.14)
-                    : style == .studio ? Color(red: 0.18, green: 0.21, blue: 0.24)
-                    : Color(red: 0.90, green: 0.88, blue: 0.82)
-                context.fill(Path(rect), with: .color(deckColor))
-                let d = min(w, h) * 0.78
-                let platter = CGRect(x: w * 0.44 - d / 2, y: (h - d) / 2, width: d, height: d)
-                context.fill(Path(ellipseIn: platter), with: .color(Color(red: 0.10, green: 0.10, blue: 0.12)))
-                let inner = d * 0.36
-                context.fill(Path(ellipseIn: CGRect(x: platter.midX - inner / 2, y: platter.midY - inner / 2, width: inner, height: inner)),
-                             with: .color(accent.opacity(0.85)))
-                var arm = Path()
-                arm.move(to: CGPoint(x: w * 0.78, y: h * 0.2))
-                arm.addLine(to: CGPoint(x: w * 0.61, y: h * 0.68))
-                context.stroke(arm, with: .color(.white.opacity(0.82)), lineWidth: 2)
-            case .tape, .portable, .deck:
-                let shell: Color = style == .tape ? Color(red: 0.18, green: 0.17, blue: 0.19)
-                    : style == .portable ? Color(red: 0.16, green: 0.30, blue: 0.46)
-                    : Color(red: 0.52, green: 0.55, blue: 0.58)
-                context.fill(Path(rect), with: .color(shell))
-                let window = CGRect(x: w * 0.18, y: h * 0.22, width: w * 0.64, height: h * 0.56)
-                context.fill(Path(roundedRect: window, cornerRadius: 4), with: .color(.black.opacity(0.55)))
-                let r = h * 0.16
-                for cx in [w * 0.35, w * 0.65] {
-                    context.stroke(Path(ellipseIn: CGRect(x: cx - r, y: h * 0.5 - r, width: r * 2, height: r * 2)),
-                                   with: .color(.white.opacity(0.85)), lineWidth: 2)
-                }
-            case .clearCD, .portableCD:
-                context.fill(Path(rect), with: .color(style == .clearCD ? Color(red: 0.16, green: 0.19, blue: 0.24)
-                                                      : Color(red: 0.12, green: 0.15, blue: 0.22)))
-                let d = min(w, h) * 0.80
-                let disc = CGRect(x: (w - d) / 2, y: (h - d) / 2, width: d, height: d)
-                context.fill(Path(ellipseIn: disc), with: .linearGradient(
-                    Gradient(colors: [.white.opacity(0.85), Color(red: 0.65, green: 0.88, blue: 0.96), Color(red: 0.92, green: 0.78, blue: 0.94)]),
-                    startPoint: CGPoint(x: disc.minX, y: disc.minY), endPoint: CGPoint(x: disc.maxX, y: disc.maxY)))
-                let hole = d * 0.26
-                context.fill(Path(ellipseIn: CGRect(x: disc.midX - hole / 2, y: disc.midY - hole / 2, width: hole, height: hole)),
-                             with: .color(.black.opacity(0.75)))
-            case .winampBars:
-                context.fill(Path(rect), with: .color(Color(red: 0.04, green: 0.06, blue: 0.09)))
-                let heights = [0.42, 0.72, 0.92, 0.64, 0.82, 0.54, 0.76, 0.48, 0.68, 0.36]
-                let peaks = [0.62, 0.86, 0.98, 0.78, 0.90, 0.70, 0.84, 0.64, 0.78, 0.52]
-                let cols = heights.count
-                let colW = (w - 16) / CGFloat(cols)
-                for c in 0..<cols {
-                    let x = 8 + CGFloat(c) * colW + colW * 0.14
-                    let bw = colW * 0.72
-                    for seg in 0..<7 {
-                        let frac = Double(seg + 1) / 7.0
-                        let y = h - 7 - CGFloat(seg + 1) * ((h - 14) / 7.0) + 1.5
-                        let segH = max(2, ((h - 14) / 7.0) - 2.2)
-                        let color: Color
-                        if palette == .auto {
-                            color = seg >= 5 ? .red : seg >= 3 ? .yellow : Color(red: 0.22, green: 0.92, blue: 0.35)
-                        } else {
-                            color = seg >= 5 ? activeHighlight : seg >= 3 ? activeAccent : activeSecondary
-                        }
-                        context.fill(Path(roundedRect: CGRect(x: x, y: y, width: bw, height: segH), cornerRadius: 1),
-                                     with: .color(color.opacity(frac <= heights[c] ? 0.95 : 0.10)))
-                    }
-                    let capY = h - 7 - CGFloat(peaks[c]) * (h - 14)
-                    context.fill(Path(CGRect(x: x, y: max(4, capY), width: bw, height: 2)), with: .color(palette == .auto ? .white : activeHighlight))
-                }
-            case .phosphorScope:
-                context.fill(Path(rect), with: .color(Color(red: 0.02, green: 0.06, blue: 0.04)))
-                var wave = Path()
-                for i in 0...40 {
-                    let t = Double(i) / 40
-                    let x = t * w
-                    let y = h * 0.5 + sin(t * .pi * 4.5) * h * 0.28 + cos(t * .pi * 9) * h * 0.10
-                    if i == 0 { wave.move(to: CGPoint(x: x, y: y)) }
-                    else { wave.addLine(to: CGPoint(x: x, y: y)) }
-                }
-                let scopeGlow = palette == .auto ? Color(red: 0.22, green: 1.0, blue: 0.53) : activeAccent
-                let scopeCore = palette == .auto ? Color(red: 0.85, green: 1.0, blue: 0.92) : activeHighlight
-                context.stroke(wave, with: .color(scopeGlow.opacity(0.35)), lineWidth: 5)
-                context.stroke(wave, with: .color(scopeCore), lineWidth: 1.8)
-            case .plasmaFlow:
-                context.fill(Path(rect), with: .linearGradient(
-                    Gradient(colors: [Color(red: 0.12, green: 0.05, blue: 0.22), Color(red: 0.04, green: 0.14, blue: 0.25)]),
-                    startPoint: .zero, endPoint: CGPoint(x: w, y: h)))
-                let flowTints = palette == .auto ? [Color.pink, Color.cyan, accent] : [activeSecondary, activeAccent, activeHighlight]
-                for (idx, tint) in flowTints.enumerated() {
-                    var ribbon = Path()
-                    for i in 0...28 {
-                        let t = Double(i) / 28
-                        let y = h * (0.35 + 0.14 * Double(idx)) + sin(t * .pi * 2.5 + Double(idx)) * h * 0.20
-                        let pt = CGPoint(x: t * w, y: y)
-                        if i == 0 { ribbon.move(to: pt) } else { ribbon.addLine(to: pt) }
-                    }
-                    context.stroke(ribbon, with: .color(tint.opacity(0.75)), lineWidth: 3)
-                }
-            case .ambientHalo:
-                context.fill(Path(rect), with: .color(Color(red: 0.03, green: 0.05, blue: 0.09)))
-                let center = CGPoint(x: w / 2, y: h / 2)
-                for r in [h * 0.18, h * 0.30, h * 0.42] {
-                    let ring = Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2))
-                    context.stroke(ring, with: .color(activeAccent.opacity(0.55)), lineWidth: 1.6)
-                }
-                var petal = Path()
-                for i in 0...48 {
-                    let t = Double(i) / 48
-                    let a = t * .pi * 2
-                    let r = h * 0.28 + sin(a * 6) * h * 0.09
-                    let pt = CGPoint(x: center.x + cos(a) * r, y: center.y + sin(a) * r)
-                    if i == 0 { petal.move(to: pt) } else { petal.addLine(to: pt) }
-                }
-                petal.closeSubpath()
-                context.fill(petal, with: .color(activeAccent.opacity(0.22)))
-                context.stroke(petal, with: .color(activeAccent), lineWidth: 1.6)
-            case .stereo:
-                context.fill(Path(rect), with: .color(Color(red: 0.04, green: 0.06, blue: 0.10)))
-                let stereoColors = palette == .auto ? [Color.cyan, Color.green, Color.yellow] : [activeSecondary, activeAccent, activeHighlight]
-                for (row, fill) in [(0.34, 0.78), (0.64, 0.62)] {
-                    let y = h * row
-                    context.fill(Path(roundedRect: CGRect(x: 10, y: y - 4, width: (w - 20) * fill, height: 8), cornerRadius: 3),
-                                 with: .linearGradient(Gradient(colors: stereoColors),
-                                                       startPoint: CGPoint(x: 10, y: y), endPoint: CGPoint(x: w - 10, y: y)))
-                }
-            case .spectrum, .mirror:
-                context.fill(Path(rect), with: .color(Color(red: 0.04, green: 0.06, blue: 0.10)))
-                let bars = [0.35, 0.7, 0.9, 0.55, 0.85, 0.62, 0.45, 0.78, 0.5, 0.3]
-                let step = (w - 16) / CGFloat(bars.count)
-                let midY = style == .mirror ? h * 0.5 : h * 0.78
-                for (i, val) in bars.enumerated() {
-                    let x = 8 + CGFloat(i) * step + 1
-                    let barH = CGFloat(val) * (style == .mirror ? h * 0.38 : h * 0.62)
-                    let top = midY - barH
-                    let totalH = style == .mirror ? barH * 2 : barH
-                    let barColor: Color = palette == .auto
-                        ? Color(hue: Double(i) / Double(bars.count), saturation: 0.75, brightness: 0.95)
-                        : (i % 3 == 0 ? activeHighlight : i % 2 == 0 ? activeAccent : activeSecondary)
-                    context.fill(Path(roundedRect: CGRect(x: x, y: top, width: max(2, step - 2.5), height: totalH), cornerRadius: 1.5),
-                                 with: .color(barColor))
-                }
-            case .radial:
-                context.fill(Path(rect), with: .color(Color(red: 0.04, green: 0.06, blue: 0.10)))
-                let center = CGPoint(x: w / 2, y: h / 2)
-                for i in 0..<18 {
-                    let t = Double(i) / 18
-                    let a = t * .pi * 2
-                    let r1 = h * 0.16
-                    let r2 = h * (0.28 + 0.16 * abs(sin(t * .pi * 4)))
-                    var ray = Path()
-                    ray.move(to: CGPoint(x: center.x + cos(a) * r1, y: center.y + sin(a) * r1))
-                    ray.addLine(to: CGPoint(x: center.x + cos(a) * r2, y: center.y + sin(a) * r2))
-                    let rayColor: Color = palette == .auto
-                        ? Color(hue: t, saturation: 0.75, brightness: 0.95)
-                        : (i % 2 == 0 ? activeAccent : activeSecondary)
-                    context.stroke(ray, with: .color(rayColor), lineWidth: 2)
-                }
-            case .history:
-                context.fill(Path(rect), with: .color(Color(red: 0.04, green: 0.06, blue: 0.10)))
-                let histTints: [(Double, Color)] = palette == .auto
-                    ? [(-1.0, Color.cyan), (1.0, Color.pink)]
-                    : [(-1.0, activeSecondary), (1.0, activeAccent)]
-                for (sign, tint) in histTints {
-                    var path = Path()
-                    path.move(to: CGPoint(x: 0, y: h / 2))
-                    for i in 0...16 {
-                        let t = Double(i) / 16
-                        let amp = (0.15 + 0.25 * abs(sin(t * .pi * 3))) * h * sign
-                        path.addLine(to: CGPoint(x: t * w, y: h / 2 + amp))
-                    }
-                    path.addLine(to: CGPoint(x: w, y: h / 2))
-                    context.fill(path, with: .color(tint.opacity(0.32)))
-                    context.stroke(path, with: .color(tint), lineWidth: 1.5)
-                }
-            case .aurora:
-                context.fill(Path(rect), with: .color(Color(red: 0.03, green: 0.05, blue: 0.10)))
-                let auroraTints = palette == .auto
-                    ? [(0, Color.mint), (1, Color.cyan), (2, Color.purple)]
-                    : [(0, activeAccent), (1, activeSecondary), (2, activeHighlight)]
-                for (layer, tint) in auroraTints {
-                    var wave = Path()
-                    for i in 0...24 {
-                        let t = Double(i) / 24
-                        let y = h * (0.4 + 0.14 * Double(layer)) - sin(t * .pi * 2 + Double(layer)) * h * 0.18
-                        let pt = CGPoint(x: t * w, y: y)
-                        if i == 0 { wave.move(to: pt) } else { wave.addLine(to: pt) }
-                    }
-                    context.stroke(wave, with: .color(tint.opacity(0.85)), lineWidth: 2.2)
-                }
-            case .prism:
-                context.fill(Path(rect), with: .color(Color(red: 0.04, green: 0.05, blue: 0.10)))
-                let center = CGPoint(x: w / 2, y: h / 2)
-                let prismTints = palette == .auto
-                    ? [Color.pink, Color.cyan, Color.yellow]
-                    : [activeSecondary, activeAccent, activeHighlight]
-                for (i, tint) in prismTints.enumerated() {
-                    let r = h * (0.18 + 0.11 * Double(i))
-                    context.stroke(Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
-                                   with: .color(tint.opacity(0.8)), lineWidth: 1.8)
-                }
-            case .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase,
-                 .coronaHalo, .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid,
-                 .floatingDiscs3D, .emberFlow, .prismBloom:
-                PlayerVisualVibes.drawPreview(style, context: context, size: size, accent: accent, palette: palette)
-            }
+        if let index = style.sceneIndex,
+           let image = UIImage(named: "VisualScenes/\(index).png", in: .module, compatibleWith: nil) {
+            Image(uiImage: image).resizable().scaledToFill().accessibilityHidden(true)
+        } else {
+            Image(systemName: "waveform").accessibilityHidden(true)
         }
-        .accessibilityHidden(true)
     }
 }
 
@@ -536,7 +322,7 @@ struct FullVisual: View {
     let change: (Visualizer) -> Void
     let close: () -> Void
     @Environment(\.appLanguage) private var language
-    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.winampBars
+    @AppStorage(Visualizer.signalPreference) private var lastSignal = Visualizer.defaultSignal
     @FocusState private var closeFocused: Bool
 
     var body: some View {
@@ -588,21 +374,8 @@ struct FullVisual: View {
     }
 }
 
-private extension Visualizer {
-    var usesLiveCanvas: Bool {
-        switch self {
-        case .winampBars, .phosphorScope, .plasmaFlow, .ambientHalo,
-             .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase,
-             .coronaHalo, .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid,
-             .floatingDiscs3D, .emberFlow, .prismBloom:
-            return true
-        default:
-            return false
-        }
-    }
-}
-
 final class VisualLiveBuffer: ObservableObject {
+    private(set) var revision = 0
     var targetBands = Array(repeating: 0.0, count: 8)
     var smoothedBands = Array(repeating: 0.0, count: 8)
     var peakHold = PeakHoldMeter(count: 20)
@@ -613,6 +386,7 @@ final class VisualLiveBuffer: ObservableObject {
     private var waterfallTimer: Double = 0
 
     func reset() {
+        revision &+= 1
         targetBands = Array(repeating: 0.0, count: 8)
         smoothedBands = Array(repeating: 0.0, count: 8)
         peakHold = PeakHoldMeter(count: 20)
@@ -669,6 +443,7 @@ struct PlayerVisual: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     @ObservedObject var player: LibraryPlayer
+    var backdrop = false
     var overrideMode: Visualizer? = nil
     var change: ((Visualizer) -> Void)? = nil
     #if os(iOS)
@@ -680,7 +455,6 @@ struct PlayerVisual: View {
     private var mode: Visualizer { (overrideMode ?? selected).playbackMode }
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var strokes = [LightPath]()
     @StateObject private var liveBuffer = VisualLiveBuffer()
     @State private var unavailable = false
 
@@ -715,28 +489,16 @@ struct PlayerVisual: View {
             if unavailable {
                 Text(language[.visualMissing]).font(.caption)
                     .padding(8).background(.black.opacity(0.8), in: Capsule())
-            } else if mode.usesLiveCanvas {
-                TimelineView(.animation(minimumInterval: reduced ? 0.5 : 1.0 / 60.0, paused: unavailable)) { timeline in
-                    LiveVisualizerCanvas(mode: mode, buffer: liveBuffer, date: timeline.date,
-                                         accent: colors.accent, palette: palette, speed: speed, reduced: reduced)
-                }
-            } else {
-                Color(red: 0.028, green: 0.044, blue: 0.082)
-                LightCanvas(strokes: strokes, palette: palette)
-                if mode == .stereo {
-                    GeometryReader { bounds in
-                        Text("L").position(x: bounds.size.width * 0.085, y: bounds.size.height * 0.395)
-                        Text("R").position(x: bounds.size.width * 0.085, y: bounds.size.height * 0.605)
-                    }.font(.caption.monospaced())
-                }
+            } else if let scene = mode.sceneIndex {
+                LiveScene(mode: mode, scene: scene, buffer: liveBuffer, accent: colors.accent, palette: palette,
+                          speed: speed, reduced: reduced, backdrop: backdrop)
+                    .id(mode)
             }
         }
     }
 
     @MainActor
     private func observe() async {
-        var trace = VisualTrace(mode)
-        strokes = []
         liveBuffer.reset()
         unavailable = false
         let token = player.observeVisuals()
@@ -744,48 +506,55 @@ struct PlayerVisual: View {
         var waiting = 0
         var occurrence = player.occurrence
         while !Task.isCancelled {
-            if occurrence != player.occurrence || trace.mode != mode {
+            if occurrence != player.occurrence {
                 occurrence = player.occurrence
-                trace = VisualTrace(mode)
                 liveBuffer.reset()
                 waiting = 0
             }
-            let sample = player.visualSample(bands: trace.mode.bands)
-            if mode.usesLiveCanvas {
-                do {
-                    if let sample, sample.count == 8, sample.allSatisfy({ $0.isFinite && (0...1).contains($0) }) {
-                        waiting = 0
-                        unavailable = false
-                        liveBuffer.push(sample)
-                        try await Task.sleep(nanoseconds: reduced ? 500_000_000 : 16_666_667)
-                    } else {
-                        liveBuffer.reset()
-                        waiting += 125
-                        unavailable = waiting >= 1600
-                        try await Task.sleep(nanoseconds: 125_000_000)
-                    }
-                } catch { return }
-            } else {
-                trace.sample(sample)
-                do {
-                    if trace.size == 0 {
-                        strokes = []
-                        waiting += 125
-                        unavailable = waiting >= 1600
-                        try await Task.sleep(nanoseconds: 125_000_000)
-                    } else {
-                        waiting = 0
-                        unavailable = false
-                        let mult = max(0.5, speed.multiplier)
-                        if !reduced {
-                            strokes = trace.paths(blend: 0.6)
-                            try await Task.sleep(nanoseconds: UInt64((60_000_000.0 / mult).rounded()))
-                        }
-                        strokes = trace.paths()
-                        try await Task.sleep(nanoseconds: reduced ? 500_000_000 : UInt64((65_000_000.0 / mult).rounded()))
-                    }
-                } catch { return }
+            do {
+                if let sample = player.visualSample(bands: true), sample.count == 8,
+                   sample.allSatisfy({ $0.isFinite && (0...1).contains($0) }) {
+                    waiting = 0
+                    unavailable = false
+                    liveBuffer.push(sample)
+                    try await Task.sleep(nanoseconds: reduced ? 500_000_000 : (backdrop ? 41_666_667 : 16_666_667))
+                } else {
+                    if waiting == 0 { liveBuffer.reset() }
+                    waiting += 125
+                    unavailable = waiting >= 1600
+                    try await Task.sleep(nanoseconds: 125_000_000)
+                }
+            } catch { return }
+        }
+    }
+}
+
+private struct LiveScene: View {
+    let mode: Visualizer
+    let scene: Int
+    let buffer: VisualLiveBuffer
+    let accent: Color
+    let palette: VisualPalette
+    let speed: VisualSpeed
+    let reduced: Bool
+    let backdrop: Bool
+    @State private var failed = false
+    @State private var ready = false
+
+    var body: some View {
+        if failed || !MetalSceneView.available {
+            TimelineView(.animation(minimumInterval: reduced ? 0.5 : 1.0 / (backdrop ? 24 : 60))) { timeline in
+                LiveVisualizerCanvas(mode: mode.canvasFallback, buffer: buffer, date: timeline.date,
+                                     accent: accent, palette: palette, speed: speed, reduced: reduced)
             }
+        } else {
+            Color.black.overlay {
+                MetalSceneView(scene: scene, buffer: buffer, accent: accent, palette: palette,
+                               speed: speed, reduced: reduced, backdrop: backdrop,
+                               onReady: { ready = true }, onFailure: { failed = true })
+                    .allowsHitTesting(false)
+                if !ready { SceneArtwork(style: mode) }
+            }.clipped()
         }
     }
 }
@@ -1067,72 +836,6 @@ private struct LiveVisualizerCanvas: View {
         let coreR = side * (0.085 + energy.treble * 0.03)
         let core = Path(ellipseIn: CGRect(x: center.x - coreR, y: center.y - coreR, width: coreR * 2, height: coreR * 2))
         context.stroke(core, with: .color(activeHighlight.opacity(0.85)), lineWidth: 1.8)
-    }
-}
-
-private struct LightCanvas: View {
-    let strokes: [LightPath]
-    let palette: VisualPalette
-    private static let gradients: [Light: Gradient] = Dictionary(uniqueKeysWithValues: Light.allCases.map { light in
-        let colors = light.colors.map(rgbColor)
-        return (light, Gradient(colors: colors))
-    })
-
-    private static func rgbColor(_ value: Int) -> Color {
-        Color(red: Double(value >> 16) / 255, green: Double((value >> 8) & 255) / 255, blue: Double(value & 255) / 255)
-    }
-
-    private func gradient(for light: Light) -> Gradient? {
-        guard palette != .auto, let custom = palette.lightColors else {
-            return Self.gradients[light]
-        }
-        let primary = palette.primaryRGB.map { Color(red: $0.0, green: $0.1, blue: $0.2) } ?? .white
-        let secondary = palette.secondaryRGB.map { Color(red: $0.0, green: $0.1, blue: $0.2) } ?? primary
-        let hl = palette.highlightRGB
-        let highlight = Color(red: hl.0, green: hl.1, blue: hl.2)
-        switch light {
-        case .white:
-            return Gradient(colors: [highlight, highlight])
-        case .cool:
-            return Gradient(colors: [secondary, primary, highlight])
-        case .warm:
-            return Gradient(colors: [primary, highlight])
-        case .echo:
-            return Gradient(colors: [primary, secondary])
-        case .rainbow, .meter:
-            return Gradient(colors: custom.map(Self.rgbColor))
-        }
-    }
-
-    var body: some View {
-        Canvas { context, size in
-            let unit = min(size.width, size.height) / 1000
-            context.scaleBy(x: unit, y: unit)
-            for stroke in strokes {
-                guard let first = stroke.points.first, let last = stroke.points.last,
-                      let strokeGradient = gradient(for: stroke.light) else { continue }
-                let paint = GraphicsContext.Shading.linearGradient(strokeGradient, startPoint: CGPoint(x: 65, y: 0),
-                                                                  endPoint: CGPoint(x: 935, y: 0))
-                var path = Path()
-                path.addLines(stroke.points)
-                if stroke.light != .white {
-                    context.opacity = 0.105 * stroke.alpha
-                    context.stroke(path, with: paint, lineWidth: stroke.width + 16)
-                }
-                context.opacity = stroke.alpha
-                let dash: [CGFloat] = stroke.dash == 0 ? [] : [CGFloat(stroke.dash * 0.68), CGFloat(stroke.dash * 0.32)]
-                context.stroke(path, with: paint, style: StrokeStyle(lineWidth: stroke.width, dash: dash))
-                if stroke.fill > 0 {
-                    if let y = stroke.base {
-                        path.addLine(to: CGPoint(x: last.x, y: y))
-                        path.addLine(to: CGPoint(x: first.x, y: y))
-                    }
-                    path.closeSubpath()
-                    context.opacity = stroke.fill
-                    context.fill(path, with: paint)
-                }
-            }
-        }
     }
 }
 #endif

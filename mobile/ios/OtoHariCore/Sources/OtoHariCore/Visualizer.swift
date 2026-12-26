@@ -20,6 +20,10 @@ public enum Visualizer: String, CaseIterable, Sendable, Identifiable {
     case floatingDiscs3D = "discs.3d"
     case emberFlow = "ember.flow"
     case prismBloom = "prism.bloom"
+    case tidalEcho = "tidal.echo", clockworkIris = "clockwork.iris"
+    case butterflyEffect = "butterfly.effect", polarLights = "polar.lights", lotusTemple = "lotus.temple"
+    case twinVU = "twin.vu", starFlight = "star.flight"
+    case dotCyclone = "dot.cyclone", frequencyRing = "frequency.ring"
     public var cassette: Bool { self == .tape || self == .portable || self == .deck }
     public var disc: Bool { self == .clearCD || self == .portableCD }
     public var turntable: Bool { self == .walnut || self == .studio || self == .ivory }
@@ -47,9 +51,33 @@ public enum Visualizer: String, CaseIterable, Sendable, Identifiable {
     // Playback can replace the artwork with a live signal. Decks belong to a
     // saved artwork tile, even on devices with an old global deck preference.
     public var playbackMode: Visualizer { audioReactive ? upgraded : .none }
-    public static var activeSignals: [Visualizer] {
-        allCases.filter { $0.audioReactive && !$0.isLegacy }
+    // Order is shared by the Android renderer, the Metal shader, its preview files and Next.
+    // Saved settings use the existing raw IDs so an upgrade never loses the listener's choice.
+    public static let activeSignals: [Visualizer] = [
+        .silkPhase, .kaleidoscope, .galaxyDrift, .ambientHalo, .tidalEcho, .floatingDiscs3D,
+        .nebulaWarp, .clockworkIris, .emberFlow, .coronaHalo, .prismBloom, .laserGrid,
+        .butterflyEffect, .polarLights, .lotusTemple,
+        .winampBars, .phosphorScope, .twinVU, .frequencyPeaks, .starFlight, .plasmaFlow,
+        .stargate3D, .dotCyclone, .frequencyRing, .spectrogram
+    ]
+    public static let defaultSignal = Visualizer.silkPhase
+    public var sceneIndex: Int? { Self.activeSignals.firstIndex(of: upgraded) }
+
+    /// A lightweight equivalent for devices where Metal is unavailable.
+    public var canvasFallback: Visualizer {
+        switch self {
+        case .tidalEcho: return .plasmaFlow
+        case .clockworkIris, .lotusTemple: return .kaleidoscope
+        case .butterflyEffect: return .silkPhase
+        case .polarLights: return .nebulaWarp
+        case .twinVU: return .winampBars
+        case .starFlight: return .stargate3D
+        case .dotCyclone: return .galaxyDrift
+        case .frequencyRing: return .coronaHalo
+        default: return self
+        }
     }
+
     public static func restore(_ rawValue: String?) -> Visualizer {
         guard let rawValue, let mode = Visualizer(rawValue: rawValue) else { return .none }
         return mode.upgraded
@@ -68,150 +96,7 @@ public enum Visualizer: String, CaseIterable, Sendable, Identifiable {
         case .history: return language[.visualHistory]
         case .aurora: return language[.visualAurora]
         case .prism: return language[.visualPrism]
-        case .winampBars:
-            switch language {
-            case .en: return title
-            case .fr: return "Barres rétro à crête"
-            case .es: return "Barras clásicas con pico"
-            case .de: return "Klassische Peak-Hold-Balken"
-            case .it: return "Barre classiche peak-hold"
-            case .ja: return "クラシックピークホールド"
-            }
-        case .phosphorScope:
-            switch language {
-            case .en: return title
-            case .fr: return "Oscilloscope phosphore"
-            case .es: return "Osciloscopio de fósforo"
-            case .de: return "Phosphor-Oszilloskop"
-            case .it: return "Oscilloscopio al fosforo"
-            case .ja: return "蛍光オシロスコープ"
-            }
-        case .plasmaFlow:
-            switch language {
-            case .en: return title
-            case .fr: return "Flux plasma"
-            case .es: return "Flujo de plasma"
-            case .de: return "Plasmafluss"
-            case .it: return "Flusso plasma"
-            case .ja: return "プラズマフロー"
-            }
-        case .ambientHalo:
-            switch language {
-            case .en: return title
-            case .fr: return "Halo ambiant"
-            case .es: return "Halo ambiental"
-            case .de: return "Ambient-Halo"
-            case .it: return "Alone ambientale"
-            case .ja: return "アンビエントハロー"
-            }
-        case .stargate3D:
-            switch language {
-            case .en: return title
-            case .fr: return "Portail 3D Stargate"
-            case .es: return "Portal 3D Stargate"
-            case .de: return "3D-Stargate-Tunnel"
-            case .it: return "Portale 3D Stargate"
-            case .ja: return "スターゲイト 3D"
-            }
-        case .nebulaWarp:
-            switch language {
-            case .en: return title
-            case .fr: return "Distorsion nébuleuse"
-            case .es: return "Distorsión nebular"
-            case .de: return "Nebel-Warp"
-            case .it: return "Distorsione nebulosa"
-            case .ja: return "星雲ワープ"
-            }
-        case .frequencyPeaks:
-            switch language {
-            case .en: return title
-            case .fr: return "Crêtes de fréquences 3D"
-            case .es: return "Picos de frecuencia 3D"
-            case .de: return "3D-Frequenzgipfel"
-            case .it: return "Picchi di frequenza 3D"
-            case .ja: return "3D 周波数ピーク"
-            }
-        case .silkPhase:
-            switch language {
-            case .en: return title
-            case .fr: return "Oscilloscope soie en phase"
-            case .es: return "Osciloscopio de fase seda"
-            case .de: return "Seiden-Phasenoszilloskop"
-            case .it: return "Oscilloscopio di fase seta"
-            case .ja: return "シルク位相スコープ"
-            }
-        case .coronaHalo:
-            switch language {
-            case .en: return title
-            case .fr: return "Couronne solaire"
-            case .es: return "Corona solar"
-            case .de: return "Sonnenkorona"
-            case .it: return "Corona solare"
-            case .ja: return "太陽コロナ"
-            }
-        case .kaleidoscope:
-            switch language {
-            case .en: return title
-            case .fr: return "Kaléidoscope cristal"
-            case .es: return "Caleidoscopio cristal"
-            case .de: return "Kristall-Kaleidoskop"
-            case .it: return "Caleidoscopio cristallo"
-            case .ja: return "クリスタル万華鏡"
-            }
-        case .galaxyDrift:
-            switch language {
-            case .en: return title
-            case .fr: return "Galaxie spirale"
-            case .es: return "Galaxia espiral"
-            case .de: return "Spiralgalaxie"
-            case .it: return "Galassia a spirale"
-            case .ja: return "渦巻銀河"
-            }
-        case .spectrogram:
-            switch language {
-            case .en: return title
-            case .fr: return "Spectrogramme haute déf."
-            case .es: return "Espectrograma HD"
-            case .de: return "Hi-Res-Spektrogramm"
-            case .it: return "Spettrogramma HD"
-            case .ja: return "高精細スペクトログラム"
-            }
-        case .laserGrid:
-            switch language {
-            case .en: return title
-            case .fr: return "Grille synthwave"
-            case .es: return "Rejilla synthwave"
-            case .de: return "Synthwave-Raster"
-            case .it: return "Griglia synthwave"
-            case .ja: return "シンセウェーブグリッド"
-            }
-        case .floatingDiscs3D:
-            switch language {
-            case .en: return title
-            case .fr: return "Disques flottants 3D"
-            case .es: return "Discos flotantes 3D"
-            case .de: return "Schwebende 3D-Scheiben"
-            case .it: return "Dischi fluttuanti 3D"
-            case .ja: return "フローティングディスク 3D"
-            }
-        case .emberFlow:
-            switch language {
-            case .en: return title
-            case .fr: return "Flux de braises"
-            case .es: return "Flujo de brasas"
-            case .de: return "Glutstrom"
-            case .it: return "Flusso di braci"
-            case .ja: return "エンバーフロー"
-            }
-        case .prismBloom:
-            switch language {
-            case .en: return title
-            case .fr: return "Éclat de prisme"
-            case .es: return "Refracción de prisma"
-            case .de: return "Prismen-Refraktion"
-            case .it: return "Rifrazione prismatica"
-            case .ja: return "プリズム・ブルーム"
-            }
+        // Scene titles are proper names. The category and controls remain localized.
         default: return title
         }
     }
@@ -219,7 +104,7 @@ public enum Visualizer: String, CaseIterable, Sendable, Identifiable {
     public func signal(last: Visualizer) -> Visualizer {
         if audioReactive { return upgraded }
         if last.audioReactive { return last.upgraded }
-        return .winampBars
+        return Self.defaultSignal
     }
 
     public func toggled(last: Visualizer, artwork _: Visualizer = .none) -> Visualizer {
@@ -229,7 +114,7 @@ public enum Visualizer: String, CaseIterable, Sendable, Identifiable {
 
     public var nextSignal: Visualizer {
         let signals = Self.activeSignals
-        guard let i = signals.firstIndex(of: upgraded) else { return signals.first ?? .winampBars }
+        guard let i = signals.firstIndex(of: upgraded) else { return Self.defaultSignal }
         return signals[(i + 1) % signals.count]
     }
 
@@ -252,92 +137,56 @@ public enum Visualizer: String, CaseIterable, Sendable, Identifiable {
         case .history: return "Level history"
         case .aurora: return "Aurora ribbons"
         case .prism: return "Prism bloom"
-        case .winampBars: return "Classic peak-hold bars"
-        case .phosphorScope: return "Phosphor oscilloscope"
-        case .plasmaFlow: return "Plasma flow"
-        case .ambientHalo: return "Ambient halo"
-        case .stargate3D: return "Stargate 3D"
-        case .nebulaWarp: return "Nebula warp"
-        case .frequencyPeaks: return "3D frequency peaks"
-        case .silkPhase: return "Silk phase scope"
-        case .coronaHalo: return "Solar corona"
-        case .kaleidoscope: return "Crystal kaleidoscope"
-        case .galaxyDrift: return "Spiral galaxy"
-        case .spectrogram: return "Hi-res spectrogram"
-        case .laserGrid: return "Synthwave grid"
-        case .floatingDiscs3D: return "Floating discs 3D"
-        case .emberFlow: return "Ember flow"
-        case .prismBloom: return "Prism bloom"
+        case .silkPhase: return "Silk Current"
+        case .kaleidoscope: return "Prism Palace"
+        case .galaxyDrift: return "Spiral Arm"
+        case .ambientHalo: return "Magnetic Bloom"
+        case .tidalEcho: return "Tidal Echo"
+        case .floatingDiscs3D: return "Liquid Chrome"
+        case .nebulaWarp: return "Abyssal Drift"
+        case .clockworkIris: return "Clockwork Iris"
+        case .emberFlow: return "Molten Veins"
+        case .coronaHalo: return "Solar Storm"
+        case .prismBloom: return "Glass Garden"
+        case .laserGrid: return "Midnight Drive"
+        case .butterflyEffect: return "Butterfly Effect"
+        case .polarLights: return "Polar Lights"
+        case .lotusTemple: return "Lotus Temple"
+        case .winampBars: return "Peak Parade"
+        case .phosphorScope: return "Vector Scope"
+        case .twinVU: return "Twin VU"
+        case .frequencyPeaks: return "Mountain Range"
+        case .starFlight: return "Star Flight"
+        case .plasmaFlow: return "Plasma Tile"
+        case .stargate3D: return "Neon Tunnel"
+        case .dotCyclone: return "Dot Cyclone"
+        case .frequencyRing: return "Frequency Ring"
+        case .spectrogram: return "Spectral Rain"
         }
     }
 
     public enum PickerGroup: CaseIterable, Sendable {
-        case artwork, vibes, retro, modern
+        case artwork, modern, retro
 
-        public var title: String {
+        public func label(_ language: AppLanguage) -> String {
             switch self {
-            case .artwork: return "Artwork & Media"
-            case .vibes: return "MilkDrop & Vibralizer Vibes"
-            case .retro: return "Retro / Winamp-Inspired"
-            case .modern: return "Modern Reactive"
+            case .artwork: return language[.visualNone]
+            case .modern: return language[.visualImmersive]
+            case .retro: return language[.visualOldSchool]
             }
         }
 
         public var styles: [Visualizer] {
-            Visualizer.allCases.filter { !$0.isLegacy && $0.pickerGroup == self }
+            switch self {
+            case .artwork: return Visualizer.allCases.filter { !$0.audioReactive }
+            case .modern, .retro: return Visualizer.activeSignals.filter { $0.pickerGroup == self }
+            }
         }
     }
 
     public var pickerGroup: PickerGroup {
-        switch self {
-        case .none, .walnut, .studio, .ivory, .tape, .portable, .deck, .clearCD, .portableCD:
-            return .artwork
-        case .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase, .coronaHalo,
-             .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid,
-             .floatingDiscs3D, .emberFlow, .prismBloom:
-            return .vibes
-        case .winampBars, .phosphorScope, .stereo, .spectrum, .mirror:
-            return .retro
-        case .plasmaFlow, .ambientHalo, .aurora, .prism, .radial, .history:
-            return .modern
-        }
-    }
-
-    public var tagline: String {
-        switch self {
-        case .none: return "Follow saved layout"
-        case .walnut: return "Warm wood deck"
-        case .studio: return "Matte slate platter"
-        case .ivory: return "Cream minimalist deck"
-        case .tape: return "Classic smoke shell"
-        case .portable: return "Vertical Walkman deck"
-        case .deck: return "Brushed aluminum deck"
-        case .clearCD: return "Transparent jewel lid"
-        case .portableCD: return "Compact disc player"
-        case .stargate3D: return "Receding 3D portal rings"
-        case .nebulaWarp: return "Fluid curl spiral vortex"
-        case .frequencyPeaks: return "3D scrolling terrain ridges"
-        case .silkPhase: return "Harmonic Lissajous trails"
-        case .coronaHalo: return "Solar flare spectrum rays"
-        case .kaleidoscope: return "8-fold crystal mandala"
-        case .galaxyDrift: return "3-arm spiral starfield"
-        case .spectrogram: return "Rolling waterfall heatmap"
-        case .laserGrid: return "Neon horizon & bass sun"
-        case .floatingDiscs3D: return "3D spinning harmonic discs"
-        case .emberFlow: return "Laminar flames & rising sparks"
-        case .prismBloom: return "Faceted crystal light refraction"
-        case .winampBars: return "LED segments & peak caps"
-        case .phosphorScope: return "CRT wave & glow trails"
-        case .stereo: return "Dual-channel VU bars"
-        case .spectrum: return "48-band analyzer"
-        case .mirror: return "Symmetrical equalizer"
-        case .plasmaFlow: return "Swirling MilkDrop ribbons"
-        case .ambientHalo: return "Breathing rings & petals"
-        case .aurora: return "Layered harmonic curtains"
-        case .prism: return "Expanding floral waves"
-        case .radial: return "Circular bar burst"
-        case .history: return "Rolling stereo trace"
-        }
+        guard let index = sceneIndex else { return .artwork }
+        return index < 15 ? .modern : .retro
     }
 }
 
@@ -567,7 +416,7 @@ public struct VisualTrace: Sendable {
             paths.append(LightPath(points: [CGPoint(x: x, y: y), CGPoint(x: endX, y: endY)],
                                    light: light, width: width, alpha: alpha, dash: dash))
         }
-        switch mode {
+        switch mode.canvasFallback {
         case .none, .walnut, .studio, .ivory, .tape, .portable, .deck, .clearCD, .portableCD: break
         case .stereo:
             for i in 0...1 {
@@ -908,6 +757,9 @@ public struct VisualTrace: Sendable {
                 return CGPoint(x: 500 + cos(a) * r, y: 500 + sin(a) * r)
             }
             paths.append(LightPath(points: halo, light: .echo, width: 3.5, alpha: 0.72, fill: 0.06))
+        default:
+            // Extra Metal styles map to the closest of the pre-existing drawing paths.
+            break
         }
         return paths
     }

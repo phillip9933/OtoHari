@@ -1,28 +1,30 @@
 import XCTest
 @testable import OtoHariCore
+@testable import OtoHariListening
 
 final class VisualizerTests: XCTestCase {
     func testLiveStylesHaveDistinctLabelsInEveryLanguage() {
         let modes = Visualizer.activeSignals
-        XCTAssertEqual(modes.count, 16)
+        XCTAssertEqual(modes.count, 25)
         for language in AppLanguage.allCases {
             XCTAssertEqual(Set(modes.map { $0.label(language) }).count, modes.count)
-            for mode in modes { XCTAssertEqual(language == .en, mode.title == mode.label(language)) }
+            XCTAssertNotEqual(Visualizer.PickerGroup.modern.label(language), Visualizer.PickerGroup.retro.label(language))
+            for mode in modes { XCTAssertEqual(mode.title, mode.label(language)) }
         }
     }
 
     func testLayoutButtonRestoresArtworkAndCyclesOnlyLiveStyles() {
-        XCTAssertEqual(Visualizer.none.signal(last: .portableCD), .winampBars)
+        XCTAssertEqual(Visualizer.none.signal(last: .portableCD), .silkPhase)
         XCTAssertEqual(Visualizer.deck.toggled(last: .radial, artwork: .none), .coronaHalo)
         XCTAssertEqual(Visualizer.stereo.toggled(last: .history, artwork: .portableCD), .none)
         XCTAssertEqual(Visualizer.aurora.toggled(last: .mirror, artwork: .prism), .none)
         XCTAssertEqual(Visualizer.history.signal(last: .mirror), .spectrogram)
         let signals = Visualizer.activeSignals
-        XCTAssertEqual(signals.count, 16)
-        XCTAssertEqual(Visualizer.allCases.count, 32)
+        XCTAssertEqual(signals.count, 25)
+        XCTAssertEqual(Visualizer.allCases.count, 41)
         XCTAssertEqual(Set(Visualizer.allCases.map(\.rawValue)).count, Visualizer.allCases.count)
-        XCTAssertEqual(signals.map(\.nextSignal), Array(signals.dropFirst()) + [.winampBars])
-        XCTAssertEqual(Visualizer.none.nextSignal, .winampBars)
+        XCTAssertEqual(signals.map(\.nextSignal), Array(signals.dropFirst()) + [.silkPhase])
+        XCTAssertEqual(Visualizer.none.nextSignal, .silkPhase)
         XCTAssertEqual(Visualizer.spectrum.nextSignal, .phosphorScope)
     }
 
@@ -78,12 +80,11 @@ final class VisualizerTests: XCTestCase {
         XCTAssertEqual(Visualizer.restore("missing.visualizer"), .none)
         let visibleStyles = Visualizer.PickerGroup.allCases.flatMap(\.styles)
         XCTAssertTrue(visibleStyles.allSatisfy { !$0.isLegacy })
-        // Picker groups and the cross-platform playback cycle have different orders.
         let reactive = visibleStyles.filter(\.audioReactive)
-        XCTAssertEqual(reactive.count, 16)
+        XCTAssertEqual(reactive.count, 25)
         XCTAssertEqual(Set(reactive), Set(Visualizer.activeSignals))
         XCTAssertEqual(Visualizer.activeSignals.count, reactive.count)
-        XCTAssertEqual(visibleStyles.count, 25)
+        XCTAssertEqual(visibleStyles.count, 34)
     }
 
     func testSpoolsConserveTapeAndDiscKeepsItsOwnPeriod() {
@@ -186,46 +187,119 @@ final class VisualizerTests: XCTestCase {
             XCTAssertEqual(mode.rawValue, raw)
             XCTAssertEqual(Visualizer(rawValue: raw), mode)
         }
-        let added: [Visualizer] = [.winampBars, .phosphorScope, .plasmaFlow, .ambientHalo]
-        for mode in added {
-            XCTAssertTrue(mode.audioReactive)
-            XCTAssertTrue(mode.bands)
-            XCTAssertFalse(mode.tagline.isEmpty)
-        }
-        let vibes: [Visualizer] = [
-            .stargate3D, .nebulaWarp, .frequencyPeaks, .silkPhase, .coronaHalo,
-            .kaleidoscope, .galaxyDrift, .spectrogram, .laserGrid,
-            .floatingDiscs3D, .emberFlow, .prismBloom
+        let expected = [
+            "silk.phase", "kaleidoscope", "galaxy.drift", "ambientHalo", "tidal.echo", "discs.3d", "nebula.warp",
+            "clockwork.iris", "ember.flow", "corona.halo", "prism.bloom", "laser.grid", "butterfly.effect",
+            "polar.lights", "lotus.temple", "winampBars", "phosphorScope", "twin.vu", "frequency.peaks",
+            "star.flight", "plasmaFlow", "stargate.3d", "dot.cyclone", "frequency.ring", "spectrogram"
         ]
-        let expectedVibeRaw: [(Visualizer, String)] = [
-            (.stargate3D, "stargate.3d"), (.nebulaWarp, "nebula.warp"), (.frequencyPeaks, "frequency.peaks"),
-            (.silkPhase, "silk.phase"), (.coronaHalo, "corona.halo"), (.kaleidoscope, "kaleidoscope"),
-            (.galaxyDrift, "galaxy.drift"), (.spectrogram, "spectrogram"), (.laserGrid, "laser.grid"),
-            (.floatingDiscs3D, "discs.3d"), (.emberFlow, "ember.flow"), (.prismBloom, "prism.bloom")
-        ]
-        for (mode, raw) in expectedVibeRaw {
-            XCTAssertEqual(mode.rawValue, raw)
-            XCTAssertEqual(Visualizer(rawValue: raw), mode)
-            XCTAssertTrue(mode.audioReactive)
-            XCTAssertTrue(mode.bands)
-            XCTAssertEqual(mode.pickerGroup, .vibes)
-            XCTAssertFalse(mode.tagline.isEmpty)
+        let immersive = Visualizer.PickerGroup.modern.styles
+        let retro = Visualizer.PickerGroup.retro.styles
+        XCTAssertEqual(immersive.count, 15)
+        XCTAssertEqual(retro.count, 10)
+        XCTAssertEqual(immersive + retro, Visualizer.activeSignals)
+        XCTAssertEqual(Visualizer.activeSignals.map(\.rawValue), expected)
+        XCTAssertEqual(Visualizer.activeSignals.map(\.sceneIndex), (0..<25).map { Optional($0) })
+        for (index, key) in expected.enumerated() {
+            let mode = Visualizer.restore(key)
+            XCTAssertTrue(mode.audioReactive && mode.bands)
+            XCTAssertEqual(mode.sceneIndex, index)
+            XCTAssertTrue(mode.canvasFallback.audioReactive && mode.canvasFallback.bands)
         }
-        XCTAssertEqual(Visualizer.PickerGroup.allCases, [.artwork, .vibes, .retro, .modern])
-        XCTAssertEqual(Visualizer.allCases.filter { $0.pickerGroup == .vibes }, vibes)
-        XCTAssertEqual(Visualizer.PickerGroup.vibes.styles, vibes)
-        XCTAssertEqual(Visualizer.PickerGroup.retro.styles, [.winampBars, .phosphorScope])
-        XCTAssertEqual(Visualizer.PickerGroup.modern.styles, [.plasmaFlow, .ambientHalo])
-        XCTAssertEqual(Visualizer.winampBars.pickerGroup, .retro)
-        XCTAssertEqual(Visualizer.phosphorScope.pickerGroup, .retro)
-        XCTAssertEqual(Visualizer.plasmaFlow.pickerGroup, .modern)
-        XCTAssertEqual(Visualizer.ambientHalo.pickerGroup, .modern)
-        for mode in Visualizer.allCases {
-            XCTAssertFalse(mode.tagline.isEmpty)
-            if mode.pickerGroup != .artwork {
-                XCTAssertTrue(mode.audioReactive)
-            }
+        XCTAssertTrue(Visualizer.PickerGroup.artwork.styles.allSatisfy { $0.sceneIndex == nil })
+    }
+
+    func testSceneResourcesMatchEveryStyle() throws {
+        let source = try XCTUnwrap(Bundle.module.url(forResource: "scenes", withExtension: "msl", subdirectory: "VisualScenes"))
+        let shader = try String(contentsOf: source, encoding: .utf8)
+        for name in ["sceneVertex", "sceneFragment", "scenePresent"] {
+            XCTAssertTrue(shader.contains(name))
         }
+        var frames = Set<Data>()
+        for scene in Visualizer.activeSignals.indices {
+            let url = try XCTUnwrap(Bundle.module.url(forResource: "\(scene)", withExtension: "png", subdirectory: "VisualScenes"))
+            let frame = try Data(contentsOf: url)
+            XCTAssertTrue(frame.starts(with: [0x89, 0x50, 0x4e, 0x47]))
+            XCTAssertTrue(frames.insert(frame).inserted, "Duplicate preview for scene \(scene)")
+        }
+    }
+
+    #if canImport(MetalKit)
+    func testAllScenePipelinesCompileOnMetal() throws {
+        guard ScenePipelines.device != nil else { throw XCTSkip("No Metal device on this host") }
+        for index in Visualizer.activeSignals.indices {
+            XCTAssertNotNil(ScenePipelines(scene: index), Visualizer.activeSignals[index].title)
+        }
+    }
+    #endif
+
+    func testScenePulseAndMotionFollowSignalAndRespectReduceMotion() {
+        var frame = VisualSceneFrame()
+        let lows = [1.0, 1, 0, 0, 0, 0, 0, 0]
+        let highs = [0.0, 0, 0, 0, 0, 0, 1, 1]
+        func next(_ bands: [Double], reduced: Bool = false, palette: VisualPalette = .auto) {
+            frame.step(width: 720, height: 480, dt: 0.1, samples: bands,
+                       palette: palette, accent: SIMD3(0.25, 0.75, 1),
+                       speed: .normal, reduced: reduced, hasPrevious: true)
+        }
+        next(lows)
+        XCTAssertEqual(frame.uniforms.count * MemoryLayout<SIMD4<Float>>.stride, 160)
+        XCTAssertEqual(frame.uniforms[0].w, 0.08)
+        let attack = 1 - pow(Float(0.52), 4)
+        XCTAssertEqual(frame.uniforms[1], SIMD4(attack, 0, 0, 0.45 * attack))
+        XCTAssertEqual(frame.uniforms[2].x, 1)
+        XCTAssertLessThan(frame.uniforms[2].y, 0.1)
+        XCTAssertEqual(frame.uniforms[2].z, 0)
+        XCTAssertEqual(frame.uniforms[2].w, 1)
+        XCTAssertEqual(frame.uniforms[5], SIMD4(0.25, 0.75, 1, 0))
+        for _ in 0..<8 { next(highs, palette: .lime) }
+        XCTAssertEqual(frame.uniforms[1].z, 2.0 / 3.0, accuracy: 0.001)
+        XCTAssertGreaterThan(frame.uniforms[2].y, 0.9)
+        XCTAssertLessThan(frame.uniforms[2].x, 1)
+        XCTAssertEqual(frame.uniforms[2].z, 1)
+        let elapsed = frame.uniforms[0].z
+        XCTAssertGreaterThan(elapsed, 0)
+        next(lows, reduced: true)
+        XCTAssertEqual(frame.uniforms[0].z, elapsed)
+        XCTAssertEqual(frame.uniforms[2].w, 0)
+        XCTAssertEqual(frame.uniforms[5].w, 1)
+        next(Array(repeating: .nan, count: 8), reduced: true)
+        XCTAssertEqual(frame.uniforms[2].y, 0.5)
+        XCTAssertEqual(frame.uniforms[1], .zero)
+    }
+
+    func testPeakParadeCapsHoldThenDecayAcrossAllEightBands() {
+        var frame = VisualSceneFrame()
+        func advance(_ sample: Double, reduced: Bool = false) {
+            frame.step(width: 500, height: 500, dt: 0.05,
+                       samples: Array(repeating: sample, count: 8), palette: .auto, accent: .zero,
+                       speed: .energetic, reduced: reduced, hasPrevious: true)
+        }
+        advance(1)
+        let peak = 1 - pow(Float(0.52), 3)
+        for _ in 0..<3 { advance(0) }
+        XCTAssertEqual(frame.uniforms[8], SIMD4(repeating: peak))
+        XCTAssertEqual(frame.uniforms[9], SIMD4(repeating: peak))
+        advance(0)
+        XCTAssertEqual(frame.uniforms[8].x, peak - 0.62 * 0.02, accuracy: 0.0001)
+        for _ in 0..<2 { advance(0) }
+        XCTAssertEqual(frame.uniforms[9].w, peak - 0.62 * 0.12, accuracy: 0.0001)
+        advance(1)
+        XCTAssertEqual(frame.uniforms[9], frame.uniforms[4])
+        advance(0.2, reduced: true)
+        XCTAssertEqual(frame.uniforms[8], frame.uniforms[3])
+        XCTAssertEqual(frame.uniforms[9], frame.uniforms[4])
+    }
+
+    func testSceneWorkSizeKeepsAspectAndRespectsBudget() {
+        let wide = VisualSceneFrame.size(width: 2560, height: 1440, limit: 768)
+        XCTAssertEqual(wide.width, 768)
+        XCTAssertEqual(wide.height, 432)
+        let tall = VisualSceneFrame.size(width: 900, height: 1800, limit: 256)
+        XCTAssertEqual(tall.width, 128)
+        XCTAssertEqual(tall.height, 256)
+        XCTAssertEqual(VisualSceneFrame.size(width: 0, height: 0, limit: 256).width, 1)
+        XCTAssertEqual(VisualSceneFrame.size(width: 42, height: 42, limit: 256).width, 42)
     }
 
     func testAudioEnergySplitsBassMidTrebleSafely() {
@@ -276,7 +350,7 @@ final class VisualizerTests: XCTestCase {
         let bass = [1.0, 0.9, 0.2, 0.1, 0.0, 0.0, 0.0, 0.0]
         let treble = [0.0, 0.0, 0.0, 0.1, 0.2, 0.8, 0.95, 1.0]
         let modes = Visualizer.activeSignals
-        XCTAssertEqual(modes.count, 16)
+        XCTAssertEqual(modes.count, 25)
         for mode in modes {
             var bassTrace = VisualTrace(mode)
             var trebleTrace = VisualTrace(mode)

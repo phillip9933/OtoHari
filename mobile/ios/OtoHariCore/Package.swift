@@ -12,7 +12,7 @@ let package = Package(name: "OtoHariCore",
         .target(name: "OtoHariCore", dependencies: ["LayoutCompression"]),
         .target(name: "OtoHariHome", dependencies: ["OtoHariCore"]),
         .target(name: "OtoHariListening", dependencies: ["OtoHariCore", "OtoHariPlayback", "OtoHariHome"],
-                resources: [.process("Finishes"), .process("Navigation.xcassets"),
+                resources: [.copy("VisualScenes"), .process("Finishes"), .process("Navigation.xcassets"),
                             .process("NavigationPNG"), .copy("oh_style_sample.webp"), .copy("Lucide-LICENSE.txt")]),
         .target(name: "OtoHariDSP", linkerSettings: [
             .linkedFramework("MediaToolbox", .when(platforms: [.iOS, .tvOS])),
