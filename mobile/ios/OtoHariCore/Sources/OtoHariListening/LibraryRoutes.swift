@@ -234,14 +234,14 @@ extension Library {
                     shelf: page.shelf,
                     fromSmart: page.fromSmart,
                     hasByEar: page.byEar != nil,
-                    guideID: page.guide?.id
+                    guideID: page.guide?.navigationID
                 )
             },
             editionsPinID: editions ? detail?.id : nil,
             albumTransfers: albumTransfers,
             playlistDiscovery: playlistDiscovery,
             byEarActive: byEar != nil,
-            exploreID: (exploring || guide != nil) ? (guide?.id ?? "charts") : nil,
+            exploreID: (exploring || guide != nil) ? (guide?.navigationID ?? "charts") : nil,
             catalogKey: catalog ? (initialArtist?.id ?? (lookup ?? source.query)) : nil,
             weekly: weekly,
             weeklySettings: weeklySettings,
@@ -1030,8 +1030,8 @@ extension Library {
             }
         case .boardItem:
             browsing(split: split && recap == nil, metrics: metrics)
-        case .category, .section(_, _, let idx) where idx == history.count, .detail(_, _, let idx) where idx == history.count:
-            if !isTop, case .category = route, let first = history.first, first.source.detail == nil {
+        case .category:
+            if !isTop, let first = history.first, first.source.detail == nil {
                 snapshotPage(first)
             } else {
                 browsing(split: split && recap == nil, metrics: metrics)
@@ -1086,7 +1086,7 @@ extension Library {
                         }
                     }
                     if !page.picks.isEmpty {
-                        ForEach(page.picks.prefix(20)) { pick in
+                        ForEach(page.picks.prefix(20), id: \.pin.id) { pick in
                             HStack(spacing: 10) {
                                 AlbumThumbnail(session: session, id: pick.pin.directTrack?.albumId ?? pick.pin.key,
                                                side: 44, artist: pick.pin.kind == .artist ? pick.pin : nil)
@@ -1796,7 +1796,8 @@ extension Library {
                                               route: selectionRoute, expired: forget, add: { playlistTool = .add($0) },
                                               model: phoneSelection, removal: playlistRemoval,
                                               manageDownloads: tab == .downloads && detail == nil && fileSearch == nil))
-                #else
+                #endif
+                #if os(tvOS)
                 if split {
                     GeometryReader { panel in
                         playerPanel(target: player.preferences.layoutOverride ?? windowTarget(panel.size))

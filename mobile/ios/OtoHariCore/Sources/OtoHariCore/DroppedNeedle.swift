@@ -578,7 +578,7 @@ public struct DroppedNeedle {
     public struct LibrarySession {
         package let policy: NetworkPolicy
         package let routeController: ServerRouteController
-        private let revokeRequest: (URLRequest, Int) async throws -> Reply
+        private let unroutedFetch: (URLRequest, Int) async throws -> Reply
         public var offlineOnly: Bool { policy.offlineOnly }
 
         // Older servers ignore unknown query fields on downloads/clear. Never probe support with a write.
@@ -587,8 +587,8 @@ public struct DroppedNeedle {
             var call = URLRequest(url: routeController.activeBaseURL.appendingPathComponent("openapi.json"),
                                   cachePolicy: .reloadIgnoringLocalCacheData)
             call.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-            let prepared = routeController.prepareRequest(call, schemaProbe: true)
-            let reply = try await routeController.execute(prepared, limit: 4_194_304, originalFetch: client.fetch, schemaProbe: true)
+            // The regular session fetch routes again as a non-probe and drops the proxy headers.
+            let reply = try await routeController.execute(call, limit: 4_194_304, originalFetch: unroutedFetch, schemaProbe: true)
             guard reply.status == 200, let spec = try JSONSerialization.jsonObject(with: reply.data) as? Row,
                   let params = spec.row("paths").row("/api/v3/downloads/clear").row("post")["parameters"] as? [Row]
             else { return false }
@@ -613,7 +613,7 @@ public struct DroppedNeedle {
             self.routeController = routeController
             self.token = token
             self.device = device
-            revokeRequest = client.fetch
+            unroutedFetch = client.fetch
             var guarded = client
             guarded.fetch = { request, limit in
                 try policy.check()
@@ -768,7 +768,7 @@ public struct DroppedNeedle {
         public func revoke() async throws {
             var call = request("auth/logout")
             call.httpMethod = "POST"
-            guard try await routeController.execute(call, limit: 65536, originalFetch: revokeRequest).status == 204 else {
+            guard try await routeController.execute(call, limit: 65536, originalFetch: unroutedFetch).status == 204 else {
                 throw DNError.invalidResponse
             }
         }

@@ -352,7 +352,7 @@ package final class ServerRouteController: @unchecked Sendable {
         prepareRequest(request, schemaProbe: false)
     }
 
-    package func execute(
+    func execute(
         _ request: URLRequest,
         limit: Int,
         originalFetch: @escaping (URLRequest, Int) async throws -> Reply,

@@ -921,7 +921,8 @@ final class PlayerGridTests: XCTestCase {
         XCTAssertEqual(landscape.backgroundTreatment, .albumGradient)
         XCTAssertTrue(landscape.usesWaveform)
         XCTAssertTrue(try XCTUnwrap(landscape.item(.upNext)).preview)
-        XCTAssertLessThan(try XCTUnwrap(landscape.item(.artwork)).x + try XCTUnwrap(landscape.item(.artwork)).w,
+        let art = try XCTUnwrap(landscape.item(.artwork))
+        XCTAssertLessThan(art.x + art.w,
                           try XCTUnwrap(landscape.item(.title)).x)
         XCTAssertNotNil(landscape.item(.shuffle))
         XCTAssertNotNil(landscape.item(.repeatMode))

@@ -7,7 +7,7 @@ public struct Pin: Codable, Identifiable, Equatable, Sendable {
     public let key, detail: String
     public internal(set) var title: String
     let track: Track?
-    let radioID: String?
+    package let radioID: String?
     package var artworkGroup: String? { kind == .album ? radioID : catalogAlbum?.group }
     // Optional so existing saved pins continue to decode. Only completed local files can resolve these IDs.
     var lastBatch: [String]?

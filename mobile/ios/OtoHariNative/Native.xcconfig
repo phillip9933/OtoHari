@@ -3,12 +3,12 @@ PRODUCT_NAME = OtoHariNative
 // would inherit the host identifier and lose their distinct resource catalogs.
 OH_HOST_IDENTIFIER = app.otohari.phone
 OH_HOST_NAME = OtoHari Native
-OH_HOST_BUILD = 57
+OH_HOST_BUILD = 59
 PRODUCT_BUNDLE_IDENTIFIER = $(OH_HOST_IDENTIFIER)
 GENERATE_INFOPLIST_FILE = YES
 INFOPLIST_KEY_CFBundleDisplayName = $(OH_HOST_NAME)
 INFOPLIST_KEY_NSLocalNetworkUsageDescription = Connect to DroppedNeedle and set up a nearby TV on your network.
-MARKETING_VERSION = 2.0.0
+MARKETING_VERSION = 2.1.0
 CURRENT_PROJECT_VERSION = $(OH_HOST_BUILD)
 SUPPORTED_PLATFORMS = iphoneos iphonesimulator
 TARGETED_DEVICE_FAMILY = 1,2

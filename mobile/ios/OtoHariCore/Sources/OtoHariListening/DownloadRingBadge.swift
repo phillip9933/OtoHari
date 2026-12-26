@@ -1,6 +1,7 @@
 import Foundation
 import OtoHariCore
 import OtoHariPlayback
+import OtoHariHome
 
 /// Download state shown as a circular progress ring or completed checkmark on media cards.
 public enum DownloadBadgeStatus: Equatable, Sendable {

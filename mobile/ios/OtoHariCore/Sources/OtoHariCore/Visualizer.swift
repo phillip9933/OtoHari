@@ -1,6 +1,7 @@
 import Foundation
 
-public enum Visualizer: String, CaseIterable, Sendable {
+public enum Visualizer: String, CaseIterable, Sendable, Identifiable {
+    public var id: String { rawValue }
     case none
     case walnut = "vinyl.walnut", studio = "vinyl.studio", ivory = "vinyl.ivory"
     case tape = "tape.original", portable = "tape.portable", deck = "tape.deck"

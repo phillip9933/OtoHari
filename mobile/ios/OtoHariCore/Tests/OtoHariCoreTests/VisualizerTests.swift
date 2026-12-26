@@ -51,7 +51,11 @@ final class VisualizerTests: XCTestCase {
         XCTAssertEqual(Visualizer.restore("missing.visualizer"), .none)
         let visibleStyles = Visualizer.PickerGroup.allCases.flatMap(\.styles)
         XCTAssertTrue(visibleStyles.allSatisfy { !$0.isLegacy })
-        XCTAssertEqual(visibleStyles.filter(\.audioReactive), Visualizer.activeSignals)
+        // Picker groups and the cross-platform playback cycle have different orders.
+        let reactive = visibleStyles.filter(\.audioReactive)
+        XCTAssertEqual(reactive.count, 16)
+        XCTAssertEqual(Set(reactive), Set(Visualizer.activeSignals))
+        XCTAssertEqual(Visualizer.activeSignals.count, reactive.count)
         XCTAssertEqual(visibleStyles.count, 25)
     }
 

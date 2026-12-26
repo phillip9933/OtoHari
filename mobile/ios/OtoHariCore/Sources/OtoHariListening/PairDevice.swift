@@ -168,7 +168,7 @@ struct PairDevice: View {
                             Text(approval.address).font(.callout).foregroundStyle(.secondary)
                             Text(language[.waitingPlex]).foregroundStyle(colors.accent)
                         } else {
-                            Text(television ? "On your phone, open OtoHari → Settings → General → Devices & services → Scan TV QR code. Or enter the code at" : language[.confirmBrowser])
+                            Text(television ? "On your phone, open OtoHari → Settings → Account → Devices & services → Scan TV QR code. Or enter the code at" : language[.confirmBrowser])
                             Text(approval.address).font(.callout).foregroundStyle(.secondary)
                             Text(approval.code).font(.largeTitle.monospaced().bold()).foregroundStyle(colors.accent)
                             #if os(iOS)
@@ -279,7 +279,7 @@ struct PairDevice: View {
                     VStack(spacing: 16) {
                         Image(uiImage: image).interpolation(.none).resizable().scaledToFit()
                             .frame(maxWidth: 360, maxHeight: 360).accessibilityLabel("Set up with phone")
-                        Text("On the same network, open OtoHari on your phone, then Settings → General → Devices & services → Scan TV QR code.")
+                        Text("On the same network, open OtoHari on your phone, then Settings → Account → Devices & services → Scan TV QR code.")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 } else {

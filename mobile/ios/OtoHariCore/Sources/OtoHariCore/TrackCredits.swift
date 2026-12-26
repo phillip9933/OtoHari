@@ -313,19 +313,16 @@ public struct TrackCreditsPayload: Codable, Equatable, Sendable {
             guard let key = AnyCodingKey(stringValue: name), container.contains(key) else { continue }
             if let list = try? container.decode([LossyDecodable<CreditEntry>].self, forKey: key) {
                 parsedCredits.append(contentsOf: list.compactMap(\.value))
-            } else if let grouped = try? container.decode([String: [String]].self, forKey: key) {
-                for (rawRole, names) in grouped.sorted(by: { $0.key < $1.key }) {
-                    let role = CreditRole(parsing: rawRole)
-                    for person in names {
-                        let entry = CreditEntry(name: person, role: role)
+            } else if let roles = try? container.nestedContainer(keyedBy: AnyCodingKey.self, forKey: key) {
+                // Providers can mix single contributors and lists in the same credits object.
+                for roleKey in roles.allKeys.sorted(by: { $0.stringValue < $1.stringValue }) {
+                    let role = CreditRole(parsing: roleKey.stringValue)
+                    let names = (try? roles.decode([LossyDecodable<String>].self, forKey: roleKey))?.compactMap(\.value)
+                        ?? (try? roles.decode(String.self, forKey: roleKey)).map { [$0] } ?? []
+                    for name in names {
+                        let entry = CreditEntry(name: name, role: role)
                         if !entry.name.isEmpty { parsedCredits.append(entry) }
                     }
-                }
-            } else if let singleGrouped = try? container.decode([String: String].self, forKey: key) {
-                for (rawRole, person) in singleGrouped.sorted(by: { $0.key < $1.key }) {
-                    let role = CreditRole(parsing: rawRole)
-                    let entry = CreditEntry(name: person, role: role)
-                    if !entry.name.isEmpty { parsedCredits.append(entry) }
                 }
             }
         }

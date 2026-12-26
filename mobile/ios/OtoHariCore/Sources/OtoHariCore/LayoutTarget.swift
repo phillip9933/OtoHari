@@ -1,5 +1,6 @@
 /// Resolve using the available window in points, including in split view.
-public enum LayoutTarget: String, CaseIterable, Sendable {
+public enum LayoutTarget: String, CaseIterable, Sendable, Identifiable {
+    public var id: String { rawValue }
     case phonePortrait = "phone-portrait", phoneLandscape = "phone-landscape"
     case tabletPortrait = "tablet-portrait", tabletLandscape = "tablet-landscape"
     case tv

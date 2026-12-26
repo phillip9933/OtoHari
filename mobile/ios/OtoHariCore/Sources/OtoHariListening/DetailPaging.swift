@@ -430,7 +430,7 @@ private final class PopGestureDelegate: NSObject, UIGestureRecognizerDelegate {
 }
 
 @MainActor
-private final class InteractivePopProbeViewController: UIViewController {
+final class InteractivePopProbeViewController: UIViewController {
     var popEnabled = true
     private let popDelegate = PopGestureDelegate()
 

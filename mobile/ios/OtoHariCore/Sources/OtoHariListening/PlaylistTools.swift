@@ -2,7 +2,22 @@
 import SwiftUI
 import OtoHariCore
 
-enum PlaylistTool {
+enum PlaylistTool: Identifiable {
+    var id: String {
+        switch self {
+        case .create: return "create"
+        case .add(let tracks): return "add:" + tracks.map(\.id).joined(separator: ",")
+        case .recording(let item): return "recording:" + item.id
+        case .missing(let pin): return "missing:" + pin.id
+        #if os(tvOS)
+        case .manage(let pin): return "manage:" + pin.id
+        #elseif os(iOS)
+        case .export(let pin): return "export:" + pin.id
+        case .sharing(let pin, let leave): return "sharing:" + pin.id + (leave ? ":leave" : "")
+        #endif
+        }
+    }
+
     case create, add([Track]), recording(CatalogRecording), missing(Pin)
     #if os(tvOS)
     case manage(Pin)

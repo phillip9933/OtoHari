@@ -158,7 +158,7 @@ public final class OtoHariIntentBridge {
     }
 
     @discardableResult
-    public func addAttachObserver(_ handler: @escaping @MainActor (any OtoHariIntentExecutor?) -> Void) -> UUID {
+    public func addAttachObserver(_ handler: @escaping @MainActor ((any OtoHariIntentExecutor)?) -> Void) -> UUID {
         let id = UUID()
         attachObservers.append((id, handler))
         if let executor { handler(executor) }
@@ -340,7 +340,7 @@ extension LibraryPlayer: OtoHariIntentExecutor {
 
     private func playOfflineMatch(query: String, kind: OtoHariIntentMediaKind, store: SavedMusic) async -> OtoHariIntentOutcome? {
         let library = store.downloadedLibrary
-        guard !library.saved.isEmpty, let session = activeSession else { return nil }
+        guard let session = activeSession else { return nil }
         let block: LibraryBlock? = switch kind {
         case .any: nil
         case .artist: .artists

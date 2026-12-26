@@ -692,7 +692,7 @@ struct Library: View {
         }, thumbnails: player.albumCovers)
     }
 
-    private struct PinCoverRefresh: Equatable {
+    struct PinCoverRefresh: Equatable {
         let owner: String
         let revision: Int
         let request: PinnedCovers

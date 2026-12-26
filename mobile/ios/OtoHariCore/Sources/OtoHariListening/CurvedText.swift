@@ -337,6 +337,7 @@ struct StyledDeckCaption: View {
         outlineColor: Color,
         alignment: Alignment
     ) -> some View {
+        let textAlignment: TextAlignment = tile.align == .start ? .leading : tile.align == .end ? .trailing : .center
         return ZStack {
             if outline {
                 let offsets: [(CGFloat, CGFloat)] = [

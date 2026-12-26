@@ -148,7 +148,8 @@ final class OfflineSearchAndQueueTests: XCTestCase {
         let smartList = DeviceList(title: "Late Ambient", rules: SmartRules(extras: [.genre: "Ambient"]))
         var playFilter = TrackFilter()
         playFilter.sort = .plays
-        let cachedRuleList = DeviceList(title: "Cached Plays", rules: SmartRules(filter: playFilter))
+        let cachedRuleList = DeviceList(title: "Cached Plays", rules: SmartRules(filter: playFilter, limit: 25))
+        XCTAssertTrue(cachedRuleList.valid)
         try await disk.rememberMatches(cachedRuleList, songs: [cached, downloaded])
 
         _ = try await disk.savePlayed(

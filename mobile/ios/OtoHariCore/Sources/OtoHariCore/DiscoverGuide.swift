@@ -15,6 +15,9 @@ public struct DiscoverGuide: Sendable {
     public var block = DiscoverBlock.suggestions
     var localOnly = false
     var deckID: String? = nil
+    package var navigationID: String {
+        block.rawValue + ":" + (deckID ?? genre?.id ?? station?.id ?? title)
+    }
     public internal(set) var genre: Pin? = nil
     // Keep a genre in the browse list, even when it can also seed a station.
     public var playbackStation: Pin? { station ?? genre?.libraryRadio }

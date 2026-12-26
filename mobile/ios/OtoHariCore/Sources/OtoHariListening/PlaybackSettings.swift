@@ -1175,7 +1175,7 @@ struct ServerConnectionSettings: View {
     }
 
     @ViewBuilder
-    private func sectionPanel<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    private func sectionPanel<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
         #if os(iOS)
         StoragePanel(content: content)
         #else

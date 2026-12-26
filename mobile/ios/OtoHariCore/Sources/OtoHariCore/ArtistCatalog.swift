@@ -316,7 +316,7 @@ public extension DroppedNeedle.LibrarySession {
         return album
     }
 
-    private var discographyAccountKey: String {
+    internal var discographyAccountKey: String {
         #if canImport(CryptoKit)
         return offlineScope
         #else

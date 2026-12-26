@@ -464,7 +464,7 @@ private struct PhoneSettingsDirectoryBody: View {
                 open(.profile)
             }
         } label: {
-            Group {
+            SwiftUI.Group {
                 if let headerPhoto, let image = UIImage(data: headerPhoto) {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else if let name = headerProfile?.name, !initials(for: name).isEmpty {

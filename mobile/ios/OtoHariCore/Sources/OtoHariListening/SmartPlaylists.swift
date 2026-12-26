@@ -458,6 +458,10 @@ private struct SmartEditor: View {
     private var named: Bool { !title.isEmpty && title.utf8.count <= 200 && title.rangeOfCharacter(from: .controlCharacters) == nil }
 
     var body: some View {
+        editorContent.onChange(of: draft) { _ in onEdit() }
+    }
+
+    @ViewBuilder private var editorContent: some View {
         if let editing {
             RuleGroupEditor(parent: $draft.rules, index: editing, depth: 0) { self.editing = nil }
         } else if preview {
@@ -514,7 +518,6 @@ private struct SmartEditor: View {
             .onExitCommand(perform: cancel)
             #endif
         }
-        .onChange(of: draft) { _ in onEdit() }
     }
 
     private var invalidHint: String {

@@ -484,7 +484,7 @@ struct SmartFade {
             : ""
         if rhythmic {
             kind = .beatMatch
-            criteria = "No soft edges or silence detected (0 ms tail, 0 ms head), and rhythmic pulses aligned within the \(Self.formatMs(limit)) cap for a \(overlap) ms beat-matched crossfade."
+            criteria = "No soft edges or silence detected (0 ms tail, 0 ms head), and rhythmic pulses aligned within the \(SmartFadeSummary.formatMs(limit)) cap for a \(overlap) ms beat-matched crossfade."
         } else if overlap <= 50 && (tailSilence + headStart) >= 200 {
             kind = .silenceTrim
             criteria = "Soft edges were under 400 ms (\(tailSoft) ms outro, \(headSoft) ms intro), while measured dead air totaled \(tailSilence + headStart) ms (\(tailSilence) ms tail + \(headStart) ms head ≥ 200 ms). Trimming silence with a \(overlap) ms micro-splice."

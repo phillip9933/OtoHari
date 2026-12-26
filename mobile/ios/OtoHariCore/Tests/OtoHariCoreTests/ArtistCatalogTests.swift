@@ -410,11 +410,10 @@ final class ArtistCatalogClientTests: ClientFixture {
           "has_more": false
         }
         """
-        let secondToken = #"{"credential_kind":"device_session","token_type":"Bearer","access_token":"other-user"}"#
+        // Each fixture on this XCTestCase shares the same request log and response cursor.
         let api1 = try fixture(providers, challenge, token, initialJSON, refreshedJSON, "lost-network")
         let session1 = try await api1.link(name: "Phone") { _ in }
-        let api2 = try fixture(providers, challenge, secondToken)
-        let session2 = try await api2.link(name: "Phone") { _ in }
+        let session2 = DroppedNeedle.LibrarySession(client: api1, token: "other-user", device: "Phone")
 
         let empty = await session1.cachedDiscography(band, cache: cache)
         XCTAssertNil(empty)
@@ -451,7 +450,7 @@ final class ArtistCatalogClientTests: ClientFixture {
         XCTAssertEqual(preserved?.albums.first?.owned, true)
 
         // Corrupt JSON on disk fails gracefully without throwing.
-        await cache.save(data: Data("{not valid".utf8), account: session1.offlineScope, artistID: band.id)
+        await cache.save(data: Data("{not valid".utf8), account: session1.discographyAccountKey, artistID: band.id)
         let corrupt = await session1.cachedDiscography(band, cache: cache)
         XCTAssertNil(corrupt)
     }
