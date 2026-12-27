@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlayerGridTest {
+    @Test fun studioUsesEditableSharedTilesAndOneUndoStep() {
+        for (wide in listOf(false, true)) {
+            val grid = PlayerGrid.studio(wide)
+            assertFalse(grid.needsToggle)
+            assertEquals(3, grid.transportKeys.size)
+            val next = grid.skin(PlayerFinish.Graphite, DeckKeyFinish.Gold, text = InfoStyle.Engraved)
+            assertEquals(next, PlayerGrid.decode(next.encode()))
+            assertTrue(next.transportKeys.all { it.buttonFinish == DeckKeyFinish.Gold })
+            assertTrue(next.item(PlayerField.Artwork)!!.finishLinked)
+            assertEquals(grid.item(PlayerField.More), next.item(PlayerField.More))
+            assertEquals(grid, GridHistory(grid).edit(next).undo().grid)
+        }
+    }
+
     @Test fun fullDeckHousingLeavesTransportAndQueueClear() {
         for (preset in MediaPreset.entries) for (wide in listOf(false, true)) {
             val grid = PlayerGrid.deck(wide, preset)

@@ -379,7 +379,7 @@ internal fun Modifier.tileBoxStyle(tile: PlayerTile): Modifier = composed {
     val hasBox = tile.cornerRadius != null ||
         tile.backgroundTint != null ||
         tile.backgroundOpacity != null ||
-        (tile.borderWidth ?: 0) > 0
+        tile.borderDp > 0f
     if (!hasBox) return@composed this
     val radius = (tile.cornerRadius ?: 6).dp
     val shape = RoundedCornerShape(radius)
@@ -392,8 +392,7 @@ internal fun Modifier.tileBoxStyle(tile: PlayerTile): Modifier = composed {
     }
     var result = this.clip(shape)
     if (fill != null) result = result.background(fill, shape)
-    val border = tile.borderWidth ?: 0
-    if (border > 0) result = result.border(border.dp, muted.copy(alpha = 0.48f), shape)
+    if (tile.borderDp > 0f) result = result.border(tile.borderDp.dp, muted.copy(alpha = 0.48f), shape)
     result
 }
 

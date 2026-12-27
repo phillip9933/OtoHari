@@ -61,23 +61,32 @@ internal fun DeckPlacement(content: @Composable () -> Unit) {
 @Composable
 internal fun PlayerCanvas(grid: PlayerGrid, modifier: Modifier, tiles: List<PlayerTile> = grid.displayTiles,
                           headings: Boolean = true, protectCutout: Boolean = false, draw: @Composable (PlayerTile) -> Unit) {
-    CompositionLocalProvider(LocalDeckKeys provides grid.needsToggle, LocalDeckWindow provides grid.deckWindow) {
-        if (protectCutout) {
-            // Fill the window with the scene. Only the listener's overlays avoid the camera cutout.
-            Box(modifier) {
-                draw(requireNotNull(grid.item(PlayerField.Fireplace)))
-                CanvasTiles(tiles.filterNot { it.field == PlayerField.Fireplace },
-                    Modifier.fillMaxSize().displayCutoutPadding(), headings, draw)
-            }
-        } else CanvasTiles(tiles, modifier, headings, draw)
+    CompositionLocalProvider(LocalDeckKeys provides grid.needsToggle, LocalDeckWindow provides grid.deckWindow,
+        LocalPlayerSkin provides grid.skin) {
+        WithPalette(skinPalette(grid.skin?.surface)) {
+            if (protectCutout) {
+                // Fill the window with the scene. Only the listener's overlays avoid the camera cutout.
+                Box(modifier) {
+                    draw(requireNotNull(grid.item(PlayerField.Fireplace)))
+                    CanvasTiles(tiles.filterNot { it.field == PlayerField.Fireplace },
+                        Modifier.fillMaxSize().displayCutoutPadding(), headings, draw, paintSurface = false)
+                }
+            } else CanvasTiles(tiles, modifier, headings, draw)
+        }
     }
 }
 
 @Composable
-private fun CanvasTiles(tiles: List<PlayerTile>, modifier: Modifier, headings: Boolean, draw: @Composable (PlayerTile) -> Unit) {
+private fun CanvasTiles(tiles: List<PlayerTile>, modifier: Modifier, headings: Boolean, draw: @Composable (PlayerTile) -> Unit,
+                        paintSurface: Boolean = true) {
     BoxWithConstraints(modifier.clipToBounds()) {
         val dx = maxWidth / 30
         val dy = maxHeight / 40
+        val skin = LocalPlayerSkin.current
+        val coverInset = if (skin != null) {
+            if (paintSurface && skin.surface != "theme") SkinTexture(skin.surface, Modifier.fillMaxSize().zIndex(-300f))
+            SkinCard(tiles, skin.card)
+        } else 0.dp
         for (tile in tiles.sortedWith(compareBy({ it.layer }, { it.zIndex ?: 0 }))) key(tile.id) {
             Box(Modifier.absoluteOffset(dx * tile.x, dy * tile.y).size(dx * tile.w, dy * tile.h)
                 .zIndex(((tile.layer * 100) + (tile.zIndex ?: 0)).toFloat())
@@ -88,9 +97,9 @@ private fun CanvasTiles(tiles: List<PlayerTile>, modifier: Modifier, headings: B
                     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(heading, color = muted, fontSize = 13.sp, lineHeight = 18.sp, maxLines = 1,
                             overflow = TextOverflow.Ellipsis, modifier = Modifier.heightIn(max = 22.dp))
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { draw(tile) }
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) { SkinTile(tile, coverInset, draw) }
                     }
-                } else draw(tile)
+                } else SkinTile(tile, coverInset, draw)
             }
         }
     }
@@ -111,8 +120,12 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
         mutableStateOf(initial?.id ?: history.grid.tiles.first().id)
     }
     var editing by remember { mutableStateOf<PlayerTile?>(null) }
-    var backdropDraft by remember { mutableStateOf<PlayerGrid?>(null) }
-    var preview by remember { mutableStateOf(false) }
+    var designer by remember { mutableStateOf(false) }
+    // Both preview buttons use the live player frame. A skin draft never enters
+    // history or preferences until the listener chooses Use skin.
+    var previewGrid by remember(profile) { mutableStateOf<PlayerGrid?>(null) }
+    val preview = previewGrid != null
+    val previewBack = if (designer) "Back to designer" else "Back to editing"
     var discard by remember { mutableStateOf(false) }
     var reset by remember { mutableStateOf(false) }
     var library by remember { mutableStateOf(false) }
@@ -122,7 +135,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
     var category by remember(add) { mutableStateOf<ItemCategory?>(null) }
     var returning by remember(add) { mutableStateOf<PlayerField?>(null) }
     var origin by remember(profile) { mutableStateOf(EditorOrigin.Library) }
-    val grid = history.grid
+    val grid = previewGrid ?: history.grid
     SideEffect { onFullPreview(!television && preview && grid.overlayHeader) }
     val current = grid.item(selected) ?: grid.tiles.first()
     val bar = current.takeIf { it.field.progress } ?: grid.tiles.firstOrNull { it.field.progress }
@@ -133,14 +146,13 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
     val placement = target?.let { if (add) grid.adding(it) else grid.placing(it) }
     val adjusted = placement != null && !grid.accepts(target)
     val swapping = adjusted && !add
-    val canvasGrid = backdropDraft ?: grid
     val display = placement?.tiles ?: if (target == null) grid.tiles else grid.tiles.filterNot { it.id == target.id } + target
 
     fun replace(next: GridHistory) {
         history = next
         prefs.keepDraft(profile, next.grid)
         editing = null
-        backdropDraft = null
+        designer = false
         add = false
     }
     fun finish(save: Boolean) {
@@ -163,14 +175,24 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
         when {
             library -> library = false
             transfer -> transfer = false
-            preview -> preview = false
-            backdropDraft != null -> backdropDraft = null
+            preview -> previewGrid = null
+            designer -> designer = false
             editing != null -> editing = null
             add -> add = false
             else -> leave()
         }
     }
     BackHandler { back() }
+    if (designer) {
+        SkinDesigner(history.grid, profile, television,
+            keepLayout = history.grid != baseline || profile.source(prefs.grids.value) != null,
+            previewing = preview, preview = { previewGrid = it }, cancel = ::back) { next ->
+            if (next.item(selected) == null) selected = next.tiles.first().id
+            zoom = 1f
+            replace(history.edit(next))
+        }
+        if (!preview) return
+    }
     if (library) {
         LayoutBrowser(prefs, profile, grid, television,
             { library = false; transfer = true }, { library = false }) {
@@ -186,7 +208,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
             replace(history.edit(it))
             selected = it.tiles.first().id
             transfer = false
-            preview = true
+            previewGrid = it
         }
         return
     }
@@ -209,16 +231,16 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
         confirmButton = { Key("Reset layout") { prefs.saveGrid(profile, null); close() } },
         dismissButton = { Key("Cancel") { reset = false } })
     val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
-    val compactTools = !television && !preview && !add && editing == null && backdropDraft == null &&
+    val compactTools = !television && !preview && !add && editing == null &&
         with(androidx.compose.ui.platform.LocalDensity.current) {
             window.width < window.height && window.width.toDp() >= 360.dp && window.height.toDp() >= 550.dp && fontScale <= 1.15f
         }
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (preview) {
-            if (television || grid.immersive) EditorBack("Back to editing", television, ::back)
-        } else if (editing == null && !add && backdropDraft == null) {
+            if (television || grid.immersive) EditorBack(previewBack, television, ::back)
+        } else if (editing == null && !add) {
             val forced by prefs.layoutOverride.collectAsState()
-            if (compactTools) PhoneEditorHeader(history, restored != null, ::replace) { preview = true }
+            if (compactTools) PhoneEditorHeader(history, restored != null, ::replace) { previewGrid = grid }
             if (!television) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     EditorChoice("Screen", profile.title, LayoutTarget.entries.map { it.title }, Modifier.weight(1f),
@@ -231,15 +253,11 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                         }) { leave(LayoutTarget.entries[it]) }
                     EditorChoice("Selected item", current.editorTitle, grid.tiles.map { it.editorTitle },
                         Modifier.weight(1f)) { selected = grid.tiles[it].id }
-                    IconButton(
-                        onClick = { backdropDraft = grid },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .phonePanel(phoneRaised, RoundedCornerShape(12.dp))
-                            .semantics { contentDescription = "Canvas backdrop" }
-                    ) {
-                        Icon(painterResource(R.drawable.oh_palette), null, Modifier.size(20.dp),
-                            tint = if (grid.hasCustomBackground) lime else lettering)
+                    SecondaryButton({ designer = true }, Modifier.heightIn(min = 52.dp),
+                        shape = RoundedCornerShape(12.dp), contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        Icon(painterResource(R.drawable.oh_palette), null, Modifier.size(18.dp), tint = lettering)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Skin", color = lettering)
                     }
                 }
             }
@@ -248,13 +266,6 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                 if (television) Text(profile.title, color = lime)
                 Spacer(Modifier.weight(1f))
                 PrimaryButton({ finish(true) }) { Text("Apply layout") }
-            }
-        } else if (backdropDraft != null) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(::back, Modifier.editorEntry(television)) { Text("Cancel", color = lettering) }
-                Text("Canvas backdrop", Modifier.weight(1f), color = lime,
-                    style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                PrimaryButton({ backdropDraft?.let { replace(history.edit(it)) } }) { Text("Apply backdrop") }
             }
         } else {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -286,7 +297,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                 val ratio = profile.ratio
                 val width = if (full) maxWidth else minOf(maxWidth, maxHeight * ratio) * scale
                 val height = if (full) maxHeight else width / ratio
-                val gesture = if (television || preview || candidate != null || add || backdropDraft != null) Modifier else Modifier.pointerInput(grid) {
+                val gesture = if (television || preview || candidate != null || add) Modifier else Modifier.pointerInput(grid) {
                     var initial: PlayerTile? = null
                     var resize = false
                     var shift = Offset.Zero
@@ -298,7 +309,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                         shift = Offset.Zero
                         initial = grid.tiles.sortedWith(
                             compareByDescending<PlayerTile> { it.layer }.thenByDescending { it.zIndex ?: 0 }
-                        ).firstOrNull { x >= it.x && x < it.x + it.w && y >= it.y && y < it.y + it.h }
+                        ).firstOrNull { x >= it.x && x < it.x + it.w && y >= it.y && y < it.y + it.h }?.takeUnless { grid.locked(it.field) }
                         initial?.let { tile ->
                             resize = selected == tile.id && x >= tile.x + tile.w * .70f && y >= tile.y + tile.h * .65f
                             selected = tile.id
@@ -322,7 +333,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                                 Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(
                                     Color(0xff393058), Color(0xff101527), Color(0xff204343)))))
                             } else FinishBackground(finish)
-                            GridBackgroundOverlay(canvasGrid, library = null, track = null, Modifier.matchParentSize(), isEditor = true)
+                            GridBackgroundOverlay(grid, library = null, track = null, Modifier.matchParentSize(), isEditor = true)
                             val surface = if (preview || television) Modifier else Modifier.editorGuides(lettering)
                             // Shrink text and keys with the sheet preview. Keep gestures in window pixels.
                             val device = LocalDensity.current
@@ -331,12 +342,12 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                                 Density(device.density * (width.value / base).coerceIn(.05f, 1f), 1f)
                             }
                             CompositionLocalProvider(LocalDensity provides sample) {
-                                PlayerCanvas(canvasGrid, Modifier.fillMaxSize().then(surface), if (preview) canvasGrid.displayTiles else display, headings = preview) { tile ->
-                                    val style = tile.keyStyle(display.firstOrNull { it.field == PlayerField.Artwork }?.artwork)
-                                    SampleTile(tile, style?.let { DeckKey(it, tile.buttonFinish, tile) }, preview, tile.id == (target?.id ?: current.id),
-                                        target == tile && placement == null, !television && !add && editing == null && backdropDraft == null, phone = !television,
-                                        selectable = editing == null && !add && backdropDraft == null) {
-                                        if (!preview && editing == null && !add && backdropDraft == null) selected = tile.id
+                                PlayerCanvas(grid, Modifier.fillMaxSize().then(surface), if (preview) grid.displayTiles else display, headings = preview) { tile ->
+                                    val keycap = tile.skinDeckKey(display.firstOrNull { it.field == PlayerField.Artwork }?.artwork, grid.skin)
+                                    SampleTile(tile, keycap, preview, tile.id == (target?.id ?: current.id),
+                                        target == tile && placement == null, !television && !add && editing == null, phone = !television,
+                                        selectable = editing == null && !add) {
+                                        if (!preview && editing == null && !add) selected = tile.id
                                     }
                                 }
                             }
@@ -352,17 +363,16 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
             }
         }
         val controls: @Composable (Modifier) -> Unit = { modifier ->
-            key(add, candidate?.id, backdropDraft != null) {
+            key(add, candidate?.id) {
                 Column(modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     when {
-                        backdropDraft != null -> {
-                            BackdropControls(backdropDraft!!) { backdropDraft = it }
-                        }
                         candidate != null -> {
-                            if (placement == null) Text(if (add) "No room here. Move or resize this item, or cancel and make space first."
+                            if (grid.locked(candidate.field)) Text("Unlock " + PlayerSkin.layers.getValue(candidate.field.skinLayer) +
+                                " in Skin → Layers to edit this item.", color = warning)
+                            else if (placement == null) Text(if (add) "No room here. Move or resize this item, or cancel and make space first."
                                 else "Check for overlap, group size or items outside the grid.", color = warning)
                             else if (add && adjusted) Text("Applying this item will shorten the queue panel.", color = lime)
-                            TileControls(candidate, grid, grid.item(candidate.id)?.customTitle != null) { editing = it }
+                            if (!grid.locked(candidate.field)) TileControls(candidate, grid, grid.item(candidate.id)?.customTitle != null) { editing = it }
                             if (!add) grid.removing(candidate.id)?.let { result ->
                                 TextButton({ selected = result.tiles.first().id; replace(history.edit(result)) }) {
                                     Text("Remove " + candidate.editorTitle, color = warning)
@@ -378,10 +388,10 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                         else -> {
                             if (television) EntryKey("Layout library", origin == EditorOrigin.Library, selected = true) { origin = EditorOrigin.Library; library = true }
                             else PhoneEditorTools({ add = true },
-                                { editing = current }, { library = true }, { preview = true })
+                                { editing = current }, { library = true }, { previewGrid = grid })
                             if (restored != null && !history.canUndo) Text("Recovered draft", color = lime)
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (television) Key("Preview") { preview = true }
+                                if (television) Key("Preview") { previewGrid = grid }
                                 if (history.canUndo) Key("Undo") { replace(history.undo()) }
                                 if (history.canRedo) Key("Redo") { replace(history.redo()) }
                             }
@@ -391,7 +401,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
                                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     EntryKey("Edit item", origin == EditorOrigin.Edit, selected = true) { origin = EditorOrigin.Edit; editing = current }
                                     EntryKey("Add item", origin == EditorOrigin.Add) { origin = EditorOrigin.Add; add = true }
-                                    EntryKey("Canvas backdrop", grid.hasCustomBackground) { backdropDraft = grid }
+                                    EntryKey("Skin", grid.hasCustomBackground) { designer = true }
                                     grid.removing(current.id)?.let { result -> Key("Remove") { replace(history.edit(result)) } }
                                 }
                                 if (bar != null) EntryKey(LocalLanguage.current.active[InterfaceLabel.Timeline],
@@ -418,7 +428,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
         if (preview && !television && !grid.immersive) {
             val icon = Modifier.size(48.dp).padding(13.dp)
             PhoneGridFrame(grid, grid.overlayHeader, header = {
-                PhoneGridHeader(grid, back = { PlaybackIcon("Back to editing", R.drawable.oh_chevron_down, click = ::back) },
+                PhoneGridHeader(grid, back = { PlaybackIcon(previewBack, R.drawable.oh_chevron_down, click = ::back) },
                     output = { TransportGlyph(Transport.Cast, lettering, icon, false) },
                     queue = { Icon(androidx.compose.ui.res.painterResource(R.drawable.oh_list_music), null, icon, lettering) })
             }) { canvas(Modifier.fillMaxSize()) }
@@ -432,7 +442,7 @@ internal fun GridEditor(prefs: PlaybackPreferences, initialProfile: LayoutTarget
             canvas(Modifier.weight(1.2f).fillMaxHeight())
             controls(Modifier.weight(1f).fillMaxHeight())
         } else {
-            canvas(Modifier.weight(if (!television && !add && candidate == null && backdropDraft == null) 2.95f else .80f).fillMaxWidth())
+            canvas(Modifier.weight(if (!television && !add && candidate == null) 2.95f else .80f).fillMaxWidth())
             controls(Modifier.weight(1f).fillMaxWidth())
         }
     }
@@ -447,7 +457,7 @@ internal fun windowTarget(television: Boolean): LayoutTarget {
 }
 
 @Composable
-private fun BackdropControls(grid: PlayerGrid, change: (PlayerGrid) -> Unit) {
+internal fun BackdropControls(grid: PlayerGrid, change: (PlayerGrid) -> Unit) {
     EditorProperties("Background treatment") {
         val current = grid.effectiveBackground
         EditorChoice("Treatment", current.title, GridBackground.entries.map { it.title }) {
@@ -532,7 +542,7 @@ private fun CollapsibleSection(
 }
 
 @Composable
-private fun EditorSlider(
+internal fun EditorSlider(
     label: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
@@ -755,7 +765,7 @@ private fun TileControls(tile: PlayerTile, grid: PlayerGrid, hadTitle: Boolean, 
         summary = buildString {
             append("${tile.cornerRadius ?: 6}dp radius")
             tile.backgroundOpacity?.let { append(" · $it% fill") }
-            tile.borderWidth?.takeIf { it > 0 }?.let { append(" · ${it}dp border") }
+            if (tile.borderDp > 0f) append(" · ${tile.borderWidth}dp border")
         }
     ) {
         Step("Corner radius (dp)", tile.cornerRadius ?: 6, 0..48) { change(tile.copy(cornerRadius = it)) }
@@ -770,7 +780,13 @@ private fun TileControls(tile: PlayerTile, grid: PlayerGrid, hadTitle: Boolean, 
         ) { next ->
             change(tile.copy(backgroundOpacity = next.roundToInt().coerceIn(0, 100)))
         }
-        Step("Border width (dp)", tile.borderWidth ?: 0, 0..6) { change(tile.copy(borderWidth = it)) }
+        if (grid.skin != null) {
+            Step("Border width (dp)", tile.borderHalfSteps ?: 0, 0..16, (tile.borderWidth ?: 0).toString()) {
+                change(tile.copy(borderHalfSteps = it))
+            }
+        } else {
+            Step("Border width (dp)", tile.borderDp.toInt(), 0..6) { change(tile.copy(borderHalfSteps = it * 2)) }
+        }
     }
     CollapsibleSection(
         title = "Position & Layer",
@@ -1002,9 +1018,9 @@ private fun ColorSample(hex: String) {
 }
 
 @Composable
-private fun Step(label: String, n: Int, range: IntRange, change: (Int) -> Unit) {
+private fun Step(label: String, n: Int, range: IntRange, display: String = n.toString(), change: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("$label  $n", Modifier.weight(1f))
+        Text("$label  $display", Modifier.weight(1f))
         IconButton({ change(n - 1) }, enabled = n > range.first,
             modifier = Modifier.semantics { contentDescription = "Decrease $label" }) { Text("−") }
         IconButton({ change(n + 1) }, enabled = n < range.last,
@@ -1034,7 +1050,9 @@ internal fun SampleTile(tile: PlayerTile, deckKey: DeckKey?, preview: Boolean, s
         else if (tile.field == PlayerField.Clock) PlayerClock(tile, active = false)
         else if (tile.field == PlayerField.Artwork) {
             val mode = tile.artwork.mode(tile.playerFinish)
-            if (mode.turntable) DeckPlacement { SampleTurntable(mode, tile.artwork) }
+            val skin = LocalPlayerSkin.current
+            if (skin != null && skin.media != "original") SkinArtwork(skin, tile)
+            else if (mode.turntable) DeckPlacement { SampleTurntable(mode, tile.artwork) }
             else if (mode.disc || mode.cassette) DeckPlacement { SampleDeck(mode, tile.artwork, Modifier.aspectRatio(1f)) }
             else if (phone) SampleSunset(if (tile.fadedCover) Modifier.fillMaxSize().phoneCoverFade()
                 else Modifier.aspectRatio(1f))

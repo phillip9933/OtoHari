@@ -39,6 +39,23 @@ class CommunityLayoutsTest {
         return CommunityLayout.read(catalog.toString().toByteArray(), LayoutTarget.TV)
     }
 
+    @Test fun skinCatalogChecksFileVersionAndUsesVisibleMedia() {
+        for ((preset, category) in listOf(SkinPreset.Studio to LayoutCategory.Record,
+            SkinPreset.Tape to LayoutCategory.Cassette, SkinPreset.Disc to LayoutCategory.CD,
+            SkinPreset.Sleeve to LayoutCategory.Standard)) {
+            val layout = preset.create(true)
+            val bytes = layout.encode().toByteArray()
+            val item = asset(bytes, "tv", category.title.lowercase())
+            assertNull(read(revision(1, item)).single().verified(bytes))
+            item.put("formatVersion", 5)
+            val choice = requireNotNull(read(revision(1, item)).single().verified(bytes))
+            assertEquals(category, choice.category)
+            assertEquals(layout, LayoutShelf.read(LayoutShelf.read(null)!!.adding(choice))!!.copies.single().grid)
+            assertNull(read(revision(1, item.put("style", "unsupported"))).single().verified(bytes))
+            assertTrue(read(revision(1, item.put("formatVersion", 6))).isEmpty())
+        }
+    }
+
     @Test fun themesKeepRevisionsAndRejectInvalidAssetsWithoutChangingLocalEdits() {
         val draft = ThemeDraft.from(DeviceTheme(ThemePreset.Studio), true)
         val bytes = draft.json!!.toByteArray()

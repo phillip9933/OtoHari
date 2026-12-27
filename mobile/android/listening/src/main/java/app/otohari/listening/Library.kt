@@ -159,7 +159,9 @@ private fun ColumnScope.LibraryContent(
     val showRequests = serverRequestsAllowed
     val gridTarget = state.gridTarget
     val fullPreviewState = remember(gridTarget) { mutableStateOf(false) }
-    var fullPreview by fullPreviewState
+    // Subscribe here. Reading this only inside SideEffect left the editor insets
+    // in place until the next unrelated playback update.
+    val fullPreview = fullPreviewState.value
     val overrideTarget by library.preferences.layoutOverride.collectAsState()
     val activeLayout = overrideTarget ?: windowTarget(television)
     val adaptive = rememberAdaptiveLayoutMetrics(television)
@@ -1084,7 +1086,7 @@ private fun ColumnScope.LibraryContent(
     LibraryPlaylistDialogs(frame)
     if (LibraryPlaylistTools(frame)) return
     gridTarget?.let { target ->
-        GridEditor(library.preferences, target, television, onFullPreview = { fullPreview = it }) { state.gridTarget = null }
+        GridEditor(library.preferences, target, television, onFullPreview = { fullPreviewState.value = it }) { state.gridTarget = null }
         return
     }
     if (state.historyOpen) {

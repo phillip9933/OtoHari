@@ -327,7 +327,7 @@ internal fun LayoutSample(grid: PlayerGrid, profile: LayoutTarget, modifier: Mod
                         androidx.compose.ui.graphics.Color(0xff204343)))))
                     else FinishBackground(finish)
                     PlayerCanvas(grid, Modifier.fillMaxSize()) { tile ->
-                        val key = tile.keyStyle(artwork?.artwork)?.let { DeckKey(it, tile.buttonFinish, tile) }
+                        val key = tile.skinDeckKey(artwork?.artwork, grid.skin)
                         SampleTile(tile, key, true, false, false, false, phone = phone) {}
                     }
                 }

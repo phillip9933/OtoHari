@@ -31,7 +31,8 @@ import androidx.compose.ui.unit.sp
 import app.otohari.core.DeckKeyFinish
 import app.otohari.core.DeckKeyStyle
 
-internal data class DeckKey(val style: DeckKeyStyle, val finish: DeckKeyFinish?, val tile: PlayerTile? = null)
+internal data class DeckKey(val style: DeckKeyStyle, val finish: DeckKeyFinish?, val tile: PlayerTile? = null,
+                            val skinKey: String? = null, val depth: Int = 3, val lamp: Boolean = true)
 internal val LocalDeckKey = compositionLocalOf<DeckKey?> { null }
 
 @Composable
@@ -65,6 +66,7 @@ internal fun DeckButton(key: DeckKey, label: String, modifier: Modifier = Modifi
 @Composable
 internal fun DeckFaceplate(key: DeckKey, pressed: Boolean = false, focused: Boolean = false,
                            active: Boolean = false, content: @Composable (Color) -> Unit) {
+    if (key.skinKey != null) return SkinKeyFace(key, pressed, focused, content)
     val style = key.style
     val look = key.tile?.appearance
     val caption = key.tile?.buttonLabel
@@ -127,11 +129,13 @@ internal fun DeckFaceplate(key: DeckKey, pressed: Boolean = false, focused: Bool
         val size = if (ratio != null) Modifier.aspectRatio(ratio) else Modifier.fillMaxSize()
         // Use the actual key face after aspect fit, not its full grid column.
         val faceWidth = if (ratio == null) maxWidth else minOf(maxWidth, maxHeight * ratio)
-        Box(size.background(if (plain) Color.Transparent else Color(0xaa080809), shape)
+        val outer = size.background(if (plain) Color.Transparent else Color(0xaa080809), shape)
             .border(if (focused) 3.dp else 1.dp, if (focused) lettering else Color(0x58ffffff), shape)
-            .padding(if (focused) 3.dp else 1.dp).padding(top = if (pushed) 3.dp else 0.dp, bottom = depth.dp)) {
-            Box(Modifier.fillMaxSize().clip(shape).background(face).background(Brush.verticalGradient(gradient))
-                .border(1.dp, Color(0x46ffffff), shape), contentAlignment = Alignment.Center) {
+            .padding(if (focused) 3.dp else 1.dp).padding(top = if (pushed) 3.dp else 0.dp, bottom = depth.dp)
+        Box(outer, contentAlignment = Alignment.Center) {
+            val cap = Modifier.fillMaxSize().clip(shape).background(face)
+                .background(Brush.verticalGradient(gradient)).border(1.dp, Color(0x46ffffff), shape)
+            Box(cap, contentAlignment = Alignment.Center) {
                 if (caption.isNullOrBlank() || keyHeight < 42.dp) content(fg)
                 else Column(Modifier.fillMaxSize().padding(vertical = 3.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val line: @Composable () -> Unit = {

@@ -11,6 +11,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.media3.common.Player
@@ -64,12 +67,8 @@ internal fun MechanicalArtwork(account: DroppedNeedle.Session, library: LibraryP
             }
         }
     }
-    val accent = lime
-    val light = actionFill
     Box(modifier.semantics { contentDescription = mode.title }, contentAlignment = Alignment.Center) {
-        Canvas(Modifier.fillMaxSize()) {
-            scale(size.minDimension / 1000f, pivot = Offset.Zero) { chassis(mode, running, layout, accent, light) }
-        }
+        TurntableBase(mode, running, layout, false)
         val full = layout?.fullRecord == true
         val diameter = if (full) .738f else .284f
         Cover(account, track, Modifier.fillMaxSize(diameter).graphicsLayer {
@@ -77,29 +76,49 @@ internal fun MechanicalArtwork(account: DroppedNeedle.Session, library: LibraryP
             translationY = size.height * (.015f / diameter)
             rotationZ = angle.toFloat()
         }.clip(CircleShape), library.downloads)
-        Canvas(Modifier.fillMaxSize()) {
-            scale(size.minDimension / 1000f, pivot = Offset.Zero) {
-                if (full) grooves(layout.roomDeck)
-                pickup(progress, layout, light)
-            }
-        }
+        TurntableArm(layout, progress, false)
     }
 }
 
 @Composable
 internal fun SampleTurntable(mode: Visualizer, layout: GridArtwork) {
     val full = layout.fullRecord
+    Box(Modifier.aspectRatio(1f), contentAlignment = Alignment.Center) {
+        TurntableBase(mode, false, layout, false)
+        val diameter = if (full) .738f else .284f
+        SampleSunset(Modifier.fillMaxSize(diameter).graphicsLayer {
+            translationX = -size.width * (.082f / diameter)
+            translationY = size.height * (.015f / diameter)
+        }.clip(CircleShape))
+        TurntableArm(layout, .38, false)
+    }
+}
+
+// When the case and canvas share a finish, let the actual veneer run under
+// the hardware. Only the label rotates, so reflections stay fixed in the room.
+@Composable
+internal fun TurntableBase(mode: Visualizer, running: Boolean, layout: GridArtwork?, realistic: Boolean) {
     val accent = lime
     val light = actionFill
-    Canvas(Modifier.aspectRatio(1f)) {
+    val plate = if (realistic)
+        ImageBitmap.imageResource(R.drawable.skin_platter) else null
+    Canvas(Modifier.fillMaxSize()) {
         scale(size.minDimension / 1000f, pivot = Offset.Zero) {
-            chassis(mode, false, layout, accent, light)
-            val radius = if (full) 369f else 142f
-            val corner = Offset(radius, radius)
-            drawCircle(Brush.linearGradient(listOf(Color(0xff6154ab), Color(0xff152745), Color(0xff499db6)),
-                start = spindle - corner, end = spindle + corner), radius, spindle)
-            if (full) grooves(layout.roomDeck)
-            pickup(.38, layout, light)
+            if (plate != null) drawImage(plate, dstSize = IntSize(1000, 1000), filterQuality = FilterQuality.Medium)
+            else chassis(mode, running, layout, accent, light)
+        }
+    }
+}
+
+@Composable
+internal fun TurntableArm(layout: GridArtwork?, progress: Double, realistic: Boolean) {
+    val light = actionFill
+    val arm = if (realistic)
+        ImageBitmap.imageResource(R.drawable.skin_arm) else null
+    Canvas(Modifier.fillMaxSize()) {
+        scale(size.minDimension / 1000f, pivot = Offset.Zero) {
+            if (layout?.fullRecord == true) grooves(layout.roomDeck)
+            pickup(progress, layout, light, arm)
         }
     }
 }
@@ -189,7 +208,7 @@ private fun DrawScope.chassis(mode: Visualizer, running: Boolean, layout: GridAr
     drawCircle(if (running) Color(0xffc4f07a) else Color(0xff6f766a), 8f, Offset(784f, 891f))
 }
 
-private fun DrawScope.pickup(progress: Double, layout: GridArtwork?, light: Color) {
+private fun DrawScope.pickup(progress: Double, layout: GridArtwork?, light: Color, arm: ImageBitmap?) {
     if (layout.roomDeck) {
         for (radius in listOf(22f, 40f, 48f)) drawCircle(Color(0x66131a14), radius, spindle, style = Stroke(2f))
         drawCircle(Brush.radialGradient(listOf(Color(0xffedf2ed), Color(0xff777f75), Color(0xff242923)),
@@ -200,6 +219,12 @@ private fun DrawScope.pickup(progress: Double, layout: GridArtwork?, light: Colo
     }
     if (layout?.armDesign == "listening-room") return roomArm(progress, light)
     val angle = RecordSpeed.armAngle(progress).toFloat()
+    if (arm != null) {
+        rotate(angle, pivotPoint) {
+            drawImage(arm, dstOffset = IntOffset(770, 0), dstSize = IntSize(200, 800), filterQuality = FilterQuality.Medium)
+        }
+        return
+    }
     drawCircle(Color(0x77000000), 86f, pivotPoint + Offset(0f, 8f))
     drawCircle(Brush.linearGradient(steel, Offset(810f, 100f), Offset(926f, 232f)), 81f, pivotPoint)
     drawCircle(Color(0xff19191c), 63f, pivotPoint)

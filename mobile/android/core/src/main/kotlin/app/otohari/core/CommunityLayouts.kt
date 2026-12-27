@@ -8,7 +8,7 @@ import java.security.MessageDigest
 /** A single asset from the latest complete revision. Never borrow a variant from an older revision. */
 internal class GalleryAsset private constructor(
     val id: String, val name: String, val author: String, val target: LayoutTarget?, val version: Int,
-    private val path: String, private val size: Int, private val sha: String, val style: String?,
+    val formatVersion: Int, private val path: String, private val size: Int, private val sha: String, val style: String?,
     private val downloads: Long?, val appearance: LayoutAppearance?
 ) {
     fun checkedText(data: ByteArray): String? = runCatching {
@@ -63,16 +63,17 @@ internal class GalleryAsset private constructor(
             val path = asset.get("url") as String
             val size = asset.get("bytes") as Int
             val sha = asset.get("sha256") as String
-            val format = if (profile == null) 1 else 3
+            val format = asset.get("formatVersion") as Int
+            require(if (profile == null) format == 1 else format == 3 || format == 5)
             val limit = if (profile == null) ThemeDraft.LIMIT * 4 else 65536
-            require(asset.get("formatVersion") == format && size in 1..limit && hash.matches(sha) && galleryURL(path) != null)
+            require(size in 1..limit && hash.matches(sha) && galleryURL(path) != null)
             // This total already includes every file, target and revision.
             val downloads = when (val raw = row.opt("downloads")) {
                 is Int -> raw.toLong()
                 is Long -> raw
                 else -> null
             }?.takeIf { it >= 0 }
-            return GalleryAsset(id, name, author, target, version, path, size, sha, asset.opt("style") as String?, downloads,
+            return GalleryAsset(id, name, author, target, version, format, path, size, sha, asset.opt("style") as String?, downloads,
                 target?.let { LayoutAppearance.selected(revision, layouts.keys, it) })
         }
 
@@ -98,7 +99,7 @@ class CommunityLayout private constructor(private val asset: GalleryAsset) {
 
     internal fun verified(data: ByteArray): LayoutChoice? = runCatching {
         val text = asset.checkedText(data) ?: return null
-        require(JSONObject(text).get("version") == 3)
+        require(JSONObject(text).get("version") == asset.formatVersion)
         val grid = requireNotNull(PlayerGrid.decode(text))
         require(asset.style == null || asset.style == LayoutCategory.of(grid).title.lowercase())
         LayoutChoice("gallery:$id:$version:" + target.id, name, target, asset.appearance?.apply(grid) ?: grid, asset.credit, true)

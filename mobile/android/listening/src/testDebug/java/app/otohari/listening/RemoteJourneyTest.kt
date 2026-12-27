@@ -13916,6 +13916,188 @@ class RemoteJourneyTest {
         }
     }
 
+    @Test @Config(qualifiers = "w320dp-h568dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneSkinCompactInspectorKeepsControlsReachable() {
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
+        val target = app.otohari.core.LayoutTarget.PhonePortrait
+        val grid = app.otohari.core.SkinPreset.Sleeve.create(false)
+        ui.setContent {
+            DisposableEffect(player) { onDispose { player.release() } }
+            ListeningTheme(player, ArtworkSurface(), true, false) {
+                SkinDesigner(grid, target, television = false, keepLayout = true,
+                    previewing = false, preview = {}, cancel = {}, use = {})
+            }
+        }
+        ui.onNodeWithText(target.title).assertIsDisplayed()
+        ui.onNodeWithText("Keep my layout").assertIsSelected()
+        ui.onNodeWithText("Full design").performClick()
+        val tape = ui.onNodeWithText("Tape deck").performScrollTo()
+        val top = tape.fetchSemanticsNode().boundsInRoot.top
+        tape.performClick()
+        assertEquals(top, ui.onNode(hasText("Tape deck") and hasClickAction()).assertIsSelected().fetchSemanticsNode().boundsInRoot.top, .5f)
+        capture("skin-compact")
+        ui.onNodeWithText("Layers").performClick()
+        ui.onNodeWithContentDescription("Lock Background").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Unlock Background").assertIsOn()
+        capture("skin-compact-layers")
+        ui.onNodeWithText("Undo").assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Lock Background").assertIsOff()
+        ui.onNodeWithText("Redo").assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Unlock Background").assertIsOn()
+        ui.onNodeWithText("Style").performClick()
+        ui.onNodeWithText("Gold").performScrollTo().performClick()
+        capture("skin-compact-style")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneSkinDraftCanSwitchAndCancelBeforeSaving() {
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
+        player.connectQueue("test.skin")
+        val target = app.otohari.core.LayoutTarget.PhonePortrait
+        val prefs = player.preferences
+        val before = prefs.grids.value
+        ui.setContent {
+            DisposableEffect(player) { onDispose { player.release() } }
+            ListeningTheme(player, ArtworkSurface(), true, false) {
+                GridEditor(prefs, target, false) {}
+            }
+        }
+        fun tap(text: String) = ui.onNodeWithText(text).performClick()
+        tap("Skin")
+        tap("Studio 33")
+        capture("skin-gallery")
+        tap("Style")
+        tap("Play / pause")
+        ui.onNodeWithText("Gold").performScrollTo().performClick()
+        capture("skin-style")
+        tap("Designs")
+        tap("My layout")
+        tap("Studio 33")
+        tap("Style")
+        tap("Play / pause")
+        ui.onNodeWithText("Gold").assertIsSelected()
+        tap("Undo")
+        ui.onNodeWithText("Gold").assertIsNotSelected()
+        tap("Redo")
+        ui.onNodeWithText("Gold").assertIsSelected()
+        tap("Layers")
+        ui.onNodeWithContentDescription("Lock Track card").performScrollTo().performClick()
+        capture("skin-layers")
+        tap("Cancel")
+        ui.runOnIdle { assertEquals(before, prefs.grids.value) }
+        tap("Skin")
+        tap("Tape deck")
+        capture("skin-tape-editor")
+        ui.onNodeWithContentDescription("Preview").performClick()
+        ui.onNodeWithContentDescription("Back to designer").assertIsDisplayed()
+        capture("skin-tape-full")
+        ui.onNodeWithContentDescription("Back to designer").performClick()
+        ui.onNode(hasText("Tape deck") and hasClickAction()).assertIsSelected()
+        ui.runOnIdle { assertEquals(before, prefs.grids.value) }
+        tap("Use skin")
+        ui.runOnIdle { assertEquals(before, prefs.grids.value) }
+        tap("Apply layout")
+        ui.runOnIdle {
+            val saved = requireNotNull(prefs.grids.value[target])
+            assertEquals(app.otohari.core.SkinPreset.Tape.create(false), saved)
+        }
+    }
+
+    @Test @Config(qualifiers = "w840dp-h390dp-land-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneSkinKeepsSavedLayoutAndLockedKeysByDefault() {
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
+        player.connectQueue("test.skin.saved")
+        val target = app.otohari.core.LayoutTarget.PhoneLandscape
+        val prefs = player.preferences
+        val design = app.otohari.core.SkinPreset.Tape.design.copy(locks = setOf("controls"))
+        val before = app.otohari.core.SkinPreset.Tape.create(true).withSkin(design)
+        ui.runOnIdle { prefs.saveGrid(target, before) }
+        ui.setContent {
+            DisposableEffect(player) { onDispose { player.release() } }
+            ListeningTheme(player, ArtworkSurface(), true, false) {
+                GridEditor(prefs, target, false) {}
+            }
+        }
+        fun tap(text: String) = ui.onNodeWithText(text).performClick()
+        tap("Skin")
+        ui.onNodeWithText("Studio 33").performScrollTo().performClick()
+        ui.onNodeWithText("Keep my layout").assertIsSelected()
+        capture("skin-keep-wide")
+        tap("Use skin")
+        ui.runOnIdle { assertEquals(before, prefs.grids.value[target]) }
+        tap("Apply layout")
+        ui.runOnIdle {
+            val saved = requireNotNull(prefs.grids.value[target])
+            assertEquals(before.withSkin(design.copy(surface = "walnut")), saved)
+        }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneSkinDuringPlayback() {
+        capturePhone = true
+        server.sampleCovers["record01"] = sampleCover(0)
+        lateinit var library: LibraryPlayer
+        launchLibrary(false) {
+            library = it
+            serveAudio(it, wave(seconds = 120), java.util.concurrent.CopyOnWriteArrayList())
+        }
+        awaitPlayback(library) { library.preferences.hasListener }
+        val song = app.otohari.core.Track("1", "Midnight Lines", "Mira", "Night Signals", "record01", 120.0)
+        ui.runOnIdle {
+            // Keep the rotating label still until the transport has settled. A permanent
+            // frame callback otherwise prevents Compose from ever reporting idle.
+            library.preferences.setRecordSpeed(app.otohari.core.RecordSpeed.restore("off"))
+            library.preferences.saveGrid(app.otohari.core.LayoutTarget.PhonePortrait, app.otohari.core.SkinPreset.Studio.create(false))
+            library.play(listOf(song, song.copy(id = "2", title = "Daylight"), song.copy(id = "3", title = "After Hours")), 0)
+        }
+        awaitPlayback(library) { library.player.isPlaying && library.seekable }
+        expandPlayer()
+        ui.waitUntilAtLeastOneExists(hasContentDescription("Track position"), 5000)
+        ui.onNodeWithContentDescription("Pause").assertIsDisplayed().performClick()
+        awaitPlayback(library) { !library.player.isPlaying }
+        ui.onNodeWithContentDescription("Play").assertIsDisplayed().assertHasClickAction()
+        capture("studio-playing")
+        ui.runOnIdle { library.preferences.setRecordSpeed(app.otohari.core.RecordSpeed.normal) }
+        ui.mainClock.autoAdvance = false
+        try {
+            ui.onNodeWithContentDescription("Play").performClick()
+            awaitPlayback(library) { library.player.isPlaying }
+            ui.mainClock.advanceTimeBy(480)
+            ui.onNodeWithContentDescription("Pause").assertIsDisplayed().performClick()
+            awaitPlayback(library) { !library.player.isPlaying }
+            ui.mainClock.advanceTimeBy(64)
+        } finally {
+            ui.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneSkinMaterialSamples() {
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
+        val starter = app.otohari.core.SkinPreset.Studio.create(false)
+        var grid by mutableStateOf(starter)
+        ui.setContent {
+            DisposableEffect(player) { onDispose { player.release() } }
+            ListeningTheme(player, ArtworkSurface(), true, false) {
+                LayoutSample(grid, app.otohari.core.LayoutTarget.PhonePortrait, Modifier.fillMaxSize(), phone = true)
+            }
+        }
+        for (preset in app.otohari.core.SkinPreset.entries) {
+            ui.runOnIdle { grid = preset.create(false) }
+            ui.waitForIdle()
+            capture("skin-" + preset.name)
+        }
+    }
+
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun phoneLayoutEditsRenderFullDeckAndCustomControlsInLibrary() {

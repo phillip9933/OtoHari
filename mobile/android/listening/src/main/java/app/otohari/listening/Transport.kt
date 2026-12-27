@@ -43,9 +43,7 @@ internal fun TransportKey(label: String, icon: Transport, modifier: Modifier = M
     val key = LocalDeckKey.current
     if (key != null) {
         DeckButton(key, label, modifier, enabled, active, click) { color ->
-            val size = if (key.tile?.appearance?.iconMode == "fill") Modifier.fillMaxSize(.58f)
-                else Modifier.size(glyph?.dp ?: if (primary) 28.dp else 24.dp)
-            TransportGlyph(icon, color, size.aspectRatio(1f), primary, outline)
+            DeckTransportGlyph(key, icon, color, glyph, primary, outline)
             if (icon == Transport.RepeatOne)
                 Text("1", color = color, fontSize = 9.sp, lineHeight = 10.sp, modifier = Modifier.clearAndSetSemantics {})
         }
@@ -77,6 +75,14 @@ internal fun TransportKey(label: String, icon: Transport, modifier: Modifier = M
                     lineHeight = 12.sp, modifier = Modifier.padding(top = 2.dp).clearAndSetSemantics {})
         }
     }
+}
+
+@Composable
+internal fun DeckTransportGlyph(key: DeckKey, icon: Transport, color: androidx.compose.ui.graphics.Color,
+                                glyph: Int?, primary: Boolean, outline: Boolean) {
+    val size = if (key.tile?.appearance?.iconMode == "fill") Modifier.fillMaxSize(.58f)
+        else Modifier.size(glyph?.dp ?: if (primary) 28.dp else 24.dp)
+    TransportGlyph(icon, color, size.aspectRatio(1f), primary, outline)
 }
 
 @Composable

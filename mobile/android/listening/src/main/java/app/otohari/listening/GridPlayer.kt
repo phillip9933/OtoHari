@@ -115,9 +115,12 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
         val visibleTiles = remember(activeGrid, playing, lyricPanel.open, online) {
             activeGrid.displayTiles.filter { it.isVisible(playing, lyricPanel.open, online) }
         }
-        val body: @Composable ColumnScope.() -> Unit = {
+        val liveCover: @Composable (Modifier) -> Unit = { frame ->
+            Cover(account, track, frame, library.downloads)
+        }
+        val canvas: @Composable ColumnScope.() -> Unit = {
             PlayerCanvas(activeGrid, Modifier.weight(1f).fillMaxWidth(), tiles = visibleTiles, protectCutout = immersive && !television) { tile ->
-                val key = tile.keyStyle(art)?.let { DeckKey(it, tile.buttonFinish, tile) }
+                val key = tile.skinDeckKey(art, activeGrid.skin)
                 val phoneButton = tile.takeIf { !television && key == null && it.hasPhoneFace }
                 CompositionLocalProvider(LocalDeckKey provides key, LocalPhoneGridButton provides phoneButton) {
                     val surface = if (tile.showsFader)
@@ -130,7 +133,11 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                             PlayerField.Artwork -> CompositionLocalProvider(LocalDeckArtwork provides tile,
                                 LocalDeckTarget provides target.takeIf { activeGrid.needsToggle && deck }) {
                                 ArtworkOrLyrics(lyricPanel, Modifier.fillMaxSize(), account, library, track, lyrics) {
-                                    DeckPlacement {
+                                    val skin = activeGrid.skin
+                                    if (skin != null && skin.media != "original" && !mode.audioReactive) {
+                                        SkinArtwork(skin, tile, Modifier.fillMaxSize().trackSwipe(library, !television),
+                                            library, active, (position.toFloat() / length.coerceAtLeast(1)).coerceIn(0f, 1f))
+                                    } else DeckPlacement {
                                         val cover = when {
                                             television || !tile.fadedCover -> Modifier.aspectRatio(1f)
                                             mode.audioReactive -> Modifier.fillMaxSize()
@@ -248,6 +255,9 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                 }
             }
             if (!immersive) StationControls(library)
+        }
+        val body: @Composable ColumnScope.() -> Unit = {
+            CompositionLocalProvider(LocalSkinCover provides liveCover, LocalSkinPlaying provides playing) { canvas() }
         }
         if (television || immersive) {
             val colModifier = if (immersive && !television) swipe.semantics {

@@ -151,7 +151,7 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
                       val textShadow: Boolean? = null, val textOutline: Boolean? = null,
                       val marquee: Boolean? = null, val curveAngle: Float? = null, val curveRadius: Float? = null,
                       val cornerRadius: Int? = null, val backgroundTint: String? = null,
-                      val backgroundOpacity: Int? = null, val borderWidth: Int? = null,
+                      val backgroundOpacity: Int? = null, val borderHalfSteps: Int? = null,
                       val zIndex: Int? = null, val visibility: String? = null) {
     // 1.8 permits several independent captions. Never renumber surviving tiles after deletion.
     val id get() = numberedTextId ?: field.id
@@ -208,13 +208,20 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
     val clampedCurveRadius: Float get() = (curveRadius?.takeIf { it.isFinite() } ?: 1f).coerceIn(MIN_CURVE_RADIUS, MAX_CURVE_RADIUS)
     val clampedLetterSpacing: Float? get() = letterSpacing?.takeIf { it.isFinite() }?.coerceIn(MIN_LETTER_SPACING, MAX_LETTER_SPACING)?.let { if (it == 0f) 0f else it }
 
-    fun clamped(): PlayerTile = copy(
+    // Keep exact half-dp steps for v5, and write whole widths as integers for older clients.
+    val borderWidth: Number? get() = borderHalfSteps?.let { if (it % 2 == 0) it / 2 else it / 2f }
+    val borderDp: Float get() = (borderHalfSteps ?: 0) / 2f
+    internal val legacyBorder get() = borderHalfSteps == null || (borderHalfSteps in 0..12 && borderHalfSteps % 2 == 0)
+
+    fun clamped(inSkin: Boolean = false): PlayerTile = copy(
         letterSpacing = letterSpacing?.let { if (it.isFinite()) it.coerceIn(MIN_LETTER_SPACING, MAX_LETTER_SPACING).let { v -> if (v == 0f) 0f else v } else it },
         curveAngle = curveAngle?.let { if (it.isFinite()) it.coerceIn(MIN_CURVE_ANGLE, MAX_CURVE_ANGLE).let { v -> if (v == 0f) 0f else v } else it },
         curveRadius = curveRadius?.let { if (it.isFinite()) it.coerceIn(MIN_CURVE_RADIUS, MAX_CURVE_RADIUS) else it },
         cornerRadius = cornerRadius?.coerceIn(0, 48),
         backgroundOpacity = backgroundOpacity?.coerceIn(0, 100),
-        borderWidth = borderWidth?.coerceIn(0, 6),
+        borderHalfSteps = borderHalfSteps?.let {
+            if (inSkin) it.coerceIn(0, 16) else ((it.coerceIn(0, 12) + 1) / 2) * 2
+        },
         zIndex = zIndex?.coerceIn(-50, 50)
     )
 
@@ -251,7 +258,7 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
         (cornerRadius == null || cornerRadius in 0..48) &&
         (backgroundTint == null || TileAppearance.color.matches(backgroundTint)) &&
         (backgroundOpacity == null || backgroundOpacity in 0..100) &&
-        (borderWidth == null || borderWidth in 0..6) &&
+        (borderHalfSteps == null || borderHalfSteps in 0..16) &&
         (zIndex == null || zIndex in -50..50) &&
         (visibility == null || visibility in visibilities)
     // Expand only for display. The editor and exported JSON retain a single grouped control.
@@ -326,8 +333,46 @@ class PlayerGrid private constructor(
     val tiles: List<PlayerTile>,
     val backgroundTreatment: String? = null,
     val backdropDim: Int? = null,
-    val backdropBlur: Int? = null
+    val backdropBlur: Int? = null,
+    val skin: PlayerSkin? = null
 ) {
+    fun withSkin(design: PlayerSkin?): PlayerGrid {
+        // Only an explicit downgrade to v3/v4 needs to round a skin's wider or fractional borders.
+        val next = if (skin != null && design == null) tiles.map { if (it.legacyBorder) it else it.clamped() } else tiles
+        return PlayerGrid(next, backgroundTreatment, backdropDim, backdropBlur, design)
+    }
+
+    fun locked(field: PlayerField) = skin?.locks?.contains(field.skinLayer) == true
+
+    // Move a whole logical group as a unit. Any collision cancels the entire move.
+    fun moveLayer(layer: String, dx: Int, dy: Int): PlayerGrid? {
+        if (skin?.locks?.contains(layer) == true || tiles.none { it.field.skinLayer == layer }) return null
+        val moved = tiles.map { if (it.field.skinLayer == layer) it.copy(x = it.x + dx, y = it.y + dy) else it }
+
+        return PlayerGrid(moved, backgroundTreatment, backdropDim, backdropBlur, skin)
+            .takeIf { next -> moved.all { it.valid && next.accepts(it) } }
+    }
+
+    // A skin is a batch edit to ordinary v3 tiles. Keep geometry, custom colors,
+    // captions, per-target data and unknown-to-the-panel options intact.
+    val transportKeys get() = tiles.filter { it.field in setOf(PlayerField.Transport, PlayerField.Toggle,
+        PlayerField.Play, PlayerField.Pause, PlayerField.Next, PlayerField.Previous) }
+
+    fun skin(material: PlayerFinish? = null, keys: DeckKeyFinish? = null,
+             shape: DeckKeyStyle? = null, text: InfoStyle? = null): PlayerGrid {
+        val controls = transportKeys
+        return PlayerGrid(tiles.map { tile ->
+            when {
+                material != null && tile.field == PlayerField.Artwork -> tile.withBackground(material)
+                tile in controls -> tile.copy(buttonFinish = keys ?: tile.buttonFinish,
+                    buttonStyle = shape ?: tile.buttonStyle ?: keys?.let { DeckKeyStyle.Round })
+                text != null && tile.field in listOf(PlayerField.Title, PlayerField.Artist, PlayerField.Album,
+                    PlayerField.TrackInfo) -> tile.copy(infoStyle = text)
+                else -> tile
+            }
+        }, backgroundTreatment, backdropDim, backdropBlur, skin)
+    }
+
     val effectiveBackground get() = GridBackground.entries.firstOrNull { it.key == backgroundTreatment } ?: GridBackground.Theme
     val hasCustomBackground get() = (backgroundTreatment != null && backgroundTreatment != GridBackground.Theme.key) ||
         (backdropDim != null && backdropDim > 0) || (backdropBlur != null && backdropBlur > 0)
@@ -365,13 +410,13 @@ class PlayerGrid private constructor(
     val usesWaveform get() = tiles.any { it.field.progress && it.rotary != true && it.timeline.style == SeekStyle.Waveform }
     fun item(field: PlayerField) = tiles.firstOrNull { it.field == field }
     fun item(id: String) = tiles.firstOrNull { it.id == id }
-    fun accepts(tile: PlayerTile) = tile.valid && tiles.none {
+    fun accepts(tile: PlayerTile) = tile.valid && (skin != null || tile.legacyBorder) && tiles.none {
         it.id != tile.id && (it.field in tile.field.children || tile.field in it.field.children ||
             !it.backdrop && !tile.backdrop && it.overlaps(tile))
     }
 
     fun putting(tile: PlayerTile): PlayerGrid? {
-        val clamped = tile.clamped()
+        val clamped = tile.clamped(inSkin = skin != null)
         val next = when (clamped.field) {
             PlayerField.Volume -> if (clamped.rotary == true) clamped else clamped.copy(knobOnly = false)
             PlayerField.Artwork -> clamped.copy(artwork = clamped.artwork.compatibleColors())
@@ -380,47 +425,49 @@ class PlayerGrid private constructor(
         if (!accepts(next)) return null
         return PlayerGrid(
             if (item(next.id) == null) tiles + next else tiles.map { if (it.id == next.id) next else it },
-            backgroundTreatment, backdropDim, backdropBlur
+            backgroundTreatment, backdropDim, backdropBlur, skin
         )
     }
 
     // Only explicit editor moves may displace an existing tile. Imports and normal
     // insertion keep their strict overlap checks.
     fun placing(tile: PlayerTile): PlayerGrid? {
+        if (locked(tile.field)) return null
         putting(tile)?.let { return it }
         val old = item(tile.id) ?: return null
         if (old.backdrop || tile.backdrop || old.w != tile.w || old.h != tile.h) return null
         val partner = tiles.singleOrNull {
             it.id != tile.id && !it.backdrop && it.x == tile.x && it.y == tile.y && it.w == tile.w && it.h == tile.h
         } ?: return null
+        if (locked(partner.field)) return null
         val moved = partner.copy(x = old.x, y = old.y)
-        val result = PlayerGrid(tiles.map { if (it.id == partner.id) moved else it }, backgroundTreatment, backdropDim, backdropBlur).putting(tile) ?: return null
+        val result = PlayerGrid(tiles.map { if (it.id == partner.id) moved else it }, backgroundTreatment, backdropDim, backdropBlur, skin).putting(tile) ?: return null
         return result.takeIf { it.accepts(moved) }
     }
 
     fun removing(field: PlayerField) = removing(field.id)
     fun removing(id: String): PlayerGrid? =
-        if (tiles.size == 1 || item(id) == null) null else PlayerGrid(tiles.filterNot { it.id == id }, backgroundTreatment, backdropDim, backdropBlur)
+        if (tiles.size == 1 || item(id)?.let { locked(it.field) } != false) null else PlayerGrid(tiles.filterNot { it.id == id }, backgroundTreatment, backdropDim, backdropBlur, skin)
 
     fun withBackground(treatment: String? = backgroundTreatment, dim: Int? = backdropDim, blur: Int? = backdropBlur): PlayerGrid? {
         if (treatment != null && treatment !in backgrounds) return null
         if (dim != null && dim !in 0..100) return null
         if (blur != null && blur !in 0..100) return null
-        return PlayerGrid(tiles, treatment, dim, blur)
+        return PlayerGrid(tiles, treatment, dim, blur, skin)
     }
 
     override fun equals(other: Any?): Boolean = other is PlayerGrid &&
         tiles == other.tiles &&
         backgroundTreatment == other.backgroundTreatment &&
         backdropDim == other.backdropDim &&
-        backdropBlur == other.backdropBlur
+        backdropBlur == other.backdropBlur && skin == other.skin
 
     override fun hashCode(): Int {
         var result = tiles.hashCode()
         result = 31 * result + (backgroundTreatment?.hashCode() ?: 0)
         result = 31 * result + (backdropDim ?: 0)
         result = 31 * result + (backdropBlur ?: 0)
-        return result
+        return 31 * result + (skin?.hashCode() ?: 0)
     }
 
     fun newTile(field: PlayerField): PlayerTile {
@@ -483,9 +530,10 @@ class PlayerGrid private constructor(
     }
 
     fun adding(tile: PlayerTile): PlayerGrid? {
-        if (!canAdd(tile.field) || item(tile.id) != null) return null
+        if (locked(tile.field) || !canAdd(tile.field) || item(tile.id) != null) return null
         putting(tile)?.let { return it }
         val queue = item(PlayerField.QueuePanel) ?: return null
+        if (locked(queue.field)) return null
         val remaining = tile.y - queue.y
         if (!tile.valid || remaining < 12 || remaining * 2 < queue.h ||
             tile.x < queue.x || tile.x + tile.w > queue.x + queue.w ||
@@ -538,7 +586,8 @@ class PlayerGrid private constructor(
             tile.visibility?.let { row.put("visibility", it) }
             sections.put(row)
         }
-        return JSONObject().put("format", FORMAT).put("version", if (tiles.any { it.field.ambient }) 4 else 3).put("sections", sections).apply {
+        return JSONObject().put("format", FORMAT).put("version", if (skin != null) 5 else if (tiles.any { it.field.ambient }) 4 else 3).put("sections", sections).apply {
+            skin?.let { put("skin", it.encode()) }
             backgroundTreatment?.let { put("backgroundTreatment", it) }
             backdropDim?.let { put("backdropDim", it) }
             backdropBlur?.let { put("backdropBlur", it) }
@@ -548,7 +597,7 @@ class PlayerGrid private constructor(
     companion object {
         private const val FORMAT = "droppedneedle-player-layout"
         private val backgrounds = GridBackground.entries.mapTo(mutableSetOf()) { it.key }
-        private val rootFields = setOf("format", "version", "sections", "backgroundTreatment", "backdropDim", "backdropBlur")
+        private val rootFields = setOf("skin", "format", "version", "sections", "backgroundTreatment", "backdropDim", "backdropBlur")
         private val fields = setOf("clockFace", "hands", "clockFormat", "seconds", "decorations", "still", "crackle", "infoStyle", "buttonStyle", "buttonFinish", "id", "title", "preview", "grid", "align", "padding", "maxLines", "template", "iconSize", "icon",
             "playerFinish", "lyricsMode", "rotary", "knobStyle", "knobSize", "seekStyle", "showElapsed", "showDuration", "showRemaining",
             "fontWeight", "letterSpacing", "textShadow", "textOutline", "marquee", "curveAngle", "curveRadius",
@@ -556,6 +605,14 @@ class PlayerGrid private constructor(
         private fun JSONObject.only(keys: Set<String>) = keys().asSequence().all(keys::contains)
         private fun JSONObject.integer(key: String, default: Int? = null): Int =
             if (!has(key) && default != null) default else get(key) as Int
+        private fun JSONObject.borderHalfSteps(version: Int): Int? {
+            if (!has("borderWidth")) return null
+            if (version < 5) return integer("borderWidth").also { require(it in 0..6) } * 2
+            val width = (get("borderWidth") as Number).toDouble()
+            require(width in 0.0..8.0 && width % 0.5 == 0.0)
+            return (width * 2).toInt()
+        }
+
         private fun JSONObject.optionalFloat(key: String): Float? {
             if (!has(key)) return null
             val raw = get(key)
@@ -572,7 +629,8 @@ class PlayerGrid private constructor(
             require(parser.nextClean().code == 0)
             require(value.only(rootFields) && value.get("format") == FORMAT)
             val version = value.integer("version")
-            require(version in 2..4)
+            require(version in 2..5 && (version == 5) == value.has("skin"))
+            val skin = if (version == 5) PlayerSkin.read(value.getJSONObject("skin")) else null
             val backgroundTreatment = if (value.has("backgroundTreatment")) value.get("backgroundTreatment") as String else null
             val backdropDim = if (value.has("backdropDim")) value.integer("backdropDim") else null
             val backdropBlur = if (value.has("backdropBlur")) value.integer("backdropBlur") else null
@@ -620,25 +678,26 @@ class PlayerGrid private constructor(
                     cornerRadius = if (row.has("cornerRadius")) row.integer("cornerRadius") else null,
                     backgroundTint = if (row.has("backgroundTint")) row.get("backgroundTint") as String else null,
                     backgroundOpacity = if (row.has("backgroundOpacity")) row.integer("backgroundOpacity") else null,
-                    borderWidth = if (row.has("borderWidth")) row.integer("borderWidth") else null,
+                    borderHalfSteps = row.borderHalfSteps(version),
                     zIndex = if (row.has("zIndex")) row.integer("zIndex") else null,
                     visibility = if (row.has("visibility")) row.get("visibility") as String else null)
             }
-            require((version == 4) == tiles.any { it.field.ambient })
-            checked(tiles, backgroundTreatment, backdropDim, backdropBlur)
+            require(version == 5 || (version == 4) == tiles.any { it.field.ambient })
+            checked(tiles, backgroundTreatment, backdropDim, backdropBlur, skin)
         }.getOrNull()
 
         private fun checked(
             tiles: List<PlayerTile>,
             backgroundTreatment: String? = null,
             backdropDim: Int? = null,
-            backdropBlur: Int? = null
+            backdropBlur: Int? = null,
+            skin: PlayerSkin? = null
         ): PlayerGrid {
             require(tiles.isNotEmpty() && tiles.all { it.valid } && tiles.distinctBy { it.id }.size == tiles.size)
             require(backgroundTreatment == null || backgroundTreatment in backgrounds)
             require(backdropDim == null || backdropDim in 0..100)
             require(backdropBlur == null || backdropBlur in 0..100)
-            return PlayerGrid(tiles, backgroundTreatment, backdropDim, backdropBlur).also { grid -> require(tiles.all(grid::accepts)) }
+            return PlayerGrid(tiles, backgroundTreatment, backdropDim, backdropBlur, skin).also { grid -> require(tiles.all(grid::accepts)) }
         }
 
         fun fireplace(wide: Boolean): PlayerGrid = checked(buildList {
@@ -655,6 +714,56 @@ class PlayerGrid private constructor(
             add(PlayerTile(PlayerField.More, x + step * 3, y, step, if (wide) 5 else 6))
         }.map { if (it.field.button) it.copy(buttonStyle = DeckKeyStyle.GlassRound, buttonFinish = DeckKeyFinish.Black) else it
         })
+
+        internal fun skinTemplate(wide: Boolean, design: PlayerSkin): PlayerGrid {
+            val layout = studio(wide)
+            return checked(layout.tiles.map { tile ->
+                when {
+                    tile.field == PlayerField.Artwork -> tile.copy(artwork = GridArtwork(style = "cover"), playerFinish = null)
+                    tile.field == PlayerField.Favorite -> tile.copy(x = tile.x - 1)
+                    tile.field in listOf(PlayerField.Title, PlayerField.Artist) -> tile.copy(w = tile.w - 1)
+                    tile.field.skinLayer == "controls" -> tile.copy(buttonStyle = null, buttonFinish = null).let {
+                        when {
+                            wide -> it
+                            it.field == PlayerField.Previous -> it.copy(x = 4, w = 7)
+                            it.field == PlayerField.Next -> it.copy(x = 19, w = 7)
+                            else -> it.copy(x = 11, w = 8)
+                        }
+                    }
+                    !wide && tile.field == PlayerField.Shuffle -> tile.copy(w = 4)
+                    !wide && tile.field == PlayerField.Repeat -> tile.copy(x = 26, w = 4)
+                    else -> tile
+                }
+            }, skin = design)
+        }
+
+        fun studio(wide: Boolean): PlayerGrid = checked(buildList {
+            val x = if (wide) 16 else 0
+            val w = 30 - x
+            val y = if (wide) 13 else 21
+            add(PlayerTile(PlayerField.Artwork, 0, 0, if (wide) 16 else 30, if (wide) 40 else y,
+                playerFinish = PlayerFinish.Walnut,
+                artwork = GridArtwork(style = "turntable", deckDesign = "classic", finish = "walnut")))
+            if (wide) add(PlayerTile(PlayerField.QueuePanel, x, 0, w, y))
+            val line = if (wide) 4 else 2
+            add(PlayerTile(PlayerField.Title, x + 1, y, w - 5, line, infoStyle = InfoStyle.Sleeve,
+                appearance = TileAppearance(textSize = "large")))
+            add(PlayerTile(PlayerField.Artist, x + 1, y + line, w - 5, line))
+            add(PlayerTile(PlayerField.Favorite, x + w - 4, y, 4, line * 2))
+            val top = if (wide) 26 else 29
+            add(PlayerTile(PlayerField.Timeline, x + 1, y + line * 2, w - 2, top - y - line * 2))
+            fun row(fields: List<PlayerField>, start: Int, end: Int) {
+                fields.forEachIndexed { i, field ->
+                    val left = i * w / fields.size
+                    add(PlayerTile(field, x + left, start, (i + 1) * w / fields.size - left, end - start,
+                        padding = if (field == PlayerField.Previous || field == PlayerField.Next) 5 else 0,
+                        lyricsMode = if (field == PlayerField.Lyrics) LyricsMode.Sheet else null))
+                }
+            }
+            val tools = if (wide) 34 else 35
+            row(listOf(PlayerField.Shuffle, PlayerField.Previous, PlayerField.Toggle, PlayerField.Next, PlayerField.Repeat), top, tools)
+            row(listOf(PlayerField.Playlist, PlayerField.Lyrics, PlayerField.Output, PlayerField.Queue, PlayerField.More), tools, 40)
+        }).skin(keys = DeckKeyFinish.Silver, shape = DeckKeyStyle.Round)
 
         fun record(wide: Boolean, halo: Boolean): PlayerGrid = checked(buildList {
             val design = GridArtwork(style = "turntable", behind = true, deckDesign = if (halo) "halo" else "classic")

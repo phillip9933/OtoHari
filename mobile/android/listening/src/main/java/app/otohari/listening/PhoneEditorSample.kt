@@ -102,6 +102,21 @@ internal fun PhoneTileSample(tile: PlayerTile, deck: DeckKey?, preview: Boolean)
         if (field == PlayerField.Rating) PhoneGridStars(tile, 3) else PhoneGridFace(tile)
         return
     }
+    val transport = when (field) {
+        PlayerField.Previous -> Transport.Previous
+        PlayerField.Next -> Transport.Next
+        PlayerField.Play -> Transport.Play
+        PlayerField.Toggle, PlayerField.Pause -> Transport.Pause
+        else -> null
+    }
+    if (deck != null && transport != null) {
+        val split = field == PlayerField.Play || field == PlayerField.Pause
+        DeckFaceplate(deck) { tint ->
+            DeckTransportGlyph(deck, transport, tint, tile.iconSize ?: 28.takeIf { split },
+                field == PlayerField.Toggle, tile.playIcon)
+        }
+        return
+    }
     val glyph = tile.phoneGlyph()
     val content: @Composable (Color) -> Unit = { tint ->
         val large = field in listOf(PlayerField.Toggle, PlayerField.Play, PlayerField.Pause)

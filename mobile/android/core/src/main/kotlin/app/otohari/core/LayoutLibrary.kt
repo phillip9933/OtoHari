@@ -7,11 +7,15 @@ enum class LayoutCategory(val title: String) {
     Standard("Standard"), Cassette("Cassette"), Record("Record"), CD("CD");
 
     companion object {
-        fun of(grid: PlayerGrid) = when (grid.item(PlayerField.Artwork)?.artwork?.style) {
-            "cassette" -> Cassette
-            "turntable", "record" -> Record
-            "cd" -> CD
-            else -> Standard
+        fun of(grid: PlayerGrid): LayoutCategory {
+            val art = grid.item(PlayerField.Artwork) ?: return Standard
+            val media = grid.skin?.media?.takeUnless { it == "original" } ?: art.artwork.style
+            return when (media) {
+                "tape", "cassette" -> Cassette
+                "realistic", "turntable", "record" -> Record
+                "cd" -> CD
+                else -> Standard
+            }
         }
     }
 }
