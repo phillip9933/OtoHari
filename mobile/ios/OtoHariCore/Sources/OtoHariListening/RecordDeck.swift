@@ -52,7 +52,8 @@ struct ArtworkSample: View {
             cover.clipShape(Circle()).modifier(VinylPrint(layout: tile.artwork))
                 .background { DeckSurface(mode: mode, playing: false, layout: tile.artwork) }.overlay { Pickup(progress: 0.38, layout: tile.artwork) }
         } else if mode.disc || mode.cassette {
-            cover.modifier(MediaDeck(player: nil, mode: mode, interactive: false, animate: false, layout: tile.artwork))
+            Image("skin_sample", bundle: .module).resizable().aspectRatio(1, contentMode: .fit)
+                .modifier(MediaDeck(player: nil, mode: mode, interactive: false, animate: false, layout: tile.artwork))
         } else { cover }
     }
 }

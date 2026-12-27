@@ -33,23 +33,22 @@ private struct DiscPrint: View {
 
 /// Keep the hardware, label and glass clear of the listener's finish.
 private struct DeckPaint: View {
-    let asset, hex: String
+    let asset: String
+    let color: Color
     let lightPrint: Bool
 
     var body: some View {
-        if let value = Int(hex.dropFirst(), radix: 16) {
-            let top = lightPrint ? Color.black : Color.white
-            ListeningColors.rgb(value).overlay {
-                LinearGradient(stops: [
-                    .init(color: top.opacity(0.48), location: 0),
-                    .init(color: top.opacity(0.43), location: 0.11),
-                    .init(color: .clear, location: 0.24),
-                    .init(color: .black.opacity(0.28), location: 0.68),
-                    .init(color: .white.opacity(0.12), location: 0.82),
-                    .init(color: .black.opacity(0.32), location: 1)
-                ], startPoint: .top, endPoint: .bottom)
-            }.mask(Image(asset, bundle: .module).resizable())
-        }
+        let top = lightPrint ? Color.black : Color.white
+        color.overlay {
+            LinearGradient(stops: [
+                .init(color: top.opacity(0.48), location: 0),
+                .init(color: top.opacity(0.43), location: 0.11),
+                .init(color: .clear, location: 0.24),
+                .init(color: .black.opacity(0.28), location: 0.68),
+                .init(color: .white.opacity(0.12), location: 0.82),
+                .init(color: .black.opacity(0.32), location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        }.mask(Image(asset, bundle: .module).resizable())
     }
 }
 
@@ -112,13 +111,17 @@ struct MediaDeck: ViewModifier {
         let asset = mode.rawValue.replacingOccurrences(of: ".", with: "_")
         let image = Image(asset, bundle: .module).resizable()
         return image.overlay {
-            if let tint = layout?.tint { ListeningColors.rgb(tint).opacity(0.4).mask(image) }
-            else if layout?.finish == "theme" { Color.accentColor.opacity(0.4).mask(image) }
-            if let hex = layout?.deckColor {
-                DeckPaint(asset: asset + "_housing", hex: hex, lightPrint: mode == .portable || mode == .portableCD)
+            let light = mode == .portable || mode == .portableCD
+            let housing = asset + "_housing"
+            if let hex = layout?.deckColor, let value = Int(hex.dropFirst(), radix: 16) {
+                DeckPaint(asset: housing, color: ListeningColors.rgb(value), lightPrint: light)
+            } else if let tint = layout?.tint {
+                DeckPaint(asset: housing, color: ListeningColors.rgb(tint), lightPrint: light).opacity(0.4)
+            } else if layout?.finish == "theme" {
+                DeckPaint(asset: housing, color: .accentColor, lightPrint: light).opacity(0.4)
             }
-            if mode.cassette, let hex = layout?.tapeColor {
-                DeckPaint(asset: "tape_shell", hex: hex, lightPrint: false)
+            if mode.cassette, let hex = layout?.tapeColor, let value = Int(hex.dropFirst(), radix: 16) {
+                DeckPaint(asset: "tape_shell", color: ListeningColors.rgb(value), lightPrint: false)
             }
         }.clipShape(DeckPlate(showKeys: showKeys))
             .shadow(color: .black.opacity(showKeys ? 0 : 0.32), radius: 6, y: 3)
@@ -193,35 +196,22 @@ struct MediaDeck: ViewModifier {
                 let scale = min(size.width, size.height) / 1000
                 context.scaleBy(x: scale, y: scale)
                 let wind = TapeWind(progress)
-                reel(context, x: 293, radius: wind.supply, angle: motion.first)
-                reel(context, x: 707, radius: wind.takeup, angle: motion.second)
+                let hub = context.resolve(Image("tape_hub", bundle: .module))
+                let pack = context.resolve(Image("tape_wind", bundle: .module))
+                let fixedContext = context
+                func reel(_ x: CGFloat, _ radius: Double, _ angle: Double) {
+                    var reel = fixedContext
+                    reel.translateBy(x: x, y: 459)
+                    let r = CGFloat(radius)
+                    // The light falling on the tape pack stays still as its radius changes.
+                    reel.draw(pack, in: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
+                    reel.rotate(by: .degrees(angle))
+                    reel.draw(hub, in: CGRect(x: -65, y: -65, width: 130, height: 130))
+                }
+                reel(293, wind.supply, motion.first)
+                reel(707, wind.takeup, motion.second)
             }
         }
-    }
-
-    private func reel(_ context: GraphicsContext, x: CGFloat, radius: Double, angle: Double) {
-        var ctx = context
-        ctx.translateBy(x: x, y: 459)
-        func circle(_ r: CGFloat) -> Path { Path(ellipseIn: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r)) }
-        let rim = CGFloat(radius)
-        let paper = ListeningColors.rgb(0xe4e2d7)
-        ctx.fill(circle(rim), with: .color(ListeningColors.rgb(0x392e29)))
-        ctx.fill(circle(rim - 4), with: .color(ListeningColors.rgb(0x100e10)))
-        ctx.stroke(circle((rim + 65) / 2), with: .color(ListeningColors.rgb(0x51463f)), lineWidth: 1.6)
-        ctx.fill(circle(65), with: .color(ListeningColors.rgb(0x8a8981)))
-        ctx.fill(circle(58), with: .color(paper))
-        ctx.fill(circle(40), with: .color(ListeningColors.rgb(0x28292b)))
-        var hub = ctx
-        hub.rotate(by: .degrees(angle))
-        for _ in 0..<6 {
-            hub.fill(Path(CGRect(x: -7, y: -41, width: 14, height: 11)), with: .color(paper))
-            let hole = Path(ellipseIn: CGRect(x: -6, y: -55, width: 12, height: 12))
-            hub.fill(hole, with: .color(ListeningColors.rgb(0x535251)))
-            hub.rotate(by: .degrees(60))
-        }
-        ctx.fill(circle(19), with: .color(ListeningColors.rgb(0x7e7b73)))
-        ctx.translateBy(x: -2, y: -3)
-        ctx.fill(circle(10), with: .color(.white))
     }
 }
 
