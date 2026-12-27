@@ -22,7 +22,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,8 +93,7 @@ internal fun MediaDeck(account: DroppedNeedle.Session, library: LibraryPlayer, t
 internal fun SampleDeck(mode: Visualizer, layout: GridArtwork, modifier: Modifier) {
     DeckFace(mode, layout, modifier, "Midnight Lines", "Mira", if (mode.cassette) TapeWind(.38) else null,
         remember { mutableStateOf(DeckMotion()) }, Transport.Play, false, true, {}) {
-        Box(it.background(Brush.linearGradient(listOf(Color(0xff6154ab), Color(0xff152745), Color(0xff499db6)))),
-            contentAlignment = Alignment.Center) { Text("♫", color = Color.White) }
+        Image(painterResource(R.drawable.skin_sample), null, it, contentScale = ContentScale.Crop)
     }
 }
 
@@ -125,12 +126,11 @@ private fun DeckFace(mode: Visualizer, layout: GridArtwork?, modifier: Modifier,
                 if (layout?.trackLabel == true) DiscPrint(title, artist, side * .71f, disc)
                 else cover(disc)
             }
+            Image(painterResource(plate), null, Modifier.fillMaxSize())
+            // Tint the chassis only. The window, printed label, keycaps and
+            // moving parts keep their original contrast with every finish.
             val tint = layout?.tint ?: if (layout?.finish == "theme") lime.toArgb() else null
-            Image(painterResource(plate), null, Modifier.fillMaxSize(), colorFilter = tint?.let {
-                androidx.compose.ui.graphics.ColorFilter.tint(Color(0xff000000.toInt() or it).copy(alpha = .4f),
-                    androidx.compose.ui.graphics.BlendMode.SrcAtop)
-            })
-            layout?.deckColor?.let { color ->
+            if (tint != null || layout?.deckColor != null) {
                 val stencil = when (mode) {
                     Visualizer.ClearCD -> R.drawable.cd_clear_housing
                     Visualizer.PortableCD -> R.drawable.cd_portable_housing
@@ -138,10 +138,13 @@ private fun DeckFace(mode: Visualizer, layout: GridArtwork?, modifier: Modifier,
                     Visualizer.Deck -> R.drawable.tape_deck_housing
                     else -> R.drawable.tape_original_housing
                 }
-                DeckPaint(stencil, color, lightPrint = mode == Visualizer.Portable || mode == Visualizer.PortableCD)
+                val custom = layout?.deckColor?.drop(1)?.toIntOrNull(16)
+                val paint = custom ?: tint
+                if (paint != null) DeckPaint(stencil, paint, mode == Visualizer.Portable || mode == Visualizer.PortableCD,
+                    opacity = if (custom != null) 1f else .4f)
             }
             if (tape != null) {
-                layout?.tapeColor?.let { DeckPaint(R.drawable.tape_shell, it, lightPrint = false) }
+                layout?.tapeColor?.drop(1)?.toIntOrNull(16)?.let { DeckPaint(R.drawable.tape_shell, it, false) }
                 val thumbnail = Modifier.size(side * .12f).absoluteOffset(-side * .318f, -side * .264f)
                     .clearAndSetSemantics {}
                 if (layout?.trackLabel == true) {
@@ -151,11 +154,13 @@ private fun DeckFace(mode: Visualizer, layout: GridArtwork?, modifier: Modifier,
                     }
                 } else cover(thumbnail)
                 TapeLabel(title, artist, side)
+                val hub = ImageBitmap.imageResource(R.drawable.tape_hub)
+                val pack = ImageBitmap.imageResource(R.drawable.tape_wind)
                 Canvas(Modifier.fillMaxSize()) {
                     val phase = motion.value
                     scale(size.minDimension / 1000, pivot = Offset.Zero) {
-                        reel(Offset(293f, 459f), tape.supply, phase.first)
-                        reel(Offset(707f, 459f), tape.takeup, phase.second)
+                        reel(hub, pack, Offset(293f, 459f), tape.supply, phase.first)
+                        reel(hub, pack, Offset(707f, 459f), tape.takeup, phase.second)
                     }
                 }
             } else if (enabled) {
@@ -182,12 +187,11 @@ private fun DeckFace(mode: Visualizer, layout: GridArtwork?, modifier: Modifier,
 
 // The stencil excludes the keys, label and opening. Isolate SrcIn from the moving disc.
 @Composable
-private fun DeckPaint(stencil: Int, hex: String, lightPrint: Boolean) {
-    val number = hex.drop(1).toIntOrNull(16) ?: return
+private fun DeckPaint(stencil: Int, number: Int, lightPrint: Boolean, opacity: Float = 1f) {
     val paint = Color(0xff000000.toInt() or number)
     val top = if (lightPrint) Color.Black else Color.White
     Image(painterResource(stencil), null, Modifier.fillMaxSize()
-        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .graphicsLayer { alpha = opacity; compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithCache {
             val sheen = Brush.verticalGradient(0f to lerp(paint, top, .48f), .11f to lerp(paint, top, .43f),
                 .24f to paint, .68f to lerp(paint, Color.Black, .28f), .82f to lerp(paint, Color.White, .12f),
@@ -259,22 +263,14 @@ private fun TapeLabel(title: String, artist: String, side: Dp) {
     }
 }
 
-private fun DrawScope.reel(center: Offset, radius: Double, angle: Double) {
-    val r = radius.toFloat()
-    drawCircle(Color(0xff392e29), r, center)
-    drawCircle(Color(0xff100e10), r - 4, center)
-    drawCircle(Color(0xff51463f), (r + 65) / 2, center, style = Stroke(1.6f))
-    drawCircle(Color(0xff8a8981), 65f, center)
-    drawCircle(Color(0xffe4e2d7), 58f, center)
-    drawCircle(Color(0xff28292b), 40f, center)
-    rotate(angle.toFloat(), center) {
-        repeat(6) { i ->
-            rotate(i * 60f, center) {
-                drawLine(Color(0xffe4e2d7), center + Offset(0f, -41f), center + Offset(0f, -30f), 14f)
-                drawCircle(Color(0xff535251), 6f, center + Offset(0f, -49f))
-            }
+// The tape pack changes radius, but the studio lighting is stationary.
+// Only the moulded cap turns. Read rotation in draw so the faceplate stays cached.
+private fun DrawScope.reel(hub: ImageBitmap, pack: ImageBitmap, center: Offset, radius: Double, angle: Double) {
+    fun DrawScope.part(bitmap: ImageBitmap, r: Float) {
+        scale(2f * r / bitmap.width, pivot = center) {
+            drawImage(bitmap, center - Offset(bitmap.width / 2f, bitmap.height / 2f))
         }
     }
-    drawCircle(Color(0xff7e7b73), 19f, center)
-    drawCircle(Color.White, 10f, center + Offset(-2f, -3f))
+    part(pack, radius.toFloat())
+    rotate(angle.toFloat(), center) { part(hub, 65f) }
 }
