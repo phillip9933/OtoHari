@@ -96,3 +96,20 @@ Allow an icon alone for familiar, frequent actions such as Play/Pause, Next, Bac
 | Queue | PlayerView and SavedQueues | Queue and QueueFinder | QueueView and QueueFinder |
 
 Use the closest implementation in the current branch. If two screens need the same new behavior, define the variant alongside the shared component, document where it belongs and add an example. Keep component parameters about purpose and state. Avoid per-screen fill, radius and padding overrides.
+
+## Skin editing in Now Playing
+
+Open **Skin** from the layout editor for a specific screen. Keep the player visible above **Designs**, **Layers** and **Style**. Show the active design with the same playback renderer, materials, track labels and action targets as the player. Keep selection marks out of the full preview. Preview controls must never affect playback.
+
+- **Keep my layout** changes the surface and transport finish. Keep existing artwork, controls, positions, custom colors and locked groups. **Full design** starts an editable copy for the selected orientation.
+- In **Layers**, select Artwork, Track card, Playback buttons, Shortcuts or Background. A lock protects the group in the editor. Play, Pause and other actions still work during listening. Moving the card must keep its text, heart and scrubber together.
+- In **Style**, use the track cover both on the media and as a thumbnail when the card has room. The record label and cassette reels can move while lighting stays fixed. A still image must remain available. Keep transport shapes independent from utility buttons. The center key can inherit or override the other keys.
+- **Cancel** discards the skin draft. **Use skin** adds one undoable edit. **Layout library → Save a copy** preserves a named variation. **Apply layout** changes Now Playing on this device.
+
+For example, start with **Tape deck**, change only the center key to silver, and lock Playback buttons. Select **Use skin**, then reopen **Skin**. Try **Studio 33** using **Keep my layout**. The cassette, center key and button positions must stay in place. Undo the change and check the original design before applying.
+
+Existing v2–v4 documents retain their artwork and finish behavior. Only an explicit v5 skin can opt into Realistic. A matching walnut background must never convert a Classic deck. Share named built-in materials and controls in the layout file. Keep covers, local file paths and executable content out of skin exports.
+
+The realistic turntable uses a transparent platter over the canvas. Its center label rotates around (418, 515) and its tonearm pivots around (870, 166) in a 1000-unit square. Stationary lighting and the playback-driven arm are separate from label rotation. Round silver, graphite and gold controls keep their hit areas when pressed.
+
+The native clients and the community designer package the same surface maps. To regenerate the five turntable and metal key maps, compile `design/Turntable.cpp` with a C++17 compiler and `$(pkg-config --cflags --libs cairo)` in an empty scratch directory. Compare the five generated PNG files with the Android drawable-nodpi, Apple Finishes and browser skin resources. The cassette, other materials and sample cover are separate bundled images.

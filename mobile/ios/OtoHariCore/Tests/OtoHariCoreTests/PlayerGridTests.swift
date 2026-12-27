@@ -3,6 +3,23 @@ import XCTest
 @testable import OtoHariListening
 
 final class PlayerGridTests: XCTestCase {
+    func testStudioUsesEditableSharedTilesAndOneUndoStep() throws {
+        for wide in [false, true] {
+            let grid = PlayerGrid.studio(wide: wide)
+            XCTAssertFalse(grid.needsToggle)
+            XCTAssertEqual(grid.transportKeys.count, 3)
+            let next = grid.skin(material: .graphite, keys: .gold, text: .engraved)
+            XCTAssertEqual(next, PlayerGrid.decode(try next.encode()))
+            XCTAssertTrue(next.transportKeys.allSatisfy { $0.buttonFinish == .gold })
+            XCTAssertEqual(next.item(.artwork)?.finishLinked, true)
+            XCTAssertEqual(grid.item(.more), next.item(.more))
+            var history = GridHistory(grid)
+            history.edit(next)
+            history.undo()
+            XCTAssertEqual(grid, history.grid)
+        }
+    }
+
     func testEditedPortraitRetainsGridBarAndHeaderAfterSaving() throws {
         let starter = LayoutTarget.phonePortrait.playerGrid([:], bar: TimelineOptions())
         let edited = try XCTUnwrap(starter.removing(.rating))

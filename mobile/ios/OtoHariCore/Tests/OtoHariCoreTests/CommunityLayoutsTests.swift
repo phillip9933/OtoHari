@@ -60,6 +60,27 @@ final class CommunityLayoutsTests: XCTestCase {
         return try CommunityLayout.read(data, profile: .tv)
     }
 
+    func testSkinCatalogChecksFileVersionAndUsesVisibleMedia() throws {
+        let cases: [(PlayerSkin.Preset, LayoutCategory)] = [
+            (.studio, .record), (.tape, .cassette), (.disc, .cd), (.sleeve, .standard)
+        ]
+        for (preset, category) in cases {
+            let layout = PlayerGrid.template(preset, wide: true)
+            let data = try layout.encode()
+            var item = asset(data, "tv", category.rawValue.lowercased())
+            XCTAssertNil(try read(revision(1, item)).first?.verified(data) { _ in digest })
+            item["formatVersion"] = 5
+            let choice = try XCTUnwrap(read(revision(1, item)).first?.verified(data) { _ in digest })
+            XCTAssertEqual(choice.category, category)
+            let saved = try XCTUnwrap(LayoutShelf(nil)?.adding(choice))
+            XCTAssertEqual(LayoutShelf(saved)?.copies.first?.grid, layout)
+            item["style"] = "unsupported"
+            XCTAssertNil(try read(revision(1, item)).first?.verified(data) { _ in digest })
+            item["formatVersion"] = 6
+            XCTAssertTrue(try read(revision(1, item)).isEmpty)
+        }
+    }
+
     func testThemesKeepRevisionsAndRejectInvalidAssetsWithoutChangingLocalEdits() throws {
         var draft = ThemeDraft(.preset(.studio), dark: true)
         let bytes = Data(try XCTUnwrap(draft.json).utf8)

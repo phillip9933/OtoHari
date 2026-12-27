@@ -9,6 +9,7 @@ private struct GalleryAsset: Sendable {
     let target: LayoutTarget?
     public let version: Int
     private let path, sha: String
+    let formatVersion: Int
     private let size: Int
     let style: String?
     private let downloads: Int64?
@@ -63,7 +64,7 @@ private struct GalleryAsset: Sendable {
                 layouts[device] = item
             }
             guard let chosen = layouts[profile] == nil ? profile.fallback : profile, let item = layouts[chosen],
-                  item.formatVersion == 3, (1...65536).contains(item.bytes) else { return nil }
+                  [3, 5].contains(item.formatVersion), (1...65536).contains(item.bytes) else { return nil }
             target = chosen
             asset = item
         } else {
@@ -94,6 +95,7 @@ private struct GalleryAsset: Sendable {
         version = revision.version
         path = asset.url
         sha = asset.sha256
+        formatVersion = asset.formatVersion
         size = asset.bytes
         style = asset.style
     }
@@ -167,7 +169,7 @@ public struct CommunityLayout: Identifiable, Sendable {
     func verified(_ data: Data, hash: (Data) -> String) -> LayoutChoice? {
         guard asset.matches(data, hash: hash),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              object["version"] as? Int == 3, let grid = PlayerGrid.decode(data),
+              object["version"] as? Int == asset.formatVersion, let grid = PlayerGrid.decode(data),
               asset.style == nil || asset.style == LayoutCategory(grid).rawValue.lowercased() else { return nil }
         let resolved: PlayerGrid
         if let appearance = asset.appearance {

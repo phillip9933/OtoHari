@@ -407,14 +407,17 @@ public struct PlayerTile: Equatable, Sendable, Identifiable {
             }
         }
     }
+    private var layerOrder: Int?
+    // A standalone tile defaults to the legacy editor's range. A skin can use all 101 layers.
     public var zIndex: Int? {
-        didSet {
-            if let v = zIndex {
-                let c = Self.clampZIndex(v)
-                if c != v { zIndex = c }
-            }
-        }
+        get { layerOrder }
+        set { setZIndex(newValue, inSkin: false) }
     }
+
+    public mutating func setZIndex(_ value: Int?, inSkin: Bool) {
+        layerOrder = value.map { inSkin ? min(50, max(-50, $0)) : Self.clampZIndex($0) }
+    }
+
     public var visibility: TileVisibility?
 
     public static func clampLetterSpacing(_ value: Double) -> Double {
@@ -638,6 +641,7 @@ public struct PlayerTile: Equatable, Sendable, Identifiable {
 
 public struct PlayerGrid: Equatable, Sendable {
     public let tiles: [PlayerTile]
+    public var playerSkin: PlayerSkin?
     public var backgroundTreatment: GridBackgroundTreatment?
     public var backdropDim: Double? {
         didSet {
@@ -663,7 +667,9 @@ public struct PlayerGrid: Equatable, Sendable {
         self.backdropBlur = backdropBlur.map(Self.clampUnit)
     }
     private func replacing(tiles: [PlayerTile]) -> Self {
-        Self(tiles, backgroundTreatment: backgroundTreatment, backdropDim: backdropDim, backdropBlur: backdropBlur)
+        var result = Self(tiles, backgroundTreatment: backgroundTreatment, backdropDim: backdropDim, backdropBlur: backdropBlur)
+        result.playerSkin = playerSkin
+        return result
     }
     public static func clampUnit(_ value: Double) -> Double {
         guard value.isFinite else { return 0 }
@@ -718,13 +724,29 @@ public struct PlayerGrid: Equatable, Sendable {
         return replacing(tiles: item(id: tile.id) == nil ? tiles + [tile] : tiles.map { $0.id == tile.id ? tile : $0 })
     }
 
+    /// Move every item in a layer together, or leave the whole layer where it was.
+    public func moving(_ layer: PlayerSkin.Layer, dx: Int, dy: Int) -> Self? {
+        guard (-30...30).contains(dx), (-40...40).contains(dy),
+              playerSkin?.locks.contains(layer) != true,
+              tiles.contains(where: { $0.field.skinLayer == layer }) else { return nil }
+        let result = replacing(tiles: tiles.map { tile in
+            guard tile.field.skinLayer == layer else { return tile }
+            var moved = tile
+            moved.x += dx
+            moved.y += dy
+            return moved
+        })
+        return result.tiles.allSatisfy(result.accepts) ? result : nil
+    }
+
     /// Only the editor may exchange two equal rectangles. Imports stay strict.
     public func placing(_ tile: PlayerTile) -> Self? {
+        guard !locked(tile.field) else { return nil }
         if let result = putting(tile) { return result }
         guard let old = item(id: tile.id), !old.backdrop, !tile.backdrop, old.w == tile.w, old.h == tile.h,
               var partner = tiles.first(where: {
                 $0.id != tile.id && !$0.backdrop && $0.x == tile.x && $0.y == tile.y && $0.w == tile.w && $0.h == tile.h
-              }) else { return nil }
+              }), !locked(partner.field) else { return nil }
         partner.x = old.x
         partner.y = old.y
         guard let result = replacing(tiles: tiles.map { $0.id == partner.id ? partner : $0 }).putting(tile),
@@ -735,7 +757,7 @@ public struct PlayerGrid: Equatable, Sendable {
     public func removing(_ field: PlayerField) -> Self? { removing(id: field.rawValue) }
 
     public func removing(id: String) -> Self? {
-        guard tiles.count > 1, item(id: id) != nil else { return nil }
+        guard tiles.count > 1, let tile = item(id: id), !locked(tile.field) else { return nil }
         return replacing(tiles: tiles.filter { $0.id != id })
     }
 
@@ -750,7 +772,8 @@ public struct PlayerGrid: Equatable, Sendable {
     }
 
     public func canAdd(_ field: PlayerField) -> Bool {
-        field == .text || item(field) == nil && !tiles.contains { $0.field.children.contains(field) || field.children.contains($0.field) }
+        guard !locked(field) else { return false }
+        return field == .text || item(field) == nil && !tiles.contains { $0.field.children.contains(field) || field.children.contains($0.field) }
     }
 
     public func free(_ field: PlayerField, below: PlayerTile? = nil) -> PlayerTile? {
@@ -804,7 +827,7 @@ public struct PlayerGrid: Equatable, Sendable {
     public func adding(_ tile: PlayerTile) -> Self? {
         guard canAdd(tile.field), item(id: tile.id) == nil else { return nil }
         if let result = putting(tile) { return result }
-        guard tile.valid, var queue = item(.queuePanel) else { return nil }
+        guard tile.valid, !locked(.queuePanel), var queue = item(.queuePanel) else { return nil }
         let remaining = tile.y - queue.y
         guard remaining >= 12, remaining * 2 >= queue.h,
               tile.x >= queue.x, tile.x + tile.w <= queue.x + queue.w,
@@ -851,16 +874,29 @@ public struct PlayerGrid: Equatable, Sendable {
             row["curveRadius"] = tile.curveRadius
             row["cornerRadius"] = tile.cornerRadius
             row["backgroundTint"] = tile.backgroundTint
-            row["backgroundOpacity"] = tile.backgroundOpacity
+            if playerSkin != nil {
+                row["backgroundOpacity"] = tile.backgroundOpacity.map { Int(($0 * 100).rounded()) }
+                row["zIndex"] = tile.zIndex
+            } else {
+                row["backgroundOpacity"] = tile.backgroundOpacity
+                row["zIndex"] = tile.zIndex.map(PlayerTile.clampZIndex)
+            }
             row["borderWidth"] = tile.borderWidth
-            row["zIndex"] = tile.zIndex
             row["visibility"] = tile.visibility?.rawValue
             return row
         }
         var payload: [String: Any] = ["format": Self.format, "version": tiles.contains { $0.field.ambient } ? 4 : 3, "sections": sections]
         if let backgroundTreatment { payload["backgroundTreatment"] = backgroundTreatment.rawValue }
-        if let backdropDim { payload["backdropDim"] = Self.clampUnit(backdropDim) }
-        if let backdropBlur { payload["backdropBlur"] = Self.clampUnit(backdropBlur) }
+        if let playerSkin {
+            payload["skin"] = playerSkin.payload
+            payload["version"] = 5
+            // All v5 clients exchange integral percentages. Preserve the legacy unit scale.
+            if let backdropDim { payload["backdropDim"] = Int((backdropDim * 100).rounded()) }
+            if let backdropBlur { payload["backdropBlur"] = Int((backdropBlur * 100).rounded()) }
+        } else {
+            if let backdropDim { payload["backdropDim"] = Self.clampUnit(backdropDim) }
+            if let backdropBlur { payload["backdropBlur"] = Self.clampUnit(backdropBlur) }
+        }
         return try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
     }
 
@@ -894,7 +930,11 @@ public struct PlayerGrid: Equatable, Sendable {
     }
 
     public static func decode(_ data: Data?) -> Self? {
-        let allowedRootKeys: Set<String> = ["format", "version", "sections", "backgroundTreatment", "backdropDim", "backdropBlur"]
+        func validPercentage(_ value: Double?) -> Bool {
+            guard let value else { return true }
+            return (0...100).contains(value) && value.rounded() == value
+        }
+        let allowedRootKeys: Set<String> = ["format", "version", "sections", "backgroundTreatment", "backdropDim", "backdropBlur", "skin"]
         guard let data, data.count <= 65536,
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               Set(root.keys).isSubset(of: allowedRootKeys),
@@ -903,7 +943,8 @@ public struct PlayerGrid: Equatable, Sendable {
               let rows = root["sections"] as? [[String: Any]],
               (1...(30 * 40 + 2)).contains(rows.count),
               let layout = try? JSONDecoder().decode(Layout.self, from: data),
-              layout.format == format, [2, 3, 4].contains(layout.version),
+              layout.format == format, [2, 3, 4, 5].contains(layout.version),
+              (layout.version == 5) == (root["skin"] != nil),
               layout.backdropDim.map(\.isFinite) ?? true,
               layout.backdropBlur.map(\.isFinite) ?? true else { return nil }
         let keys: Set<String> = ["clockFace", "hands", "clockFormat", "seconds", "decorations", "still", "crackle", "infoStyle", "buttonStyle", "buttonFinish", "id", "title", "preview", "grid", "padding", "align", "maxLines", "template", "iconSize", "icon",
@@ -911,6 +952,13 @@ public struct PlayerGrid: Equatable, Sendable {
                                  "fontWeight", "letterSpacing", "textShadow", "textOutline", "marquee", "curveAngle", "curveRadius",
                                  "cornerRadius", "backgroundTint", "backgroundOpacity", "borderWidth", "zIndex", "visibility"]
         var grid = Self([], backgroundTreatment: layout.backgroundTreatment, backdropDim: layout.backdropDim, backdropBlur: layout.backdropBlur)
+        if layout.version == 5 {
+            guard let style = PlayerSkin(payload: root["skin"]),
+                  validPercentage(layout.backdropDim), validPercentage(layout.backdropBlur) else { return nil }
+            grid.backdropDim = layout.backdropDim.map { $0 / 100 }
+            grid.backdropBlur = layout.backdropBlur.map { $0 / 100 }
+            grid.playerSkin = style
+        }
         let scale = layout.version == 2 ? 2 : 1
         for (row, fields) in zip(layout.sections, rows) {
             let numbered = row.id.hasPrefix("player-text-")
@@ -973,15 +1021,21 @@ public struct PlayerGrid: Equatable, Sendable {
             tile.curveRadius = row.curveRadius.map(PlayerTile.clampCurveRadius)
             tile.cornerRadius = row.cornerRadius.map(PlayerTile.clampCornerRadius)
             tile.backgroundTint = row.backgroundTint
-            tile.backgroundOpacity = row.backgroundOpacity.map(PlayerTile.clampUnit)
+            if layout.version == 5 {
+                guard validPercentage(row.backgroundOpacity), (-50...50).contains(row.zIndex ?? 0) else { return nil }
+                tile.backgroundOpacity = row.backgroundOpacity.map { $0 / 100 }
+                tile.setZIndex(row.zIndex, inSkin: true)
+            } else {
+                tile.backgroundOpacity = row.backgroundOpacity
+                tile.zIndex = row.zIndex
+            }
             tile.borderWidth = row.borderWidth.map(PlayerTile.clampBorderWidth)
-            tile.zIndex = row.zIndex.map(PlayerTile.clampZIndex)
             tile.visibility = row.visibility
             if let text = row.template { tile.template = text }
             guard let next = grid.putting(tile) else { return nil }
             grid = next
         }
-        guard (layout.version == 4) == grid.tiles.contains(where: { $0.field.ambient }) else { return nil }
+        guard layout.version == 5 || (layout.version == 4) == grid.tiles.contains(where: { $0.field.ambient }) else { return nil }
         return grid
     }
 
@@ -1000,6 +1054,91 @@ public struct PlayerGrid: Equatable, Sendable {
             if tile.field.button { tile.buttonStyle = .glassRound; tile.buttonFinish = .black }
             return tile
         })
+    }
+
+    // Store skin edits in existing v3 fields so each item stays editable and shareable.
+    public var transportKeys: [PlayerTile] {
+        tiles.filter { [.transport, .previous, .toggle, .play, .pause, .next].contains($0.field) }
+    }
+
+    public func skin(material: PlayerFinish? = nil, keys: DeckKeyFinish? = nil,
+                     shape: DeckKeyStyle? = nil, text: InfoStyle? = nil) -> Self {
+        let controls = Set(transportKeys.map(\.id))
+        return replacing(tiles: tiles.map { original in
+            var tile = original
+            if let material, tile.field == .artwork { tile.setBackground(material) }
+            if controls.contains(tile.id) {
+                if let keys {
+                    tile.buttonFinish = keys
+                    if tile.buttonStyle == nil { tile.buttonStyle = .round }
+                }
+                if let shape { tile.buttonStyle = shape }
+            }
+            if let text, [.title, .artist, .album, .trackInfo].contains(tile.field) { tile.infoStyle = text }
+            return tile
+        })
+    }
+
+    public static func template(_ preset: PlayerSkin.Preset, wide: Bool) -> Self {
+        var grid = Self(studio(wide: wide).tiles.map { tile in
+            var part = tile
+            if tile.field == .artwork {
+                part.artwork = GridArtwork()
+                part.artwork.style = "cover"
+                part.playerFinish = nil
+            }
+            if tile.field == .favorite { part.x -= 1 }
+            if tile.field == .title || tile.field == .artist { part.w -= 1 }
+            if !wide {
+                switch tile.field {
+                case .shuffle: part.w = 4
+                case .previous: part.x = 4; part.w = 7
+                case .toggle: part.x = 11; part.w = 8
+                case .next: part.x = 19; part.w = 7
+                case .repeatMode: part.x = 26; part.w = 4
+                default: break
+                }
+            }
+            if tile.field.skinLayer == .controls {
+                part.padding = tile.field.centerKey ? 0 : 5
+                part.buttonStyle = nil
+                part.buttonFinish = nil
+            }
+            return part
+        })
+        grid.playerSkin = preset.style
+        return grid
+    }
+
+    public static func studio(wide: Bool) -> Self {
+        let x = wide ? 16 : 0, y = wide ? 13 : 21, line = wide ? 4 : 2
+        let w = 30 - x, top = wide ? 26 : 29, tools = wide ? 34 : 35
+        var art = PlayerTile(.artwork, 0, 0, wide ? 16 : 30, wide ? 40 : y)
+        art.playerFinish = .walnut
+        art.artwork.style = "turntable"
+        art.artwork.deckDesign = "classic"
+        art.artwork.finish = "walnut"
+        var tiles = [art]
+        if wide { tiles.append(PlayerTile(.queuePanel, x, 0, w, y)) }
+        var title = PlayerTile(.title, x + 1, y, w - 5, line)
+        title.infoStyle = .sleeve
+        title.appearance.textSize = "large"
+        tiles.append(title)
+        tiles.append(PlayerTile(.artist, x + 1, y + line, w - 5, line))
+        tiles.append(PlayerTile(.favorite, x + w - 4, y, 4, line * 2))
+        tiles.append(PlayerTile(.timeline, x + 1, y + line * 2, w - 2, top - y - line * 2))
+        func row(_ fields: [PlayerField], _ start: Int, _ end: Int) {
+            for (i, field) in fields.enumerated() {
+                let left = i * w / fields.count
+                var tile = PlayerTile(field, x + left, start, (i + 1) * w / fields.count - left, end - start)
+                if field == .previous || field == .next { tile.padding = 5 }
+                if field == .lyrics { tile.lyricsMode = .sheet }
+                tiles.append(tile)
+            }
+        }
+        row([.shuffle, .previous, .toggle, .next, .repeatMode], top, tools)
+        row([.playlist, .lyrics, .output, .queue, .more], tools, 40)
+        return Self(tiles).skin(keys: .silver, shape: .round)
     }
 
     public static func record(wide: Bool, halo: Bool) -> Self {

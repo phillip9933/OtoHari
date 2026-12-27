@@ -167,6 +167,7 @@ struct GridCoverFade: ViewModifier {
 
 /// Noninteractive samples inside the editor's existing selection and drag target.
 struct PhoneGridSample: View {
+    @Environment(\.playerSkin) private var skin
     @Environment(\.listeningColors) private var colors
     let tile: PlayerTile
     let artwork: GridArtwork?
@@ -194,9 +195,22 @@ struct PhoneGridSample: View {
     }
 
     @ViewBuilder private func face(_ part: PlayerTile) -> some View {
-        if let style = part.keyStyle(artwork) {
-            DeckFaceplate(style: style, finish: part.buttonFinish, tile: part) { content(part) }
+        if let skin, part.field == .artwork, skin.media != .original {
+            SkinMedia(skin: skin).padding(CGFloat(part.padding))
+        } else if let skin, skin.face(for: part) != .original {
+            SkinButton(skin: skin, tile: part) { content(unpadded(part)) }
+                .padding(CGFloat(part.padding))
+        } else if let style = part.keyStyle(artwork) {
+            // Match Now Playing. Tile padding shrinks the whole key, including its bezel.
+            DeckFaceplate(style: style, finish: part.buttonFinish, tile: part) { content(unpadded(part)) }
+                .padding(CGFloat(part.padding))
         } else { content(part) }
+    }
+
+    private func unpadded(_ part: PlayerTile) -> PlayerTile {
+        var face = part
+        face.padding = 0
+        return face
     }
 
     @ViewBuilder private func content(_ part: PlayerTile) -> some View {
@@ -219,7 +233,7 @@ struct PhoneGridSample: View {
         } else if part.phoneTimesBelow {
             PlaybackBarPreview(options: part.timeline, tile: part).padding(CGFloat(part.padding))
         } else if let icon = part.phoneGlyph() {
-            PhoneGridGlyph(primary: part.keyStyle(artwork) == nil, tile: part, icon: icon)
+            PhoneGridGlyph(primary: part.keyStyle(artwork) == nil && (skin?.face(for: part) ?? .original) == .original, tile: part, icon: icon)
                 .padding(CGFloat(part.padding))
         } else if part.field == .output {
             Image(systemName: "airplayaudio").resizable().scaledToFit()
@@ -258,7 +272,7 @@ struct PhoneGridSample: View {
         case .elapsed: return "1:24"
         case .duration: return "3:42"
         case .remaining: return "−2:18"
-        default: return part.caption(title: "Track Title", artist: "Artist Name", album: "Album", index: 0, count: 12, position: 84, duration: 222)
+        default: return part.caption(title: skin == nil ? "Track Title" : "Midnight Lines", artist: skin == nil ? "Artist Name" : "Mira", album: "After Hours", index: 0, count: 12, position: 84, duration: 222)
         }
     }
 }

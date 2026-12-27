@@ -4,9 +4,11 @@ public enum LayoutCategory: String, CaseIterable, Sendable {
     case standard = "Standard", cassette = "Cassette", record = "Record", cd = "CD"
 
     public init(_ grid: PlayerGrid) {
-        switch grid.item(.artwork)?.artwork.style {
-        case "cassette": self = .cassette
-        case "turntable", "record": self = .record
+        guard let art = grid.item(.artwork) else { self = .standard; return }
+        let media = grid.playerSkin?.media ?? .original
+        switch media == .original ? art.artwork.style : media.rawValue {
+        case "tape", "cassette": self = .cassette
+        case "realistic", "turntable", "record": self = .record
         case "cd": self = .cd
         default: self = .standard
         }

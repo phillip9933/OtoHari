@@ -348,7 +348,9 @@ struct LayoutSample: View {
                 #if os(iOS)
                 PhoneGridSample(tile: tile, artwork: art?.artwork)
                 #else
-                if let style = tile.keyStyle(art?.artwork) {
+                if let skin = grid.playerSkin, skin.face(for: tile) != .original {
+                    SkinButton(skin: skin, tile: tile) { SampleTile(tile: tile, preview: true) }
+                } else if let style = tile.keyStyle(art?.artwork) {
                     DeckFaceplate(style: style, finish: tile.buttonFinish, tile: tile) {
                         SampleTile(tile: tile, preview: true)
                     }

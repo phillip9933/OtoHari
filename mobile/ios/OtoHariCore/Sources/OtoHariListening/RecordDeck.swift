@@ -103,7 +103,7 @@ private struct VinylPrint: ViewModifier {
     }
 }
 
-private struct PaperLabel: ViewModifier {
+struct PaperLabel: ViewModifier {
     let speed: RecordSpeed
     let moving: Bool
     @State private var angle = 0.0

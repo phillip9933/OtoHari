@@ -490,7 +490,7 @@ struct NowPlaying: View {
         return VStack(spacing: 0) {
             // The grid clips tiles to its bounds. Draw a full-size fireplace behind
             // it so the image reaches the edges while controls stay inside the safe area.
-            PlayerCanvas(grid: layout, tiles: visibleTiles) { tile in
+            PlayerCanvas(grid: layout, tiles: visibleTiles, cardImage: visibleArt.map { Image(uiImage: $0) }) { tile in
                 gridItem(track, tile)
                     .environment(\.deckArtwork, tile.field == .artwork && tile.artwork.hasTransport ? tile : nil)
                     .font(.system(size: CGFloat(tile.iconSize ?? (television ? 28 : 20))))
@@ -577,7 +577,9 @@ struct NowPlaying: View {
         case .clock: PlayerClock(tile: tile, active: phase == .active && !artworkOpen)
         case .artwork:
             #if os(iOS)
-            if tile.phoneCoverFade && !inlineLyrics {
+            if let skin = grid?.playerSkin, skin.media != .original, !visual.audioReactive {
+                artwork(track, onGrid: true, bleed: true)
+            } else if tile.phoneCoverFade && !inlineLyrics {
                 artwork(track, onGrid: true, bleed: true).modifier(GridCoverFade(enabled: !visual.audioReactive))
             } else { artwork(track, onGrid: true) }
             #else
@@ -746,7 +748,17 @@ struct NowPlaying: View {
                                close: { inlineLyrics = false })
                         .id(track.id).buttonStyle(.automatic).preserveVerticalScroll()
                 } else {
-                    DeckPlacement { playerCover(onGrid: onGrid, fits: fits, bleed: bleed) }
+                    if onGrid, let skin = grid?.playerSkin, skin.media != .original, !visual.audioReactive {
+                        let limit = television ? 2048 : 1536
+                        let image = (art?.key == track.artworkKey ? art?.image : nil)
+                            ?? player.cachedCurrentArtwork(track.artworkKey, limit: limit).map { UIImage(cgImage: $0) }
+                        SkinMedia(skin: skin, player: player, image: image,
+                                  progress: player.duration > 0 ? player.position / player.duration : 0,
+                                  running: player.rendering && !player.failed && !artworkOpen)
+                            .trackSwipe(player, session: session)
+                    } else {
+                        DeckPlacement { playerCover(onGrid: onGrid, fits: fits, bleed: bleed) }
+                    }
                 }
             }
             .task(id: track.artworkKey) {
@@ -892,7 +904,7 @@ struct NowPlaying: View {
         #if os(iOS)
         if icon != "stop.fill", icon != "arrow.clockwise",
            let glyph = tile.phoneGlyph(playing: player.playing, repeatOne: player.repeatMode == 1) {
-            PhoneGridGlyph(primary: primary && tile.keyStyle(grid?.item(.artwork)?.artwork) == nil,
+            PhoneGridGlyph(primary: primary && tile.keyStyle(grid?.item(.artwork)?.artwork) == nil && (grid?.playerSkin?.face(for: tile) ?? .original) == .original,
                            tile: tile, icon: glyph)
         } else {
             systemGridSymbol(icon, tile: tile, primary: primary)
