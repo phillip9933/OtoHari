@@ -133,17 +133,19 @@ internal fun PhoneWeeklyCard(
                 Text(language[InterfaceLabel.AnswersScope], Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     style = MaterialTheme.typography.bodySmall, color = muted)
                 for (choice in choices) {
-                    val icon = when (choice) {
-                        PickAction.Request -> R.drawable.oh_plus
-                        PickAction.Known -> R.drawable.oh_check
-                        PickAction.NotNow -> R.drawable.oh_clock_arrow_left
-                        PickAction.Artist -> R.drawable.oh_minus
-                        PickAction.Pass -> R.drawable.oh_skip_forward
-                    }
-                    MenuAction(false, icon, language[choice.title]) { choose { answer(choice) } }
+                    MenuAction(false, choice.feedbackIcon, language[choice.title]) { choose { answer(choice) } }
                 }
             }
             Spacer(Modifier.height(16.dp))
         }
     }
 }
+
+internal val PickAction.feedbackIcon: Int
+    get() = when (this) {
+        PickAction.Request -> R.drawable.oh_plus
+        PickAction.Known -> R.drawable.oh_check
+        PickAction.NotNow -> R.drawable.oh_clock_arrow_left
+        PickAction.Artist -> R.drawable.oh_minus
+        PickAction.Pass -> R.drawable.oh_skip_forward
+    }

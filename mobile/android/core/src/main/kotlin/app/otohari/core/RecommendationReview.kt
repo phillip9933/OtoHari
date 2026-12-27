@@ -9,7 +9,9 @@ internal enum class RecommendationOrigin(val wire: String) { TopPicks("top_picks
 class Recommendation internal constructor(
     internal val origin: RecommendationOrigin, internal val group: String, internal val artistId: String?,
     val title: String, val artist: String
-)
+) {
+    val coverTile: String get() = "group:$group"
+}
 
 class RecommendationReview internal constructor(internal val pick: Recommendation, ledger: DiscoverLedger) {
     val legacy = ledger.legacy

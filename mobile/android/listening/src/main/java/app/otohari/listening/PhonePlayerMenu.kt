@@ -1,7 +1,8 @@
 package app.otohari.listening
 
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,6 +18,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -95,70 +98,55 @@ internal fun PhonePlayerMenu(
                 AlbumIcon(language[InterfaceLabel.Close], R.drawable.oh_x, click = dismiss)
             }
 
-            // Always-accessible favorite & rating strip
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, muted.copy(alpha = .18f)),
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                Modifier.fillMaxWidth().selectableGroup()
+                    .phonePanel(phoneRaised, RoundedCornerShape(14.dp)).padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 2.dp)) {
-                    feedback()
-                }
-            }
-
-            // Segmented 3-tab pill switcher
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(1.dp, muted.copy(alpha = .2f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    val tabs = listOf(
-                        PlayerMenuTab.Song to language[InterfaceLabel.MenuTabSong],
-                        PlayerMenuTab.Mix to language[InterfaceLabel.MenuTabMix],
-                        PlayerMenuTab.Audio to language[InterfaceLabel.MenuTabAudio]
-                    )
-                    for ((item, label) in tabs) {
-                        val active = tab == item
-                        Surface(
-                            onClick = { tab = item },
-                            color = if (active) actionFill else Color.Transparent,
-                            contentColor = if (active) actionInk else muted,
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                                .semantics { selected = active }
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) {
-                                Text(
-                                    label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
-                                )
-                            }
+                val tabs = listOf(
+                    PlayerMenuTab.Song to language[InterfaceLabel.MenuTabSong],
+                    PlayerMenuTab.Mix to language[InterfaceLabel.MenuTabMix],
+                    PlayerMenuTab.Audio to language[InterfaceLabel.MenuTabAudio]
+                )
+                for ((item, label) in tabs) {
+                    val active = tab == item
+                    Surface(
+                        onClick = { tab = item },
+                        color = if (active) actionFill else Color.Transparent,
+                        contentColor = if (active) actionInk else muted,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                            .semantics { selected = active; role = Role.Tab }
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) {
+                            Text(
+                                label,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold
+                            )
                         }
                     }
                 }
             }
 
             // Keep each tab at its start when switching from a long panel.
-            val contentScroll = key(tab) { rememberScrollState() }
+            val contentScroll = key(track.id, tab) { rememberScrollState() }
             Column(
                 Modifier.fillMaxWidth().nestedScroll(MenuScrollBoundary)
                     .verticalScroll(contentScroll, overscrollEffect = null)
                     .padding(bottom = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // Keep feedback mounted across tabs, but let it scroll off the screen.
+                // Offline status and large text can otherwise consume the whole sheet.
+                Column(Modifier.fillMaxWidth().phonePanel(phoneRaised, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)) { feedback() }
                 when (tab) {
                     PlayerMenuTab.Song -> {
                         Row(
-                            Modifier.fillMaxWidth(),
+                            Modifier.fillMaxWidth().height(IntrinsicSize.Min),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             content = queueBar
                         )
@@ -188,22 +176,21 @@ internal fun RowScope.QueuePillButton(
 ) {
     Surface(
         onClick = click,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = Color.Transparent,
         contentColor = lettering,
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, muted.copy(alpha = .2f)),
-        modifier = Modifier.weight(1f).heightIn(min = 44.dp)
+        modifier = Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
+            .phonePanel(phoneRaised, RoundedCornerShape(12.dp))
     ) {
         Column(
             Modifier.padding(horizontal = 3.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(painterResource(icon), null, Modifier.size(16.dp), tint = lime)
             Text(
                 label,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold
             )
@@ -213,18 +200,8 @@ internal fun RowScope.QueuePillButton(
 
 @Composable
 internal fun MenuSectionCard(content: @Composable ColumnScope.() -> Unit) {
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = lettering,
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, muted.copy(alpha = .18f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-            content = content
-        )
-    }
+    Column(Modifier.fillMaxWidth().phonePanel(phoneRaised, RoundedCornerShape(14.dp))
+        .padding(4.dp), content = content)
 }
 
 @Composable

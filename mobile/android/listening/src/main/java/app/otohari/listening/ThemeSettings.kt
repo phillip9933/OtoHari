@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.selected
@@ -186,11 +187,15 @@ internal fun WithPalette(palette: Palette?, style: ThemeDraft? = null, content: 
         val text = rgb(palette.text)
         val surface = rgb(palette.surface)
         val raised = rgb(palette.raised)
+        // Sliders and tonal controls otherwise inherit Material's purple container.
+        val track = lerp(surface, rgb(palette.muted), .28f)
         base.copy(primary = accent, onPrimary = rgb(palette.onAccent), secondary = accent, onSecondary = rgb(palette.onAccent),
             tertiary = rgb(palette.action), onTertiary = rgb(palette.onAction),
             background = canvas, onBackground = text, surface = surface, onSurface = text,
             surfaceVariant = surface, onSurfaceVariant = rgb(palette.muted), surfaceTint = accent,
             primaryContainer = surface, onPrimaryContainer = accent, outline = rgb(palette.muted),
+            secondaryContainer = track, onSecondaryContainer = text,
+            tertiaryContainer = raised, onTertiaryContainer = text,
             outlineVariant = rgb(palette.edge),
             surfaceContainerLowest = canvas, surfaceContainerLow = canvas, surfaceContainer = surface,
             surfaceContainerHigh = raised, surfaceContainerHighest = raised)

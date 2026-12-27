@@ -1,6 +1,8 @@
 package app.otohari.listening
 
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
@@ -21,6 +23,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -34,6 +37,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -551,22 +556,34 @@ internal fun PlaybackSpeed(library: LibraryPlayer, phoneMenu: Boolean = false) {
         onDismissRequest = { open = false },
         title = { Text(LocalLanguage.current.active[InterfaceLabel.Speed]) },
         text = {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).selectableGroup(),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 for (rate in library.preferences.speeds) {
                     val label = speedLabel(rate) + if (rate == 1f) " · Normal" else ""
                     val target = if (rate == initial) Modifier.focusRequester(focus) else Modifier
-                    Box(target) {
-                        Key((if (rate == speed) "✓  " else "") + label, rate == speed) {
-                            library.setSpeed(rate)
-                            open = false
+                    fun choose() {
+                        library.setSpeed(rate)
+                        open = false
+                    }
+                    if (phoneMenu) {
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .selectable(rate == speed, role = Role.RadioButton, onClick = ::choose),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(label, Modifier.weight(1f), color = lettering)
+                            RadioButton(selected = rate == speed, onClick = null)
                         }
+                    } else Box(target) {
+                        Key((if (rate == speed) "✓  " else "") + label, rate == speed, click = ::choose)
                     }
                 }
             }
-            LaunchedEffect(Unit) { withFrameNanos { }; focus.requestFocus() }
+            if (!phoneMenu) LaunchedEffect(Unit) { withFrameNanos { }; focus.requestFocus() }
         },
-        confirmButton = { Key(LocalLanguage.current.active[InterfaceLabel.Cancel]) { open = false } }
+        confirmButton = {
+            val cancel = LocalLanguage.current.active[InterfaceLabel.Cancel]
+            if (phoneMenu) TextButton({ open = false }) { Text(cancel) }
+            else Key(cancel) { open = false }
+        }
     )
 }
 
@@ -593,7 +610,11 @@ internal fun SleepPanel(library: LibraryPlayer, television: Boolean, close: () -
                     Box(Modifier.weight(1f)) { Heading(language[InterfaceLabel.Timer]) }
                     AlbumIcon(language[InterfaceLabel.Close], R.drawable.oh_x, raised = false, click = close)
                 }
-                SleepControls(library, false, close, showHeading = false)
+                val status by library.sleep.label.collectAsState()
+                PhoneTimerControls(status, cancel = { library.sleep.cancel(); close() }) { duration ->
+                    library.sleep.start(duration.count, duration.minutes, duration.minutes && duration.finish)
+                    close()
+                }
             }
         }
         return
@@ -603,20 +624,100 @@ internal fun SleepPanel(library: LibraryPlayer, television: Boolean, close: () -
         horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 540.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Key(LocalLanguage.current.active[InterfaceLabel.Back], click = close)
-            SleepControls(library, true, close)
+            TelevisionTimerControls(library, close)
         }
     }
 }
 
 @Composable
-private fun SleepControls(library: LibraryPlayer, television: Boolean, applied: () -> Unit = {}, showHeading: Boolean = true) {
+internal fun PhoneTimerControls(status: String?, cancel: () -> Unit, start: (SleepDraft) -> Unit) {
+    val language = LocalLanguage.current.active
+    var draft by remember { mutableStateOf(SleepDraft()) }
+    fun duration(n: Int) = language[when {
+        draft.minutes -> InterfaceLabel.TimerLength
+        n == 1 -> InterfaceLabel.QueueOneTrack
+        else -> InterfaceLabel.QueueManyTracks
+    }].replace("{n}", n.toString())
+
+    if (status != null) {
+        Row(Modifier.fillMaxWidth().phonePanel(phoneRaised, RoundedCornerShape(12.dp)).padding(start = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.oh_timer), null, Modifier.size(20.dp), tint = lime)
+            Text(status, Modifier.weight(1f), color = lettering, fontWeight = FontWeight.Medium)
+            TextButton(cancel, Modifier.widthIn(max = 148.dp)) { Text(language[InterfaceLabel.TimerCancel]) }
+        }
+    }
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        listOf(true, false).forEachIndexed { index, minutes ->
+            SegmentedButton(
+                selected = minutes == draft.minutes,
+                onClick = { draft = draft.copy(minutes = minutes) },
+                modifier = Modifier.heightIn(min = 48.dp),
+                shape = SegmentedButtonDefaults.itemShape(index, 2), colors = phoneSegmentColors(),
+                label = { Text(language[if (minutes) InterfaceLabel.TimerMinutes else InterfaceLabel.NavTracks]) }
+            )
+        }
+    }
+    val count = draft.count
+    val readout = duration(count)
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ draft = draft.selecting(count - 1) }, enabled = count > 1) {
+                Icon(painterResource(R.drawable.oh_minus), language[InterfaceLabel.TimerDecrease])
+            }
+            Text(readout, Modifier.weight(1f), color = lettering, style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            IconButton({ draft = draft.selecting(count + 1) }, enabled = count < draft.limit) {
+                Icon(painterResource(R.drawable.oh_plus), language[InterfaceLabel.TimerIncrease])
+            }
+        }
+        Slider(
+            value = count.toFloat(), onValueChange = { draft = draft.selecting(it.roundToInt()) },
+            valueRange = 1f..draft.limit.toFloat(),
+            modifier = Modifier.ownHorizontalDrag().semantics {
+                contentDescription = language[InterfaceLabel.Timer]
+                stateDescription = readout
+            }
+        )
+        // Equal columns keep every shortcut visible, even at the narrowest phone width.
+        Row(Modifier.fillMaxWidth().selectableGroup()) {
+            val options = if (draft.minutes) listOf(15, 30, 45, 60, 90) else listOf(1, 2, 3, 5, 10)
+            for (value in options) {
+                val selected = value == count
+                Box(Modifier.weight(1f).heightIn(min = 48.dp)
+                    .selectable(selected, role = Role.RadioButton) { draft = draft.selecting(value) },
+                    contentAlignment = Alignment.Center) {
+                    Text(value.toString(), Modifier.clearAndSetSemantics { contentDescription = duration(value) },
+                        color = if (selected) lime else muted, style = MaterialTheme.typography.titleMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+                    if (selected) HorizontalDivider(Modifier.align(Alignment.BottomCenter).width(24.dp),
+                        color = lime, thickness = 3.dp)
+                }
+            }
+        }
+    }
+    if (draft.minutes) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(draft.finish, role = Role.Checkbox) { draft = draft.copy(finish = it) },
+            verticalAlignment = Alignment.CenterVertically) {
+            Text(language[InterfaceLabel.TimerFinish], Modifier.weight(1f), color = lettering)
+            DraftCheck(draft.finish, null)
+        }
+    }
+    PrimaryButton({ start(draft) }, Modifier.fillMaxWidth()) {
+        Text(language[if (status == null) InterfaceLabel.TimerStart else InterfaceLabel.TimerReplace])
+    }
+}
+
+@Composable
+private fun TelevisionTimerControls(library: LibraryPlayer, applied: () -> Unit) {
     val sleep = library.sleep
     val status by sleep.label.collectAsState()
     var draft by remember { mutableStateOf(SleepDraft()) }
     val minutes = draft.minutes
     val count = draft.count
     val unit = if (minutes) "min" else if (count == 1) "track" else "tracks"
-    if (showHeading) Heading(LocalLanguage.current.active[InterfaceLabel.Timer])
+    Heading(LocalLanguage.current.active[InterfaceLabel.Timer])
     status?.let {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(it, Modifier.weight(1f), color = lime)
@@ -628,11 +729,6 @@ private fun SleepControls(library: LibraryPlayer, television: Boolean, applied: 
     }
     Choices(if (minutes) listOf(15, 30, 45, 60, 90) else listOf(1, 2, 3, 5, 10),
         count, { it.toString() }) { draft = draft.selecting(it) }
-    if (!television) Slider(
-        value = count.toFloat(), onValueChange = { draft = draft.selecting(it.roundToInt()) },
-        valueRange = 1f..draft.limit.toFloat(),
-        modifier = Modifier.ownHorizontalDrag().semantics { contentDescription = if (minutes) "Minutes" else "Tracks before sleep" }
-    )
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Key("−") { draft = draft.selecting(count - 1) }
         Text("$count $unit", color = lime)

@@ -1,7 +1,9 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -17,6 +19,10 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -170,7 +176,7 @@ internal fun ColumnScope.DiscoverChoicesScreen(
             AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, raised = false, click = ::back)
             Text(titleText, Modifier.weight(1f).semantics { heading() }, color = lettering,
                 style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!writing && (!searching || artistsOnly) && !loading) {
                 PhoneIcon(language[InterfaceLabel.Refresh], R.drawable.oh_refresh_cw) { notice = ""; revision++ }
             }
@@ -187,32 +193,30 @@ internal fun ColumnScope.DiscoverChoicesScreen(
         return
     }
     val rows = remember(page, initial) { page.ordered(initial) }
-    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (television) 4.dp else 10.dp),
+    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (television) 4.dp else 0.dp),
         contentPadding = PaddingValues(top = 10.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Suggestions reflect these choices on your DroppedNeedle account.", color = muted, style = MaterialTheme.typography.bodyMedium)
+                Text(if (television) "Suggestions reflect these choices on your DroppedNeedle account." else language[InterfaceLabel.DiscoverScope],
+                    color = muted, style = MaterialTheme.typography.bodyMedium)
                 if (page.note.isNotEmpty()) Text(page.note, color = muted, style = MaterialTheme.typography.bodySmall)
                 if (loved != null) {
                     if (television) {
                         Text("Artists you love · " + loved.items.size + " / " + loved.limit)
                         if (!loved.full) Key("Add artist") { searching = true }
                     } else {
-                        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                            Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Column(Modifier.weight(1f)) {
-                                    Text("Artists you love", color = lettering, fontWeight = FontWeight.SemiBold)
-                                    Text("${loved.items.size} / ${loved.limit}", color = muted, style = MaterialTheme.typography.bodySmall)
-                                }
-                                if (!loved.full) PrimaryButton(onClick = { searching = true },
-                                    modifier = Modifier.heightIn(min = 42.dp),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-                                    Icon(painterResource(R.drawable.oh_plus), null, Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Add artist", fontWeight = FontWeight.Bold)
-                                }
+                        Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Artists you love", Modifier.semantics { heading() }, color = lettering, fontWeight = FontWeight.SemiBold)
+                                Text("${loved.items.size} / ${loved.limit}", color = muted, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (!loved.full) PrimaryButton(onClick = { searching = true },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+                                Icon(painterResource(R.drawable.oh_plus), null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add artist", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -221,7 +225,9 @@ internal fun ColumnScope.DiscoverChoicesScreen(
             }
         }
         itemsIndexed(rows) { i, row ->
-            if (i == 0 || rows[i - 1].section != row.section) Heading(row.section)
+            val needsHeading = if (i > 0) rows[i - 1].section != row.section
+                else television || loved == null || !row.key.startsWith("love:")
+            if (needsHeading) Heading(row.section)
             if (television) {
                 RequestRow(!row.editable) {
                     Text(row.title, style = MaterialTheme.typography.titleMedium)
@@ -234,22 +240,22 @@ internal fun ColumnScope.DiscoverChoicesScreen(
                 }
                 HorizontalDivider()
             } else {
-                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(row.title, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (row.subtitle.isNotBlank()) Text(row.subtitle, color = muted, style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (row.editable) SecondaryButton(onClick = {
+                Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    row.tile?.let { Cover(account, "", Modifier.size(48.dp).clearAndSetSemantics {}, tile = it) }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(row.title, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (row.subtitle.isNotBlank()) Text(row.subtitle, color = muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (row.editable) TextButton(
+                        modifier = Modifier.semantics { contentDescription = row.action + " · " + row.title },
+                        onClick = {
                             decision = Decision(row.action, row.title + "\n" + row.subtitle + "\n\n" + row.explanation) {
                                 account.undoChoice(row)
                             }
-                        }, shape = RoundedCornerShape(10.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) { Text(row.action) }
-                    }
+                        }) { Text(row.action, color = lime) }
                 }
+                if (rows.getOrNull(i + 1)?.section == row.section) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
     }
@@ -288,11 +294,13 @@ private fun ColumnScope.LoveSearch(account: DroppedNeedle.Session, loved: LovedA
                 }
             },
             enabled = !loading, singleLine = true, shape = RoundedCornerShape(12.dp),
+            keyboardOptions = if (television) KeyboardOptions.Default else KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = if (television) KeyboardActions.Default else KeyboardActions(onSearch = { submit() }),
             label = { Text("Artist name · 2 or more characters") })
         if (television) Key("Search", click = ::submit)
         else PrimaryButton(onClick = ::submit, enabled = !loading && query.trim().length >= 2,
-            modifier = Modifier.heightIn(min = 52.dp)) {
-            Text("Search", fontWeight = FontWeight.Bold)
+            modifier = Modifier.size(52.dp), contentPadding = PaddingValues(0.dp)) {
+            Icon(painterResource(R.drawable.oh_search), language[InterfaceLabel.Search], Modifier.size(22.dp))
         }
     }
     if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -301,7 +309,7 @@ private fun ColumnScope.LoveSearch(account: DroppedNeedle.Session, loved: LovedA
     if (result.incomplete) Text("Some results are unavailable.", color = muted)
     val candidates = result.artists
     if (candidates.isEmpty()) Text("No matching artists.", color = muted)
-    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (television) 4.dp else 10.dp),
+    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (television) 4.dp else 0.dp),
         contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
         items(candidates, key = { it.id }) { artist ->
             val included = loved[artist.id] != null
@@ -318,25 +326,23 @@ private fun ColumnScope.LoveSearch(account: DroppedNeedle.Session, loved: LovedA
                 }
                 HorizontalDivider()
             } else {
-                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(artist.name, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (artist.detail.isNotBlank()) Text(artist.detail, color = muted, style = MaterialTheme.typography.bodySmall)
-                            if (included) Text(language[InterfaceLabel.DiscoverAlreadyLoved], color = lime, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                        }
-                        if (!included) PrimaryButton(onClick = {
-                            confirm(Decision(language[InterfaceLabel.DiscoverLove], artist.name + "\n" + artist.detail + "\n\n" + language[InterfaceLabel.DiscoverLoveEffect]) {
-                                account.loveArtist(artist)
-                            })
-                        }, modifier = Modifier.heightIn(min = 42.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                            Text(language[InterfaceLabel.DiscoverLove], fontWeight = FontWeight.Bold)
-                        }
-                    }
+                val action = language[if (included) InterfaceLabel.DiscoverAlreadyLoved else InterfaceLabel.DiscoverLove]
+                val select = if (included) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = action) {
+                    confirm(Decision(language[InterfaceLabel.DiscoverLove], artist.name + "\n" + artist.detail + "\n\n" + language[InterfaceLabel.DiscoverLoveEffect]) {
+                        account.loveArtist(artist)
+                    })
                 }
+                Row(Modifier.fillMaxWidth().then(select).padding(vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(artist.name, color = lettering, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        if (artist.detail.isNotBlank()) Text(artist.detail, color = muted, style = MaterialTheme.typography.bodySmall)
+                        Text(action, color = if (included) muted else lime, style = MaterialTheme.typography.labelLarge)
+                    }
+                    Icon(painterResource(if (included) R.drawable.oh_heart_filled else R.drawable.oh_heart),
+                        null, Modifier.size(24.dp), tint = lime)
+                }
+                if (artist.id != candidates.last().id) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
     }
@@ -422,21 +428,22 @@ internal fun ColumnScope.RecommendationFeedback(
     }
     LazyColumn(Modifier.weight(1f).fillMaxWidth(),
         contentPadding = PaddingValues(top = 10.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current),
-        verticalArrangement = Arrangement.spacedBy(if (television) 20.dp else 12.dp)) {
+        verticalArrangement = Arrangement.spacedBy(if (television) 20.dp else 4.dp)) {
         item {
             if (television) {
                 Text(pick.title, style = MaterialTheme.typography.titleLarge)
                 Text(pick.artist, color = muted)
                 if (notice.isNotEmpty()) Text(notice, color = lime)
             } else {
-                Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Cover(account, "", Modifier.size(76.dp).clearAndSetSemantics {}, tile = pick.coverTile)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(pick.title, color = lettering, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(pick.artist, color = muted, style = MaterialTheme.typography.bodyMedium)
-                        if (notice.isNotEmpty()) Text(notice, Modifier.padding(top = 4.dp), color = lime, style = MaterialTheme.typography.bodySmall)
                     }
                 }
+                if (notice.isNotEmpty()) Text(notice, Modifier.padding(vertical = 6.dp), color = lime)
             }
         }
         val current = review
@@ -449,7 +456,7 @@ internal fun ColumnScope.RecommendationFeedback(
                         if (noDetails) Text(language[InterfaceLabel.PickNoDetails], color = muted)
                         val label = if (noDetails) language[InterfaceLabel.PickRetryDetails] else language[InterfaceLabel.WhyAlbum]
                         if (television) Key(label) { explaining = true }
-                        else SecondaryButton(onClick = { explaining = true }, shape = RoundedCornerShape(12.dp)) {
+                        else TextButton(onClick = { explaining = true }, colors = ButtonDefaults.textButtonColors(contentColor = lime)) {
                             Icon(painterResource(R.drawable.oh_info), null, Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(label)
@@ -488,17 +495,18 @@ internal fun ColumnScope.RecommendationFeedback(
                         }
                     }
                 } else {
-                    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = panel,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(summary, Modifier.weight(1f), color = lettering)
-                            if (answer.label(language) != null) SecondaryButton(onClick = {
-                                decision = Decision(language[InterfaceLabel.UndoAnswer], language[InterfaceLabel.RemovePickQuestion] + "\n\n" + answer.title) {
-                                    account.undoAnswer(answer)
-                                }
-                            }, shape = RoundedCornerShape(10.dp)) { Text(language[InterfaceLabel.UndoAnswer]) }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(answer.title, color = lettering, fontWeight = FontWeight.SemiBold)
+                            Text(answer.label(language) ?: language[InterfaceLabel.ManagedByDN], color = muted,
+                                style = MaterialTheme.typography.bodySmall)
                         }
+                        if (answer.label(language) != null) TextButton(onClick = {
+                            decision = Decision(language[InterfaceLabel.UndoAnswer], language[InterfaceLabel.RemovePickQuestion] + "\n\n" + answer.title) {
+                                account.undoAnswer(answer)
+                            }
+                        }) { Text(language[InterfaceLabel.UndoAnswer], color = lime) }
                     }
                 }
             }
@@ -513,15 +521,7 @@ internal fun ColumnScope.RecommendationFeedback(
                         }
                     }
                     if (television) Key(language[action.title], click = choose)
-                    else Surface(onClick = choose, modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp), color = panel,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(language[action.title], Modifier.weight(1f), color = lettering, fontWeight = FontWeight.SemiBold)
-                            Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(18.dp), tint = muted)
-                        }
-                    }
+                    else MenuAction(false, action.feedbackIcon, language[action.title], click = choose)
                 }
             }
         }

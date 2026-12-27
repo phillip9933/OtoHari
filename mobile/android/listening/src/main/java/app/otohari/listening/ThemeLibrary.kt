@@ -6,6 +6,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
@@ -88,13 +90,13 @@ internal fun ThemeLibrary(prefs: PlaybackPreferences, television: Boolean, cance
     }
     LaunchedEffect(active) { if (undo?.second != active) undo = null }
     undo?.takeIf { it.second == active }?.let { previous ->
-        Key("Undo theme change") { cancelImport(); prefs.selectTheme(previous.first); undo = null }
+        LibraryOption("Undo theme change", television) { cancelImport(); prefs.selectTheme(previous.first); undo = null }
     }
     if (notice.isNotEmpty()) Text(notice, color = muted)
     if (!community) {
         builtIns(saved)
         if (active.custom != null && saved.none { it.theme == active }) {
-            Key("Save theme copy") {
+            LibraryOption("Save theme copy", television) {
                 val copy = ThemeCopy.local(active)
                 if (copy != null && prefs.saveThemeCopy(copy)) {
                     saved = prefs.themeCopies()
@@ -111,22 +113,31 @@ internal fun ThemeLibrary(prefs: PlaybackPreferences, television: Boolean, cance
             }
         }
     } else {
+        fun refresh() { remaining = null; loading = true; request++ }
         if (!television) {
             val uri = androidx.compose.ui.platform.LocalUriHandler.current
-            TextButton(onClick = {
-                try { uri.openUri("https://phillip9933.github.io/OtoHari-Community/") }
-                catch (_: IllegalArgumentException) { issue = "No browser available." }
-            }) {
-                Text("Open OtoHari Community")
-                Spacer(Modifier.width(8.dp))
-                Icon(androidx.compose.ui.res.painterResource(R.drawable.oh_external_link), null, Modifier.size(18.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(modifier = Modifier.weight(1f, fill = false), onClick = {
+                    try { uri.openUri("https://phillip9933.github.io/OtoHari-Community/") }
+                    catch (_: IllegalArgumentException) { issue = "No browser available." }
+                }) {
+                    Text("Open OtoHari Community", Modifier.weight(1f, fill = false))
+                    Spacer(Modifier.width(6.dp))
+                    Icon(painterResource(R.drawable.oh_external_link), null, Modifier.size(18.dp))
+                }
+                TextButton(onClick = ::refresh, enabled = !loading, modifier = Modifier.widthIn(max = 128.dp)) {
+                    Icon(painterResource(R.drawable.oh_refresh_cw), null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Refresh")
+                }
             }
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (issue.isNotEmpty()) Text(issue, color = muted)
-        if (!loading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (television && !loading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!remaining.isNullOrEmpty()) Key("Load more") { loading = true; request++ }
-            Key("Refresh") { remaining = null; loading = true; request++ }
+            Key("Refresh", click = ::refresh)
         }
     }
     preview?.let { item ->
@@ -141,7 +152,8 @@ internal fun ThemeLibrary(prefs: PlaybackPreferences, television: Boolean, cance
             when {
                 removing -> {
                     Text("Remove the saved copy? Your current theme will stay the same.")
-                    EntryKey("Cancel", television) { removing = false }
+                    if (television) EntryKey("Cancel", true) { removing = false }
+                    else TextButton(onClick = { removing = false }, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
                     ThemeCommand("Remove copy", television, destructive = true) {
                         if (prefs.removeThemeCopy(item.id)) {
                             val index = saved.indexOf(local)
@@ -165,11 +177,11 @@ internal fun ThemeLibrary(prefs: PlaybackPreferences, television: Boolean, cance
                         prefs.selectTheme(item.theme)
                         preview = null
                     } else Text("Current theme")
-                    if (!community) Key("Remove from device") { removing = true; error = "" }
+                    if (!community) LibraryOption("Remove from device", television, destructive = true) { removing = true; error = "" }
                 }
             }
             if (television) EntryKey("Close", !removing && local != null && (local.theme != item.theme || active == item.theme)) { preview = null }
-            else TextButton(onClick = { preview = null }, modifier = Modifier.fillMaxWidth()) { Text("Close") }
+            else if (!removing) TextButton(onClick = { preview = null }, modifier = Modifier.fillMaxWidth()) { Text("Close") }
         }
         if (television) return
     }
@@ -191,6 +203,8 @@ internal fun ThemeLibrary(prefs: PlaybackPreferences, television: Boolean, cance
                     if (television) returning = item.id
                     preview = item
                 }, modifier = Modifier.focusRequester(focusTarget).weight(1f).onFocusChanged { focus = it.isFocused }.semantics { selected = checked },
+                    border = if (television || focus) null else BorderStroke(if (checked) 2.dp else 1.dp,
+                        if (checked) lime else MaterialTheme.colorScheme.outlineVariant),
                     shape = RoundedCornerShape(12.dp), color = if (focus) lime else panel,
                     contentColor = if (focus) ink else lettering) {
                     Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -204,6 +218,19 @@ internal fun ThemeLibrary(prefs: PlaybackPreferences, television: Boolean, cance
             }
             if (pair.size == 1) Spacer(Modifier.weight(1f))
         }
+    }
+    if (!television && community && !loading && !remaining.isNullOrEmpty()) {
+        SecondaryButton(onClick = { loading = true; request++ }, modifier = Modifier.fillMaxWidth()) {
+            Text("Load more")
+        }
+    }
+}
+
+@Composable
+private fun LibraryOption(label: String, television: Boolean, destructive: Boolean = false, action: () -> Unit) {
+    if (television) Key(label, click = action)
+    else TextButton(onClick = action, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(label, color = if (destructive) warning else lime)
     }
 }
 
