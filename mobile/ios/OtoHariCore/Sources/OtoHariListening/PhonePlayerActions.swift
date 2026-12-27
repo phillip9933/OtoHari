@@ -97,23 +97,28 @@ struct PhonePlayerActions: View {
             .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 14), role: .control)
 
             // Scrollable tab content
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    // Offline sync messages and stacked rating controls can be
-                    // taller than the available space in a landscape sheet.
-                    VStack(spacing: 8) {
-                        Feedback(session: session, track: track, store: player.downloads, changed: changed, compact: true)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        // Offline sync messages and stacked rating controls can be
+                        // taller than the available space in a landscape sheet.
+                        VStack(spacing: 8) {
+                            Feedback(session: session, track: track, store: player.downloads, changed: changed, compact: true)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .frame(maxWidth: .infinity)
+                        .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 12))
+                        .id("song-feedback")
+                        switch tab {
+                        case .song: songTab
+                        case .mix: mixTab
+                        case .audio: audioTab
+                        }
                     }
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .frame(maxWidth: .infinity)
-                    .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 12))
-                    switch tab {
-                    case .song: songTab
-                    case .mix: mixTab
-                    case .audio: audioTab
-                    }
+                    .padding(.bottom, 16)
                 }
-                .padding(.bottom, 16)
+                // Return to the top without tearing down in-flight rating updates.
+                .onChange(of: tab) { _ in proxy.scrollTo("song-feedback", anchor: .top) }
             }
         }
         .padding(.horizontal, 20)
@@ -156,12 +161,13 @@ struct PhonePlayerActions: View {
     private func queuePill(_ title: String, icon: String, accessibility: String,
                            placement: QueuePlacement) -> some View {
         Button { enqueue(placement) } label: {
-            HStack(spacing: 6) {
-                AppGlyph(name: icon).frame(width: 16, height: 16).foregroundStyle(colors.accent)
-                Text(title).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            VStack(spacing: 4) {
+                AppGlyph(name: icon).frame(width: 18, height: 18).foregroundStyle(colors.accent)
+                Text(title).font(.caption.weight(.semibold)).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(colors.text)
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 4).padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 44)
             .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 12), role: .control)
             .contentShape(RoundedRectangle(cornerRadius: 12))
@@ -185,10 +191,11 @@ struct PhonePlayerActions: View {
     }
 
     @ViewBuilder private var songTab: some View {
-        HStack(spacing: 8) {
+        let queueLayout = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        queueLayout {
             queuePill("Play next", icon: "list_start", accessibility: "Play next", placement: .next)
             queuePill("Up Next", icon: "list_music", accessibility: "Add to Up Next", placement: .upNext)
-            queuePill("Queue", icon: "list_end", accessibility: "Add to queue", placement: .end)
+            queuePill("Add to queue", icon: "list_end", accessibility: "Add to queue", placement: .end)
         }
         card {
             if !session.offlineOnly { row("Add to playlist", icon: "plus") { select(.playlist) } }
@@ -357,17 +364,12 @@ struct PhonePlayerActions: View {
         if current {
             card {
                 if immersive { row(language[.queue], icon: "list_music") { select(.queue) } }
-                row(player.sleepLabel.map { "Sleep · " + $0 } ?? "Sleep timer", icon: "timer") { timer = true }
-                HStack(spacing: 10) {
-                    HStack(spacing: 8) {
-                        Button { player.seek(by: -10) } label: { Label("Back ten seconds", systemImage: "gobackward.10") }
-                        Button { player.seek(by: 10) } label: { Label("Forward ten seconds", systemImage: "goforward.10") }
-                    }
-                    .labelStyle(.iconOnly).listeningSecondary().controlSize(.regular).disabled(!player.canSeek)
-                    Spacer(minLength: 4)
-                    PlaybackSpeed(player: player)
+                row(language[.timer], icon: "timer", detail: player.sleepLabel) { timer = true }
+                PlaybackSpeed(player: player, menuRow: true)
+                if player.canSeek {
+                    row("Back ten seconds", icon: "skip_back") { player.seek(by: -10) }
+                    row("Forward ten seconds", icon: "skip_forward") { player.seek(by: 10) }
                 }
-                .padding(.horizontal, 12).padding(.vertical, 10)
             }
             card {
                 VisualChoices(open: { select(browsing ? .player : .dismiss) }, menuRow: true,

@@ -122,7 +122,7 @@ struct DiscoverChoicesScreen: View {
                 PhoneAlbumButton(label: language[.back], icon: "arrow_left", raised: false, action: back)
                     .disabled(pending != nil)
                 Text(artistsOnly || searching ? "Artists you love" : HomeShelf.told.title)
-                    .font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                    .font(.title3.weight(.semibold)).foregroundStyle(colors.text).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if !searching && !loading && pending == nil {
                     PhoneAlbumButton(label: language[.refresh], icon: "refresh_cw", raised: false) { message = ""; revision += 1 }
@@ -184,8 +184,8 @@ struct DiscoverChoicesScreen: View {
     private func preferences(_ page: DiscoverChoices) -> some View {
         let rows = page.ordered(first: initial)
         return ScrollView {
-            LazyVStack(alignment: .leading, spacing: television ? 30 : 12) {
-                Text("Suggestions reflect these choices on your DroppedNeedle account.")
+            LazyVStack(alignment: .leading, spacing: television ? 30 : 8) {
+                Text(television ? "Suggestions reflect these choices on your DroppedNeedle account." : language[.discoverScope])
                     .font(television ? .body : .subheadline)
                     .foregroundStyle(.secondary)
                 if !page.note.isEmpty { Text(page.note).foregroundStyle(.secondary) }
@@ -193,7 +193,7 @@ struct DiscoverChoicesScreen: View {
                     #if os(iOS)
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Artists you love").font(.headline).foregroundStyle(colors.text)
+                            Text("Artists you love").font(.headline).foregroundStyle(colors.text).accessibilityAddTraits(.isHeader)
                             Text("\(loved.items.count) / \(loved.limit)").font(.caption).foregroundStyle(colors.muted)
                         }
                         Spacer()
@@ -201,10 +201,8 @@ struct DiscoverChoicesScreen: View {
                             Button("Add artist") { searching = true }.listeningPrimary()
                         }
                     }
-                    .padding(14)
+                    .padding(.top, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
                     #else
                     Text("Artists you love · \(loved.items.count) / \(loved.limit)")
                     if !loved.full { Button("Add artist") { searching = true } }
@@ -213,30 +211,41 @@ struct DiscoverChoicesScreen: View {
                 if rows.isEmpty { Text("No saved preferences here yet.").foregroundStyle(.secondary) }
                 ForEach(rows.indices, id: \.self) { index in
                     let row = rows[index]
-                    if index == 0 || rows[index - 1].section != row.section {
+                    let needsHeading = index > 0 ? rows[index - 1].section != row.section
+                        : television || page.loved == nil || !row.key.hasPrefix("love:")
+                    if needsHeading {
                         Text(row.section).font(.headline).foregroundStyle(.tint)
-                            .padding(.top, television ? 0 : 4)
+                            .padding(.top, television ? 0 : 12).accessibilityAddTraits(.isHeader)
                     }
                     #if os(iOS)
                     HStack(spacing: 12) {
+                        if let tile = row.tile {
+                            AlbumThumbnail(session: session, id: "", side: 48, tile: tile)
+                                .background(colors.surface)
+                                .clipShape(RoundedRectangle(cornerRadius: tile.hasPrefix("artist:") ? 24 : 8))
+                                .accessibilityHidden(true)
+                        }
                         VStack(alignment: .leading, spacing: 3) {
                             Text(row.title).font(.body.weight(.semibold)).foregroundStyle(colors.text)
                             if !row.subtitle.isEmpty { Text(row.subtitle).font(.caption).foregroundStyle(colors.muted) }
                         }
                         Spacer(minLength: 8)
                         if row.editable {
-                            Button(row.action) {
+                            Button {
                                 decision = RequestDecision(label: row.action, explanation:
                                     row.title + "\n" + row.subtitle + "\n\n" + row.explanation) {
                                     try await session.undoChoice(row)
                                 }
-                            }.listeningSecondary()
+                            } label: {
+                                Text(row.action).font(.subheadline.weight(.semibold)).foregroundStyle(colors.accent)
+                                    .frame(minWidth: 44, minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(row.action + " · " + row.title)
                         }
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    if index + 1 < rows.count && rows[index + 1].section == row.section { Divider() }
                     #else
                     VStack(alignment: .leading) {
                         Text(row.title)
@@ -271,6 +280,40 @@ private struct LoveSearch: View {
     @State private var failed = false
     @State private var pending: Task<Void, Never>?
 
+    private var canSearch: Bool {
+        pending == nil && query.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count >= 2
+    }
+
+    private func search() {
+        guard canSearch else { return }
+        failed = false
+        matches = nil
+        pending = Task {
+            defer { pending = nil }
+            do { matches = try await session.suggestLovedArtists(query) }
+            catch DNError.signedOut { expired() }
+            catch { failed = true }
+        }
+    }
+
+    #if os(iOS)
+    private func match(_ artist: CatalogArtist, included: Bool) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(artist.name).font(.body.weight(.semibold)).foregroundStyle(colors.text)
+                if !artist.detail.isEmpty { Text(artist.detail).font(.caption).foregroundStyle(colors.muted) }
+                Text(language[included ? .discoverAlreadyLoved : .discoverLove])
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(included ? colors.muted : colors.accent)
+            }
+            Spacer(minLength: 8)
+            Image(systemName: included ? "heart.fill" : "heart")
+                .font(.title3).foregroundStyle(colors.accent).accessibilityHidden(true)
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+    #endif
     var body: some View {
         Text("DroppedNeedle may send your search to MusicBrainz.")
             .font(television ? .body : .subheadline)
@@ -280,31 +323,18 @@ private struct LoveSearch: View {
             TextField("Artist name · 2 or more characters", text: $query).disabled(pending != nil)
                 .onChange(of: query) { _ in matches = nil; failed = false }
                 .listeningInput()
-            Button("Search") {
-                failed = false
-                matches = nil
-                pending = Task {
-                    defer { pending = nil }
-                    do { matches = try await session.suggestLovedArtists(query) }
-                    catch DNError.signedOut { expired() }
-                    catch { failed = true }
-                }
+                .submitLabel(.search)
+                .onSubmit(search)
+            Button(action: search) {
+                Image(systemName: "magnifyingglass").frame(minWidth: 24, minHeight: 24)
             }
+            .accessibilityLabel(language[.search])
             .listeningPrimary()
-            .disabled(pending != nil || query.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count < 2)
+            .disabled(!canSearch)
             #else
             TextField("Artist name · 2 or more characters", text: $query).disabled(pending != nil)
                 .onChange(of: query) { _ in matches = nil; failed = false }
-            Button("Search") {
-                failed = false
-                matches = nil
-                pending = Task {
-                    defer { pending = nil }
-                    do { matches = try await session.suggestLovedArtists(query) }
-                    catch DNError.signedOut { expired() }
-                    catch { failed = true }
-                }
-            }.disabled(pending != nil || query.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count < 2)
+            Button("Search", action: search).disabled(!canSearch)
             #endif
         }.onDisappear { pending?.cancel() }
         if pending != nil { ProgressView() }
@@ -314,25 +344,16 @@ private struct LoveSearch: View {
             if matches.incomplete { Text("Some results are unavailable.").foregroundStyle(.secondary) }
             if artists.isEmpty { Text("No matching artists.").foregroundStyle(.secondary) }
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: television ? 30 : 10) {
+                LazyVStack(alignment: .leading, spacing: television ? 30 : 0) {
                     ForEach(artists) { artist in
                         #if os(iOS)
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(artist.name).font(.body.weight(.semibold)).foregroundStyle(colors.text)
-                                if !artist.detail.isEmpty { Text(artist.detail).font(.caption).foregroundStyle(colors.muted) }
-                            }
-                            Spacer(minLength: 8)
-                            if loved[artist.id] != nil {
-                                Text(language[.discoverAlreadyLoved]).font(.caption.weight(.semibold)).foregroundStyle(colors.accent)
-                            } else {
-                                Button(language[.discoverLove]) { select(artist) }.listeningSecondary()
-                            }
+                        if loved[artist.id] != nil {
+                            match(artist, included: true).accessibilityElement(children: .combine)
+                        } else {
+                            Button { select(artist) } label: { match(artist, included: false) }
+                                .buttonStyle(.plain)
                         }
-                        .padding(.horizontal, 14).padding(.vertical, 12)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                        if artist.id != artists.last?.id { Divider() }
                         #else
                         VStack(alignment: .leading) {
                             Text(artist.name)
@@ -386,9 +407,11 @@ struct RecommendationFeedback: View {
         VStack(alignment: .leading, spacing: television ? 16 : 12) {
             #if os(iOS)
             HStack(spacing: 10) {
-                PhoneAlbumButton(label: message.isEmpty ? language[.back] : language[.discoverDone], icon: "arrow_left", raised: false, action: back)
+                let done = visitedTaste || !message.isEmpty
+                PhoneAlbumButton(label: done ? language[.discoverDone] : language[.back],
+                                 icon: done ? "check" : "arrow_left", raised: false, action: back)
                     .disabled(pending != nil)
-                Text(language[.discoverFeedback]).font(.title3.weight(.semibold)).foregroundStyle(colors.text).lineLimit(1)
+                Text(language[.discoverFeedback]).font(.title3.weight(.semibold)).foregroundStyle(colors.text).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 Spacer()
             }
             #else
@@ -398,16 +421,20 @@ struct RecommendationFeedback: View {
             }
             #endif
             ScrollView {
-                VStack(alignment: .leading, spacing: television ? 30 : 14) {
+                VStack(alignment: .leading, spacing: television ? 30 : 6) {
                     #if os(iOS)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(pick.title).font(.title3.weight(.semibold)).foregroundStyle(colors.text)
-                        Text(pick.artist).font(.subheadline).foregroundStyle(colors.muted)
+                    HStack(spacing: 12) {
+                        AlbumThumbnail(session: session, id: "", side: 76, tile: pick.coverTile)
+                            .background(colors.surface)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(pick.title).font(.title3.weight(.semibold)).foregroundStyle(colors.text)
+                            Text(pick.artist).font(.subheadline).foregroundStyle(colors.muted)
+                        }
                     }
-                    .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                    .padding(.bottom, 6)
                     if !message.isEmpty {
                         Text(message).font(.subheadline).foregroundStyle(colors.accent)
                             .padding(.horizontal, 14).padding(.vertical, 10)
@@ -479,14 +506,15 @@ struct RecommendationFeedback: View {
                     ProgressView()
                 } else {
                     if noDetails { Text(language[.pickNoDetails]).font(.subheadline).foregroundStyle(colors.muted) }
-                    Button(noDetails ? language[.pickRetryDetails] : language[.whyAlbum]) { explaining = true }
-                        .listeningSecondary()
+                    Button { explaining = true } label: {
+                        Label(noDetails ? language[.pickRetryDetails] : language[.whyAlbum], systemImage: "info.circle")
+                            .font(.subheadline.weight(.medium)).foregroundStyle(colors.accent)
+                            .frame(minHeight: 44)
+                    }.buttonStyle(.plain)
                 }
             }
-            .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+            Divider()
             #else
             if let reason {
                 Text(reason.text).foregroundStyle(.secondary)
@@ -509,18 +537,21 @@ struct RecommendationFeedback: View {
                     }
                     Spacer(minLength: 8)
                     if answer.label(language) != nil {
-                        Button(language[.undoAnswer]) {
+                        Button {
                             decision = RequestDecision(label: language[.undoAnswer], explanation:
                                 language[.removePickQuestion] + "\n\n" + answer.title) {
                                 try await session.undoAnswer(answer)
                             }
-                        }.listeningSecondary()
+                        } label: {
+                            Text(language[.undoAnswer]).font(.subheadline.weight(.semibold)).foregroundStyle(colors.accent)
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(language[.undoAnswer] + " · " + answer.title)
                     }
                 }
-                .padding(.horizontal, 14).padding(.vertical, 12)
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
-                .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
                 #else
                 Text(answer.title + " · " + (answer.label(language) ?? language[.managedByDN]))
                 if answer.label(language) != nil {
@@ -548,15 +579,14 @@ struct RecommendationFeedback: View {
                         _ = try await session.answerRecommendation(current, action: action)
                     }
                 } label: {
-                    HStack {
+                    HStack(spacing: 12) {
+                        Image(systemName: feedbackIcon(action))
+                            .frame(width: 22).foregroundStyle(colors.muted).accessibilityHidden(true)
                         Text(language[action.title]).font(.body.weight(.medium)).foregroundStyle(colors.text)
-                        Spacer()
-                        AppGlyph(name: "chevron_right").frame(width: 16, height: 16).foregroundStyle(colors.muted)
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 14)
+                    .padding(.vertical, 8)
                     .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                    .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14))
-                    .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
+                    .contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 #else
                 Button(language[action.title]) {

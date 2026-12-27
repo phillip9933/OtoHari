@@ -7,6 +7,7 @@ public struct Recommendation: Sendable {
     let group: String
     let artistID: String?
     public let title, artist: String
+    public var coverTile: String { "group:" + group }
 }
 
 public struct RecommendationReview: Sendable {

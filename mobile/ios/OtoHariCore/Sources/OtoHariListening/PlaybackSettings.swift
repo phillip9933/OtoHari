@@ -11,23 +11,76 @@ func speedLabel(_ rate: Float) -> String {
 struct PlaybackSpeed: View {
     @Environment(\.appLanguage) private var language
     @ObservedObject var player: LibraryPlayer
+    var menuRow = false
+    #if os(iOS)
+    @Environment(\.listeningColors) private var colors
+    #endif
     @State private var open = false
     @FocusState private var focus: Float?
 
     var body: some View {
-        Button { open = true } label: {
-            #if os(iOS)
-            HStack(spacing: 8) {
-                AppGlyph(name: "gauge").frame(width: 16, height: 16)
-                Text(language[.speed] + " · " + speedLabel(player.speed))
+        #if os(iOS)
+        Group {
+            if menuRow {
+                Button { open = true } label: {
+                    HStack(spacing: 14) {
+                        AppGlyph(name: "gauge").frame(width: 20, height: 20).foregroundStyle(colors.accent)
+                        Text(language[.speed]).foregroundStyle(colors.text).multilineTextAlignment(.leading)
+                        Spacer(minLength: 8)
+                        Text(speedLabel(player.speed)).font(.subheadline.monospacedDigit()).foregroundStyle(colors.muted)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+                    .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            } else {
+                Button { open = true } label: {
+                    HStack(spacing: 8) {
+                        AppGlyph(name: "gauge").frame(width: 16, height: 16)
+                        Text(language[.speed] + " · " + speedLabel(player.speed))
+                    }
+                }.listeningSecondary()
             }
-            #else
-            Text(language[.speed] + " · " + speedLabel(player.speed))
-            #endif
         }
-            #if os(iOS)
-            .listeningSecondary()
-            #endif
+        .sheet(isPresented: $open) {
+            VStack(spacing: 8) {
+                HStack {
+                    Text(language[.speed]).font(.title2.bold())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    PhoneAlbumButton(label: language[.close], icon: "x") { open = false }
+                }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(LibraryPlayer.speeds, id: \.self) { rate in
+                                let selected = player.speed == rate
+                                Button {
+                                    player.setSpeed(rate)
+                                    open = false
+                                } label: {
+                                    HStack {
+                                        Text(speedLabel(rate) + (rate == 1 ? " · Normal" : ""))
+                                            .monospacedDigit().foregroundStyle(colors.text)
+                                        Spacer()
+                                        if selected {
+                                            AppGlyph(name: "check").frame(width: 18, height: 18)
+                                                .foregroundStyle(colors.accent).accessibilityHidden(true)
+                                        }
+                                    }.padding(.horizontal, 12).frame(minHeight: 48).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                                .id(rate)
+                            }
+                        }
+                        .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 14))
+                    }
+                    .onAppear { proxy.scrollTo(player.speed, anchor: .center) }
+                }
+            }.padding().listeningSheetSurface().presentationDragIndicator(.visible)
+        }
+        #else
+        Button(language[.speed] + " · " + speedLabel(player.speed)) { open = true }
             .sheet(isPresented: $open) {
                 VStack(spacing: television ? 24 : 12) {
                     Text(language[.speed]).font(.headline)
@@ -58,10 +111,8 @@ struct PlaybackSpeed: View {
                     }
                     Button(language[.cancel]) { open = false }
                 }.padding().listeningSheetSurface()
-                #if os(iOS)
-                .listeningSecondary()
-                #endif
             }
+        #endif
     }
 }
 
@@ -999,13 +1050,24 @@ struct SleepPanel: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: television ? 32 : 18) {
+            VStack(alignment: .leading, spacing: television ? 32 : 16) {
                 #if os(iOS)
-                PhoneAlbumButton(label: language[.back], icon: "chevron_left", action: close)
+                HStack {
+                    Text(language[.timer]).font(.title2.bold())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    PhoneAlbumButton(label: language[.close], icon: "x", action: close)
+                }
+                PhoneTimerControls(status: player.sleepLabel, cancel: {
+                    player.cancelSleep()
+                    close()
+                }, start: { draft in
+                    player.setSleep(draft.count, minutes: draft.minutes, finish: draft.minutes && draft.finish)
+                    close()
+                })
                 #else
                 Button(language[.back], action: close)
+                TelevisionTimerControls(player: player, applied: close)
                 #endif
-                SleepControls(player: player, applied: close)
             }
             .frame(maxWidth: television ? 1060 : 540, alignment: .leading)
             .padding(television ? 44 : 16)
@@ -1016,7 +1078,94 @@ struct SleepPanel: View {
     }
 }
 
-private struct SleepControls: View {
+#if os(iOS)
+private struct PhoneTimerControls: View {
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
+    let status: String?
+    let cancel: () -> Void
+    let start: (SleepDraft) -> Void
+    @State private var draft = SleepDraft()
+
+    private func duration(_ value: Int) -> String {
+        let key: InterfaceLabel = draft.minutes ? .timerLength : (value == 1 ? .queueOneTrack : .queueManyTracks)
+        return language[key].replacingOccurrences(of: "{n}", with: String(value))
+    }
+
+    private var readout: some View {
+        HStack(spacing: 8) {
+            Button { draft.count -= 1 } label: {
+                Image(systemName: "minus").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(Text(language[.timerDecrease])).disabled(draft.count == 1)
+            Text(duration(draft.count))
+                .font(.title.bold().monospacedDigit()).foregroundStyle(colors.text)
+                .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+            Button { draft.count += 1 } label: {
+                Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(Text(language[.timerIncrease])).disabled(draft.count == draft.limit)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var presets: some View {
+        let options = draft.minutes ? [15, 30, 45, 60, 90] : [1, 2, 3, 5, 10]
+        return HStack(spacing: 0) {
+            ForEach(options, id: \.self) { value in
+                let selected = draft.count == value
+                Button { draft.count = value } label: {
+                    Text(String(value)).font(.body.monospacedDigit())
+                        .fontWeight(selected ? .bold : .regular)
+                        .foregroundStyle(selected ? colors.accent : colors.muted)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .overlay(alignment: .bottom) {
+                            if selected { Capsule().fill(colors.accent).frame(width: 24, height: 3) }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(duration(value)))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }.dynamicTypeSize(...DynamicTypeSize.accessibility1)
+    }
+
+    var body: some View {
+        if let status {
+            HStack(spacing: 10) {
+                AppGlyph(name: "timer").frame(width: 20, height: 20).foregroundStyle(colors.accent)
+                Text(status).font(.body.monospacedDigit())
+                Spacer(minLength: 0)
+                Button(action: cancel) { Text(language[.timerCancel]).frame(minHeight: 44) }
+                    .buttonStyle(.plain).foregroundStyle(colors.accent)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 4)
+            .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 12))
+        }
+        Picker(language[.timer], selection: $draft.minutes) {
+            Text(language[.timerMinutes]).tag(true)
+            Text(language[.navTracks]).tag(false)
+        }
+        .pickerStyle(.segmented)
+        VStack(spacing: 6) {
+            readout
+            Slider(value: Binding(get: { Double(draft.count) }, set: { draft.count = Int($0.rounded()) }),
+                   in: 1...Double(draft.limit), step: 1)
+                .accessibilityLabel(Text(language[.timer]))
+                .accessibilityValue(Text(duration(draft.count)))
+            presets
+        }
+        if draft.minutes {
+            Toggle(language[.timerFinish], isOn: $draft.finish).toggleStyle(DraftCheckStyle())
+        }
+        Button { start(draft) } label: {
+            Text(language[status == nil ? .timerStart : .timerReplace]).frame(maxWidth: .infinity)
+        }.listeningPrimary()
+    }
+}
+#else
+private struct TelevisionTimerControls: View {
     @Environment(\.appLanguage) private var language
     @ObservedObject var player: LibraryPlayer
     var applied: () -> Void = {}
@@ -1033,70 +1182,29 @@ private struct SleepControls: View {
                     Text(status)
                     Spacer(minLength: 8)
                     Button("Cancel timer") { player.cancelSleep(); applied() }
-                        #if os(iOS)
-                        .listeningSecondary()
-                        #endif
                 }
             }
-            #if os(iOS)
-            HStack(spacing: 8) {
-                if minutes {
-                    Button("✓ Minutes") { draft.minutes = true }.listeningPrimary()
-                        .accessibilityAddTraits(.isSelected)
-                    Button("Tracks") { draft.minutes = false }.listeningSecondary()
-                } else {
-                    Button("Minutes") { draft.minutes = true }.listeningSecondary()
-                    Button("✓ Tracks") { draft.minutes = false }.listeningPrimary()
-                        .accessibilityAddTraits(.isSelected)
-                }
-            }
-            #else
             HStack {
                 Button(minutes ? "✓ Minutes" : "Minutes") { draft.minutes = true }
                     .accessibilityAddTraits(minutes ? .isSelected : [])
                 Button(minutes ? "Tracks" : "✓ Tracks") { draft.minutes = false }
                     .accessibilityAddTraits(minutes ? [] : .isSelected)
             }
-            #endif
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: television ? 24 : 8) {
                     ForEach(minutes ? [15, 30, 45, 60, 90] : [1, 2, 3, 5, 10], id: \.self) { value in
-                        #if os(iOS)
-                        if count == value {
-                            Button(String(value)) { draft.count = value }
-                                .listeningPrimary()
-                                .accessibilityAddTraits(.isSelected)
-                                .accessibilityLabel(Text("\(value) " + (minutes ? "minutes" : "tracks")))
-                        } else {
-                            Button(String(value)) { draft.count = value }
-                                .listeningSecondary()
-                                .accessibilityLabel(Text("\(value) " + (minutes ? "minutes" : "tracks")))
-                        }
-                        #else
                         Button(String(value)) { draft.count = value }
                             .accessibilityAddTraits(count == value ? .isSelected : [])
                             .frame(minWidth: 44, minHeight: 44)
                             .accessibilityLabel(Text("\(value) " + (minutes ? "minutes" : "tracks")))
-                        #endif
                     }
                 }.padding(television ? 16 : 0)
             }
-            #if os(iOS)
-            Slider(value: Binding(get: { Double(count) }, set: { draft.count = Int($0.rounded()) }),
-                   in: 1...Double(draft.limit), step: 1)
-                .accessibilityLabel(minutes ? "Minutes" : "Tracks before sleep")
-            #endif
             HStack(spacing: 12) {
                 Button { draft.count -= 1 } label: { Image(systemName: "minus").frame(minWidth: 36, minHeight: 36) }
-                    #if os(iOS)
-                    .listeningSecondary()
-                    #endif
                     .accessibilityLabel("Decrease").disabled(count == 1)
                 Text("\(count) \(units)").font(.headline.monospacedDigit()).foregroundStyle(.tint)
                 Button { draft.count += 1 } label: { Image(systemName: "plus").frame(minWidth: 36, minHeight: 36) }
-                    #if os(iOS)
-                    .listeningSecondary()
-                    #endif
                     .accessibilityLabel("Increase").disabled(count == draft.limit)
             }
             if minutes { Toggle("Finish last track", isOn: $draft.finish) }
@@ -1104,12 +1212,11 @@ private struct SleepControls: View {
                 player.setSleep(count, minutes: minutes, finish: minutes && draft.finish)
                 applied()
             }
-            #if os(iOS)
-            .listeningPrimary()
-            #endif
         }.font(.body)
     }
 }
+
+#endif
 
 private struct HistorySettings: View {
     @Environment(\.appLanguage) private var language

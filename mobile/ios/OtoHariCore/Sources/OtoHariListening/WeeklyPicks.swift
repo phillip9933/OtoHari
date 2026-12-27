@@ -3,6 +3,18 @@ import SwiftUI
 import OtoHariCore
 import OtoHariPlayback
 
+#if os(iOS)
+func feedbackIcon(_ choice: PickAction) -> String {
+    switch choice {
+    case .request: return "plus"
+    case .known: return "checkmark"
+    case .notNow: return "clock"
+    case .artist: return "person.crop.circle.badge.minus"
+    case .pass: return "forward.end"
+    }
+}
+#endif
+
 struct WeeklyPicks: View {
     @Environment(\.listeningColors) private var uiColors
     let session: DroppedNeedle.LibrarySession
@@ -994,16 +1006,6 @@ struct WeeklyPicks: View {
                 pickMenu(album, index: index, sample: sample, context: context)
             }
         }.disabled(pending != nil)
-    }
-
-    private func feedbackIcon(_ choice: PickAction) -> String {
-        switch choice {
-        case .request: return "plus"
-        case .known: return "checkmark"
-        case .notNow: return "clock"
-        case .artist: return "person.crop.circle.badge.minus"
-        case .pass: return "forward.end"
-        }
     }
 
     private func pickMenu(_ album: WeeklyAlbum, index: Int, sample: CatalogItem?, context: String) -> some View {
