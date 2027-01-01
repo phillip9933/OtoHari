@@ -1,3 +1,20 @@
+import Foundation
+
+/// A fixed-width timeline should still offer useful travel after both thumb
+/// insets, even when a long clock or larger type would take the whole row.
+struct InlineTimelineFit {
+    let rail: CGFloat
+    let label: CGFloat
+
+    init(width: CGFloat, idealLabel: CGFloat) {
+        let available = width.isFinite ? max(0, width) : 0
+        let minimum = min(60, available * 0.45)
+        let gap = min(8, available * 0.04)
+        label = min(max(0, idealLabel), available - minimum - gap)
+        rail = available - label - (label > 0 ? gap : 0)
+    }
+}
+
 #if os(iOS) || os(tvOS)
 import SwiftUI
 import Combine
@@ -39,6 +56,8 @@ struct PlaybackBarPreview: View {
         #if os(iOS)
         if tile?.phoneTimesBelow == true {
             PhoneGridTimeline(options: options, position: 84, length: 222, rail: sample)
+        } else if tile != nil {
+            PhoneInlineTimeline(text: options.stamp(position: 84, length: 222), rail: sample)
         } else {
             HStack { sample; TimeLabel(text: options.stamp(position: 84, length: 222)) }
         }
@@ -89,7 +108,8 @@ extension View {
             }
             let hadLocalSource = player.hasLocalWaveformSource
             let peaks = await player.waveform(for: request) { prefix in
-                guard player.occurrence == request else { return }
+                guard !Task.isCancelled, player.occurrence == request, result.wrappedValue?.occurrence == request,
+                      result.wrappedValue?.partial == true else { return }
                 let percent = Int((Double(prefix.count) / Double(WaveformEnvelope.bins) * 100).rounded())
                 result.wrappedValue = PlaybackWaveform(
                     occurrence: request,
@@ -99,12 +119,11 @@ extension View {
                 )
             }
             guard !Task.isCancelled, player.occurrence == request, player.isWaveformReady, !player.failed else { return }
-            result.wrappedValue = PlaybackWaveform(
-                occurrence: request,
-                peaks: peaks,
-                partial: false,
-                status: peaks.isEmpty ? "No waveform" : nil
-            )
+            // Keep a complete DN waveform if the higher-resolution scan times out.
+            if !peaks.isEmpty || result.wrappedValue?.peaks.isEmpty != false || result.wrappedValue?.partial == true {
+                result.wrappedValue = PlaybackWaveform(occurrence: request, peaks: peaks,
+                    status: peaks.isEmpty ? "No waveform" : nil)
+            }
             // A first scan may time out before a slow original finishes.
             // Reuse playback ticks while visible and retry once, on disk only.
             guard !hadLocalSource, peaks.isEmpty else { return }
@@ -116,6 +135,14 @@ extension View {
                 result.wrappedValue = PlaybackWaveform(occurrence: request, peaks: local)
                 return
             }
+        }
+        .task(id: request) { @MainActor in
+            guard let request else { return }
+            let peaks = await player.serverWaveform(for: request)
+            guard !peaks.isEmpty, !Task.isCancelled, player.occurrence == request else { return }
+            // Never replace a completed device measurement with the 80-bin preview.
+            if let shown = result.wrappedValue, shown.occurrence == request, !shown.partial, !shown.peaks.isEmpty { return }
+            result.wrappedValue = PlaybackWaveform(occurrence: request, peaks: peaks)
         }
     }
 }
@@ -137,6 +164,8 @@ struct PlaybackBar: View {
             #if os(iOS)
             if tile?.phoneTimesBelow == true {
                 PhoneGridTimeline(options: options, position: position, length: length, rail: rail)
+            } else if tile != nil {
+                PhoneInlineTimeline(text: options.stamp(position: position, length: length), rail: rail)
             } else { inline }
             #else
             inline
@@ -172,6 +201,41 @@ struct PlaybackBar: View {
 }
 
 #if os(iOS)
+private struct PhoneInlineTimeline<Content: View>: View {
+    let text: String
+    let rail: Content
+    @ScaledMetric(relativeTo: .caption) var captionSize: CGFloat = 12
+
+    var body: some View {
+        if text.isEmpty { rail }
+        else {
+            InlineTimelineLayout {
+                rail.frame(maxWidth: .infinity)
+                Text(text).font(.caption.monospacedDigit()).lineLimit(1)
+                    .allowsTightening(true).minimumScaleFactor(min(1, 10 / max(1, captionSize)))
+                    .clipped()
+            }
+        }
+    }
+}
+
+private struct InlineTimelineLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        return CGSize(width: width.isFinite ? width : 240, height: min(44, proposal.height ?? 44))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let label = subviews[1]
+        let fit = InlineTimelineFit(width: bounds.width, idealLabel: label.sizeThatFits(.unspecified).width)
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading,
+                          proposal: ProposedViewSize(width: fit.rail, height: bounds.height))
+        label.place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing,
+                    proposal: ProposedViewSize(width: fit.label, height: bounds.height))
+    }
+}
+
 /// A three-row grid tile can be shorter than the standalone bar plus its labels.
 /// Keep the same full-width rail for the sample, live scrubber and read-only state.
 struct PhoneGridTimeline<Content: View>: View {

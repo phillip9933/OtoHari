@@ -7,11 +7,13 @@ import CryptoKit
 package struct QueueCoverKey: Hashable {
     private let scope: UUID
     private let album: String
+    private let version: Int64?
     package let offline: Bool
 
     package init?(_ session: DroppedNeedle.LibrarySession, album: String, online: Bool) {
         guard validID(album), album.utf16.count <= 256 else { return nil }
         self.album = album
+        version = session.coverVersion(album.hasPrefix("album:") ? String(album.dropFirst(6)) : album)
         scope = session.sessionScope
         offline = session.offlineOnly || !online
     }
@@ -107,7 +109,7 @@ public actor ViewedMedia {
             let name = url.lastPathComponent
             guard name.count == 64, name.allSatisfy(\.isHexDigit),
                   let info = try? url.resourceValues(forKeys: keys), info.isRegularFile == true,
-                  let size = info.fileSize, (9...kind.maxItem + 8).contains(size) else {
+                  let size = info.fileSize, (9...kind.maxItem + 16).contains(size) else {
                 try? files.removeItem(at: url)
                 continue
             }
@@ -154,8 +156,9 @@ public actor ViewedMedia {
         let sequence: Int
         let data: Data?
         let fresh: Bool
+        let version: Int64?
     }
-    func lookup(_ kind: ViewedKind, _ key: String, readExisting: Bool = true) -> Ticket? {
+    func lookup(_ kind: ViewedKind, _ key: String, readExisting: Bool = true, version: Int64? = nil) -> Ticket? {
         guard !closed else { return nil }
         let b = bucket(kind)
         guard b.limit > 0 else { return nil }
@@ -167,21 +170,25 @@ public actor ViewedMedia {
             if let handle = try? FileHandle(forReadingFrom: url) {
                 defer { try? handle.close() }
                 if let raw = try? handle.read(upToCount: entry.size + 1), raw.count == entry.size {
-                    let stamp = raw.prefix(8).reduce(Int64(0)) { ($0 << 8) | Int64($1) }
-                    let data = Data(raw.dropFirst(8))
-                    if stamp >= 0 && kind.accepts(data) {
+                    // The high bit marks a versioned cache key. Keep the same file
+                    // for a given path so offline reads can still use stale artwork.
+                    let header = raw.prefix(8).reduce(Int64(0)) { ($0 << 8) | Int64($1) }
+                    let stamp = header & Int64.max
+                    let stored = header < 0 ? raw.dropFirst(8).prefix(8).reduce(Int64(0)) { ($0 << 8) | Int64($1) } : nil
+                    let data = Data(raw.dropFirst(header < 0 ? 16 : 8))
+                    if kind.accepts(data) {
                         let time = Date()
                         try? files.setAttributes([.modificationDate: time], ofItemAtPath: url.path)
                         b.entries[url]?.last = time
                         let current = now()
                         return Ticket(kind: kind, file: url, epoch: b.epoch, sequence: b.sequence, data: data,
-                                      fresh: stamp <= current && stamp > current - 604800)
+                                      fresh: stamp <= current && stamp > current - 604800 && stored == version, version: version)
                     }
                 }
             }
             b.drop(url)
         }
-        return Ticket(kind: kind, file: url, epoch: b.epoch, sequence: b.sequence, data: nil, fresh: false)
+        return Ticket(kind: kind, file: url, epoch: b.epoch, sequence: b.sequence, data: nil, fresh: false, version: version)
     }
     @discardableResult func store(_ ticket: Ticket, _ data: Data?) -> Bool {
         guard !closed, !Task.isCancelled, let b = buckets[ticket.kind], b.limit > 0, b.epoch == ticket.epoch else { return false }
@@ -192,7 +199,9 @@ public actor ViewedMedia {
         guard ticket.kind.accepts(data) else { return false }
         do {
             try files.createDirectory(at: directory(ticket.kind), withIntermediateDirectories: true)
-            var raw = withUnsafeBytes(of: now().bigEndian) { Data($0) }
+            let stamp = ticket.version == nil ? now() : (now() | Int64.min)
+            var raw = withUnsafeBytes(of: stamp.bigEndian) { Data($0) }
+            if let version = ticket.version { raw.append(withUnsafeBytes(of: version.bigEndian) { Data($0) }) }
             raw.append(data)
             try raw.write(to: ticket.file, options: .atomic)
             b.total += raw.count - (b.entries.updateValue((raw.count, Date()), forKey: ticket.file)?.size ?? 0)
@@ -209,8 +218,9 @@ actor AlbumArtworkRoute {
 }
 
 extension DroppedNeedle.LibrarySession {
-    func viewed(_ kind: ViewedKind, _ key: String, refresh: Bool = false, fetch: () async throws -> Reply) async throws -> Reply {
-        guard let cache = viewedMedia, let ticket = await cache.lookup(kind, key) else { return try await fetch() }
+    func viewed(_ kind: ViewedKind, _ key: String, refresh: Bool = false, version: Int64? = nil,
+                fetch: () async throws -> Reply) async throws -> Reply {
+        guard let cache = viewedMedia, let ticket = await cache.lookup(kind, key, version: version) else { return try await fetch() }
         try Task.checkCancellation()
         let cached = ticket.data.map { Reply(status: 200, data: $0) }
         if let cached, offlineOnly || (ticket.fresh && !refresh) { return cached }
@@ -235,16 +245,19 @@ extension DroppedNeedle.LibrarySession {
     }
 
     func image(_ path: String, cache: Bool = true, refresh: Bool = false, group: String? = nil) async throws -> Reply {
+        let prefix = "covers/album/"
+        let id = path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : nil
+        if let id, !validID(id) { throw DNError.invalidResponse }
+        let version = id.flatMap { coverVersion($0) }
         func readImage(_ route: String) async throws -> Reply {
-            var url = request(route, query: [.init(name: "size", value: "500")])
+            var query = [URLQueryItem(name: "size", value: "500")]
+            if let version, route == path { query.append(.init(name: "v", value: String(version))) }
+            var url = request(route, query: query)
             if refresh { url.setValue("no-cache", forHTTPHeaderField: "Cache-Control") }
             return try await client.fetch(url, ViewedKind.artwork.maxItem)
         }
         func fetch() async throws -> Reply {
-            let prefix = "covers/album/"
-            guard path.hasPrefix(prefix) else { return try await readImage(path) }
-            let id = String(path.dropFirst(prefix.count))
-            guard validID(id) else { throw DNError.invalidResponse }
+            guard let id else { return try await readImage(path) }
             let local = "library/albums/" + id + "/artwork"
             // DN 3.5 selects the preferred artwork. Older servers and proxies
             // vary in their 404 bodies. Only a known route error can change
@@ -266,7 +279,7 @@ extension DroppedNeedle.LibrarySession {
         }
         // Keep one cache key for the grid, current track, downloads and offline lookups.
         if !cache { return try await fetch() }
-        return try await viewed(.artwork, path, refresh: refresh, fetch: fetch)
+        return try await viewed(.artwork, path, refresh: refresh, version: version, fetch: fetch)
     }
 
     public func cachedArtwork(_ album: String, artist: Pin?, tile: String?) async -> Data? {

@@ -22,6 +22,8 @@ AVAudioMix * _Nullable DNProcessingMixDSP(
     BOOL monoDownmix,
     double balance,
     BOOL preventClipping,
+    NSArray<NSNumber *> *peaks,
+    double peakPreamp,
     DNLevelMeter * _Nullable meter
 );
 NS_ASSUME_NONNULL_END

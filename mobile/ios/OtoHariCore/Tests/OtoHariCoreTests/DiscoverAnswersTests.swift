@@ -465,6 +465,41 @@ extension DiscoverAnswersClientTests {
         XCTAssertEqual(query?.first { $0.name == "track" }?.value, "A & B")
     }
 
+    func testUpcomingReleasesSendExplicitDatesOnlyToSupportedServers() async throws {
+        let modern = #"{"version":"3.6.0"}"#
+        let older = #"{"version":"3.5.0"}"#
+        let upcoming = """
+        {"items":[{"title":"Album","artist_name":"Artist","release_group_mbid":"\(group)",
+                    "first_release_date":"2098-04-06","in_library":false}]}
+        """
+        let scheduled = #"{"success":true,"musicbrainz_id":"\#(group)","status":"queued","scheduled_for":"2098-04-06"}"#
+        let queued = #"{"success":true,"musicbrainz_id":"\#(group)","status":"queued"}"#
+        let api = try await fixture(providers, challenge, token, modern, upcoming, modern, scheduled, older, queued, older)
+            .link(name: "TV") { _ in }
+        let feed = try await api.explore(.releases, upcoming: true)
+        XCTAssertNil(feed.seenSection)
+        XCTAssertTrue(calls.last?.url?.query?.contains("window=upcoming") == true)
+        let release = try XCTUnwrap(feed.items.first?.album?.sample)
+        let result = try await api.requestAlbum(release, edition: nil)
+        XCTAssertEqual(result, "Scheduled for 2098-04-06")
+        let body = try JSONSerialization.jsonObject(with: XCTUnwrap(calls.last?.httpBody)) as? Row
+        XCTAssertEqual(body?.text("release_date"), "2098-04-06")
+        let legacy = try await api.requestAlbum(release, edition: nil)
+        XCTAssertEqual(legacy, "Requested")
+        let original = try JSONSerialization.jsonObject(with: XCTUnwrap(calls.last?.httpBody)) as? Row
+        XCTAssertNil(original?["release_date"])
+        do { _ = try await api.explore(.releases, upcoming: true); XCTFail() } catch DNError.denied {}
+        XCTAssertEqual(calls.last?.url?.lastPathComponent, "version")
+    }
+
+    func testValidateDatePrecisionBeforeScheduling() {
+        for bad in ["2098", "2098-2", "2098-00", "2098-02-30", "2098-04-09Z", "2000-01-01"] {
+            XCTAssertNil(releaseDate(bad, future: true))
+        }
+        XCTAssertEqual(releaseDate("2098-04", future: true), "2098-04")
+        XCTAssertNil(releaseDate("2098-04"))
+    }
+
     func testCatalogRequestRechecksEditionAndSendsExactlyTheConfirmedGroupAndRelease() async throws {
         let release = "33333333-3333-4333-8333-333333333333"
         let editions = #"{"items":[{"release_mbid":"\#(release)","title":"Deluxe","is_owned":false,"is_pinned":false}]}"#

@@ -27,7 +27,7 @@ extension EnvironmentValues {
 
 struct FinishBackground: View {
     let finish: PlayerFinish
-    private static let grain = texture("satin-grain")
+    static let grain = texture("satin-grain")
     private static let veneer = texture("walnut-veneer")
 
     private static func texture(_ name: String) -> UIImage? {

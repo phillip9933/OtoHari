@@ -28,8 +28,21 @@ public struct RecordSpeed: Equatable, Sendable {
     // Pivot (870,166), spindle (418,515), arm length 571 in a 1000-unit square.
     public static func armAngle(_ progress: Double) -> Double {
         let radius = 349 - 169 * (progress.isFinite ? max(0, min(1, progress)) : 0)
+        return angle(radius: radius, length: 571)
+    }
+
+    /// Studio 33 has a longer arm and an angled stylus extending 40 units
+    /// past the head joint. The tip follows radii 369 through 174.
+    public static func studioAngle(progress: Double) -> Double {
+        let fraction = progress.isFinite ? max(0, min(1, progress)) : 0
+        let left = 40 * sin(0.21)
+        let down = 554 + 40 * cos(0.21)
+        return angle(radius: 369 - 195 * fraction, length: hypot(left, down)) - atan2(left, down) * 180 / .pi
+    }
+
+    private static func angle(radius: Double, length: Double) -> Double {
         let distance = hypot(452.0, 349.0)
-        let sweep = acos((distance * distance + 571 * 571 - radius * radius) / (2 * distance * 571))
+        let sweep = acos((distance * distance + length * length - radius * radius) / (2 * distance * length))
         return (atan2(452.0, 349.0) - sweep) * 180 / .pi
     }
 }

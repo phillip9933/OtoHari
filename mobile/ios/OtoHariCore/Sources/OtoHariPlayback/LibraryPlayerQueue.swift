@@ -366,6 +366,10 @@ extension LibraryPlayer {
         return true
     }
 
+    public var unavailableJamQueueHint: InterfaceLabel {
+        jamQueueHint(songs: queue.count, radio: stationStatus != nil || radioStatus == .finding, partial: partialQueue)
+    }
+
     public func accountSnapshot() -> QueueSnapshot? {
         guard guest == nil, stationStatus == nil, radioStatus != .finding, let queue = snapshot(), queue.canShareOnDN else { return nil }
         return queue

@@ -1,8 +1,26 @@
 import Foundation
 import CoreFoundation
 
+/// DN CuratedSoundTag in its stable album tag mask order. Only DN can evaluate these track rules.
+public enum SoundTag: String, CaseIterable, Sendable {
+    case mellow, chill, ambient, sad, happy, party, dance, experimental, acoustic, instrumental, guitar, electronic
+    case femaleVocals = "female_vocals", maleVocals = "male_vocals"
+
+    public var label: String {
+        switch self {
+        case .femaleVocals: return "Female vocals"
+        case .maleVocals: return "Male vocals"
+        default: return rawValue.capitalized
+        }
+    }
+}
+
 public enum RuleField: String, Codable, CaseIterable, Sendable {
-    case rating, favorite, artist, genre, year, plays = "play_count", last = "last_played"
+    case rating, favorite, artist, genre, soundTag = "sound_tag", year, plays = "play_count", last = "last_played"
+
+    case dynamicRange = "dynamic_range", loudnessRange = "loudness_range", truePeak = "true_peak", peakRatio = "plr"
+    case audioHealth = "audio_health"
+    public var mastering: Bool { [.dynamicRange, .loudnessRange, .truePeak, .peakRatio, .audioHealth].contains(self) }
 
     case albumArtist = "album_artist", added = "date_added", duration, lossless
 
@@ -12,8 +30,27 @@ public enum RuleField: String, Codable, CaseIterable, Sendable {
     public var extended: Bool { [.added, .duration, .albumArtist, .lossless].contains(self) }
     public var albumField: Bool { [.rating, .favorite, .artist, .genre, .year].contains(self) }
 
+    // A nil destination is the DN smart playlist editor. Album and artist filters have narrower schemas.
+    public func available(_ destination: Destination?, extendedRules: Bool, soundTags: Bool, measurements: Bool = false) -> Bool {
+        if mastering && !measurements { return false }
+        if extended && !extendedRules || self == .soundTag && !soundTags { return false }
+        switch destination {
+        case nil, .tracks: return true
+        case .favorites: return self != .favorite
+        case .albums: return albumField
+        case .artists: return self == .rating || self == .favorite
+        default: return false
+        }
+    }
+
     public var label: String {
         switch self {
+        case .dynamicRange: return "Dynamic range"
+        case .loudnessRange: return "Loudness range"
+        case .truePeak: return "True peak"
+        case .peakRatio: return "Peak-to-loudness ratio"
+        case .audioHealth: return "Audio health"
+        case .soundTag: return "Sound tag"
         case .albumArtist: return "Album artist"
         case .added: return "Date added"
         case .plays: return "Play count"
@@ -25,9 +62,12 @@ public enum RuleField: String, Codable, CaseIterable, Sendable {
         switch self {
         case .rating: return ["at_least", "at_most", "is", "is_unrated"]
         case .added: return ["in_last", "not_in_last"]
+        case .dynamicRange, .loudnessRange, .peakRatio: return ["at_least", "at_most", "is", "between"]
+        case .truePeak: return ["at_most", "at_least", "is", "between"]
+        case .audioHealth: return ["verified_lossless", "clean", "suspect_transcode", "corrupt_md5", "padded_bit_depth"]
         case .duration: return ["at_least", "at_most", "between"]
         case .favorite, .lossless: return ["yes", "no"]
-        case .artist, .albumArtist, .genre: return ["is", "is_not"]
+        case .artist, .albumArtist, .genre, .soundTag: return ["is", "is_not"]
         case .year, .plays: return ["is", "at_least", "at_most", "between"]
         case .last: return ["in_last", "not_in_last", "never"]
         }
@@ -37,6 +77,10 @@ public enum RuleField: String, Codable, CaseIterable, Sendable {
         let value: String
         switch self {
         case .rating: value = op == "is_unrated" ? "" : "4"
+        case .soundTag: value = SoundTag.mellow.rawValue
+        case .dynamicRange, .peakRatio: value = "10"
+        case .loudnessRange: value = "6"
+        case .truePeak: value = "-1"
         case .duration: value = "180"
         case .last, .added: value = op == "never" ? "" : "30"
         case .plays: value = op == "at_least" ? "1" : "0"
@@ -62,7 +106,7 @@ public struct AccountRule: Codable, Equatable, Sendable {
         self.value = value
         self.end = end
     }
-    public var noValue: Bool { field.boolean || op == "is_unrated" || op == "never" }
+    public var noValue: Bool { field.boolean || field == .audioHealth || op == "is_unrated" || op == "never" }
     public var valid: Bool {
         guard field.operators.contains(op), op == "between" || end.isEmpty else { return false }
         if noValue { return value.isEmpty }
@@ -71,6 +115,11 @@ public struct AccountRule: Codable, Equatable, Sendable {
         case .artist, .albumArtist, .genre:
             return !value.isEmpty && value == value.trimmingCharacters(in: .whitespacesAndNewlines)
                 && value.utf8.count <= 120 && value.rangeOfCharacter(from: .controlCharacters) == nil
+        case .soundTag: return SoundTag(rawValue: value) != nil
+        case .dynamicRange, .peakRatio: range = 0...60
+        case .loudnessRange: range = 0...100
+        case .truePeak: range = -60...12
+        case .audioHealth: return false
         case .rating: range = 1...5
         case .year: range = 1800...2100
         case .plays: range = (op == "at_least" ? 1 : 0)...1_000_000
@@ -79,7 +128,7 @@ public struct AccountRule: Codable, Equatable, Sendable {
         case .favorite, .lossless: return false
         }
         guard let first = Int(value), range.contains(first) else { return false }
-        return op != "between" || (first...range.upperBound).contains(Int(end) ?? -1)
+        return op != "between" || Int(end).map { (first...range.upperBound).contains($0) } == true
     }
 
     public func label(names: [String: String] = [:], albums: Bool = false) -> String {
@@ -95,12 +144,18 @@ public struct AccountRule: Codable, Equatable, Sendable {
         case .rating: return op == "is_unrated" ? "Unrated" : "Rating \(amount) ★"
         case .favorite: return op == "yes" ? "Favorite" : "Not a favorite"
         case .lossless: return op == "yes" ? "Lossless" : "Lossy"
+        case .dynamicRange: return "Dynamic range " + amount
+        case .loudnessRange: return "Loudness range " + amount + " LU"
+        case .truePeak: return "True peak " + amount + " dBTP"
+        case .peakRatio: return "Peak-to-loudness ratio " + amount + " dB"
+        case .audioHealth: return field.label + " · " + op.replacingOccurrences(of: "_", with: " ")
         case .duration: return "Duration \(amount) seconds"
         case .added: return (op == "in_last" ? "Added" : "Not added") + " in the last \(value) " + (value == "1" ? "day" : "days")
         case .artist, .albumArtist:
             let name = names[value]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return field.label + " \(comparison) " + (name.isEmpty ? value : name)
         case .genre: return "Genre \(comparison) \(value)"
+        case .soundTag: return "Sound tag \(comparison) " + (SoundTag(rawValue: value)?.label ?? value)
         case .year: return (albums ? "Release year " : "Track year ") + amount
         case .plays: return "Play count " + amount
         case .last:
@@ -111,12 +166,13 @@ public struct AccountRule: Codable, Equatable, Sendable {
 
     fileprivate func wire() throws -> Row {
         guard valid else { throw DNError.invalidResponse }
+        if field == .audioHealth { return ["field": field.rawValue, "value": op] }
         if field.boolean { return ["field": field.rawValue, "value": op == "yes"] }
         var row: Row = ["field": field.rawValue, "op": op]
         if noValue { return row }
         if op == "between" { row["min"] = Int(value); row["max"] = Int(end) }
         else if field.artistID { row["artist_id"] = value }
-        else if field == .genre { row["value"] = value }
+        else if field == .genre || field == .soundTag { row["value"] = value }
         else { row[field.days ? "days" : "value"] = Int(value) }
         return row
     }
@@ -127,13 +183,15 @@ public struct AccountRule: Codable, Equatable, Sendable {
             guard let n = ruleInteger(row[key]) else { throw DNError.invalidResponse }
             return String(n)
         }
-        if field.boolean {
+        if field == .audioHealth, let health = row["value"] as? String {
+            self.init(field, health)
+        } else if field.boolean {
             guard let n = row["value"] as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { throw DNError.invalidResponse }
             self.init(field, n.boolValue ? "yes" : "no")
         } else if let op = row["op"] as? String {
             if op == "never" || op == "is_unrated" { self.init(field, op) }
             else if op == "between" { self.init(field, op, try number("min"), try number("max")) }
-            else if field.artistID || field == .genre {
+            else if field.artistID || field == .genre || field == .soundTag {
                 self.init(field, op, row[field.artistID ? "artist_id" : "value"] as? String ?? "")
             } else { self.init(field, op, try number(field.days ? "days" : "value")) }
         } else { throw DNError.invalidResponse }
@@ -178,9 +236,10 @@ public extension DroppedNeedle.LibrarySession {
 
 /// Extra playlist orders. Library previews can shuffle, but personal orders require a saved playlist.
 public enum PlaylistOrder: String, Codable, Sendable, CaseIterable {
-    case random, plays = "play_count", rating, last = "last_played"
+    case random, plays = "play_count", rating, last = "last_played", dynamicRange = "dynamic_range"
     public var label: String {
         switch self {
+        case .dynamicRange: return "Dynamic range"
         case .plays: return "My play count"
         case .last: return "Last played"
         default: return rawValue.capitalized
@@ -205,6 +264,8 @@ public struct AccountRules: Codable, Equatable, Sendable {
     public var extended: Bool {
         rules.count > 8 || !groups.isEmpty || playlistOrder != nil || rules.contains { $0.field.extended }
     }
+    public var usesMeasurements: Bool { playlistOrder == .dynamicRange || allRules.contains { $0.field.mastering } }
+    public var usesSoundTags: Bool { allRules.contains { $0.field == .soundTag } }
     public var usesClock: Bool {
         allRules.contains { $0.field.days && $0.op != "never" }
     }

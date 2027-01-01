@@ -27,6 +27,7 @@ struct AlbumVersions: View {
     @State private var editionStatus: LibraryEditionStatus?
     @State private var pendingPlan: LibraryEditionPlan?
     @State private var useAnyway = false
+    @State private var sharedRemoval: SharedRemoval?
     @State private var confirmDeleteAlbum = false
     @State private var stopWantedOnDelete = true
     @State private var albumRemoval: RemovalReceipt?
@@ -187,25 +188,31 @@ struct AlbumVersions: View {
                 .listeningSheetSurface()
             }
         }
-        .alert("Remove album from DN library?", isPresented: $confirmDeleteAlbum) {
+        .alert(sharedRemoval == nil ? "Remove album from DN library?" : "Remove from other people’s libraries?", isPresented: $confirmDeleteAlbum) {
             Button("Cancel", role: .cancel) {}
-            Button("Move to recycle bin", role: .destructive) {
+            Button(sharedRemoval == nil ? "Move to recycle bin" : "Remove for everyone", role: .destructive) {
+                let confirmation = sharedRemoval
+                sharedRemoval = nil
                 guard let pin, !sending else { return }
                 sending = true
                 receipt = ""
                 Task {
                     defer { sending = false }
                     do {
-                        let removed = try await session.removeLibraryAlbum(pin.key, title: pin.title, stopWanted: stopWantedOnDelete)
+                        let removed = try await session.removeLibraryAlbum(pin.key, title: pin.title, stopWanted: stopWantedOnDelete, confirmation: confirmation)
                         albumRemoval = removed
                         receipt = removed.message
                         copyAttempt += 1
                     } catch DNError.signedOut { expired() }
+                    catch let conflict as SharedRemoval {
+                        if conflict.canConfirm { sharedRemoval = conflict; confirmDeleteAlbum = true }
+                        else { receipt = "Other listeners have this album. Only an administrator can remove it." }
+                    }
                     catch { receipt = "Album changed elsewhere or couldn’t be removed. Reopen to check." }
                 }
             }
         } message: {
-            Text("Moves “\(pin?.title ?? "")” files to DroppedNeedle’s recycle bin for everyone on this server. You can put them back right after or from DroppedNeedle.")
+            Text((sharedRemoval == nil ? "" : "Other listeners have this music. Removing it also takes it out of their libraries. ") + "Moves “\(pin?.title ?? "")” files to DroppedNeedle’s recycle bin for everyone on this server. You can put them back right after or from DroppedNeedle.")
         }
         .task(id: sending) {
             guard sending else { return }
@@ -617,7 +624,7 @@ struct AlbumVersions: View {
                 Divider()
                 Text("Library file management").font(.caption).foregroundStyle(.secondary)
                 Toggle("Stop Wanted watcher when removing", isOn: $stopWantedOnDelete).font(.caption)
-                Button("Remove album from DN library…", role: .destructive) { confirmDeleteAlbum = true }
+                Button("Remove album from DN library…", role: .destructive) { sharedRemoval = nil; confirmDeleteAlbum = true }
                     .frame(minHeight: 44)
             }
         }

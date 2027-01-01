@@ -45,6 +45,13 @@ struct PhonePlaylistDisplay {
     var ascending = true
     var searching = false
     var shelf: String?
+    var folders: PlaylistFolders?
+    var scope: PlaylistFolderScope = .all
+    var folderSort: Bool?
+    var notice: String?
+    var folderPins: [String: String] = [:]
+    var folderPinKey: String?
+    var folderAnchors = [PlaylistFolderScope: String]()
 
     func filterLabel(_ name: String) -> String {
         name == "Playlists" ? "Regular playlists" : name
@@ -59,6 +66,8 @@ struct PhonePlaylistToolbar<Options: View>: View {
     let picks: [Pick]
     let importFile: (() -> Void)?
     let create: () -> Void
+    let folders: (() -> Void)?
+    let loadingFolders: Bool
     let hasQuery: Bool
     let clear: () -> Void
     let options: Options
@@ -108,12 +117,36 @@ struct PhonePlaylistToolbar<Options: View>: View {
             }.padding(.vertical, 8)
             Rectangle().fill(colors.line).frame(height: 1)
             HStack(spacing: 8) {
-                Button { display.ascending.toggle() } label: {
-                    Text(display.ascending ? "Title ↑" : "Title ↓")
-                        .subpagePill(active: !display.ascending)
+                if display.scope.folderID != nil {
+                    Menu {
+                        Picker("Playlist order", selection: $display.folderSort) {
+                            Text("Folder order").tag(Bool?.none)
+                            Text("Title ↑").tag(Optional(true))
+                            Text("Title ↓").tag(Optional(false))
+                        }
+                    } label: {
+                        Text(display.folderSort.map { $0 ? "Title ↑" : "Title ↓" } ?? "Folder order")
+                            .subpagePill(active: display.folderSort != nil)
+                    }
+                } else {
+                    Button {
+                        display.ascending.toggle()
+                        display.folderSort = display.ascending
+                    } label: {
+                        Text(display.ascending ? "Title ↑" : "Title ↓")
+                            .subpagePill(active: !display.ascending)
+                    }.accessibilityHint("Reverse sort order")
                 }
-                    .accessibilityHint("Reverse sort order")
                 Spacer(minLength: 0)
+                if let folders {
+                    Button(action: folders) {
+                        if loadingFolders { ProgressView().frame(width: 44, height: 44) }
+                        else { icon("folder", active: display.scope != .all) }
+                    }
+                    .accessibilityLabel("Playlist folders")
+                    .accessibilityValue(display.scope == .all ? "Off" : "On")
+                    .disabled(loadingFolders)
+                }
                 Menu {
                     Picker("Filter playlists", selection: $display.shelf) {
                         Text("All playlists").tag(String?.none)
@@ -141,6 +174,7 @@ struct PhonePlaylistToolbar<Options: View>: View {
 }
 
 struct PhonePlaylistGrid: View {
+    @Environment(\.musicSelection) private var selection
     @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     let session: DroppedNeedle.LibrarySession
@@ -150,6 +184,7 @@ struct PhonePlaylistGrid: View {
     let remember: Bool
     let open: (Pick, [Pick]) -> Void
     let editSmart: (Pin) -> Void
+    let file: ((Pin) -> Void)?
     let player: LibraryPlayer
     let expired: () -> Void
     private struct PlayRequest {
@@ -182,7 +217,7 @@ struct PhonePlaylistGrid: View {
     private var grid: Bool { page.grid }
     private var compact: Bool { page.density == .compact }
 
-    private func tile(_ pick: Pick, rows: [Pick]) -> some View {
+    private func tile(_ pick: Pick, rows: [Pick], at index: Int) -> some View {
         let pin = pick.pin
         let art = pick.art.parts.isEmpty ? model.gallery.art(pin.id).parts : pick.art.parts
         let candidate = remember ? pin.remembering(pick.tracks) : pin
@@ -201,7 +236,8 @@ struct PhonePlaylistGrid: View {
         }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
         let smart = pin.kind == .smart || pin.kind == .localSmart
         let playable = pin.selectableCollection && !session.offlineOnly && player.downloads?.online != false
-        let hasActions = smart || model.canPin || playable
+        let canFile = pin.kind == .playlist && file != nil
+        let hasActions = smart || model.canPin || playable || canFile
         let actions = Menu {
             if playable {
                 Button { pending = PlayRequest(pin: pin, shuffle: false, token: player.requestPlay()) } label: {
@@ -210,6 +246,9 @@ struct PhonePlaylistGrid: View {
                 Button { pending = PlayRequest(pin: pin, shuffle: true, token: player.requestPlay()) } label: {
                     Label("Shuffle", systemImage: "shuffle")
                 }
+            }
+            if canFile, let file {
+                Button { file(pin) } label: { Label("Move to folder", systemImage: "folder") }
             }
             if smart { Button { editSmart(pin) } label: { Label("Edit smart playlist", systemImage: "pencil") } }
             if model.canPin {
@@ -224,7 +263,11 @@ struct PhonePlaylistGrid: View {
         }.accessibilityLabel("More for " + pin.title)
         return HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
-                Button { open(pick, rows) } label: {
+                Button {
+                    // A stationary hold may still send the button action on touch up.
+                    guard selection?.isSelecting != true else { return }
+                    open(pick, rows)
+                } label: {
                     if grid {
                         VStack(alignment: .leading, spacing: 6) {
                             RoundedRectangle(cornerRadius: 12).fill(colors.surface).aspectRatio(1, contentMode: .fit)
@@ -242,6 +285,8 @@ struct PhonePlaylistGrid: View {
                         }.contentShape(Rectangle())
                     }
                 }.buttonStyle(.plain)
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.55, maximumDistance: 8)
+                        .onEnded { _ in selection?.holdPlaylist(rows, at: index) })
                     .overlay(alignment: .topTrailing) {
                         if hasActions && grid && page.columns <= 4 {
                             GeometryReader { geo in
@@ -252,29 +297,37 @@ struct PhonePlaylistGrid: View {
                 if hasActions && grid && page.columns > 4 { actions }
             }
             if hasActions && !grid { actions }
-        }.id("item:rows:Playlists:" + pin.id)
+        }
     }
 
     var body: some View {
         // A long playlist list recycles the count label. Keep the request with the grid.
-        LazyVStack(alignment: .leading, spacing: 10) { sections }
+        let rows = display.rows(picks)
+        LazyVStack(alignment: .leading, spacing: 10) { sections(rows) }
+            // Batch actions use the original visible indexes. Filtering, sorting and
+            // refreshed folder placements can change those indexes without a new route.
+            .onChange(of: rows.map(\.pin.id)) { _ in
+                if let selection, selection.isSelecting { selection.close() }
+            }
             .task(id: pending?.token) { await start() }
             .alert("Playlist playback", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
                 Button("Close", role: .cancel) {}
             } message: { Text(problem ?? "") }
     }
 
-    @ViewBuilder private var sections: some View {
-        let rows = picks.orderedPlaylists(shelf: display.shelf, ascending: display.ascending)
-        Text(rows.count == 1 ? "1 item" : "\(rows.count) items").font(.subheadline)
-            .foregroundStyle(colors.muted).frame(maxWidth: .infinity, alignment: .leading)
-        if rows.isEmpty {
-            Text("No playlists match this filter.").foregroundStyle(colors.muted)
+    @ViewBuilder private func sections(_ rows: [Pick]) -> some View {
+        if rows.isEmpty && display.children.isEmpty {
+            Text(display.scope == .all || display.shelf != nil ? "No playlists match this filter." : "This folder is empty.")
+                .foregroundStyle(colors.muted)
+        } else if !rows.isEmpty && display.scope == .all {
+            Text(rows.count == 1 ? "1 item" : "\(rows.count) items").font(.subheadline)
+                .foregroundStyle(colors.muted).frame(maxWidth: .infinity, alignment: .leading)
         }
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: compact ? 4 : 8, alignment: .top),
                                  count: grid ? page.columns : 1), spacing: compact ? 5 : 14) {
             ForEach(Array(rows.enumerated()), id: \.element.pin.id) { index, pick in
-                tile(pick, rows: rows).selectCollection(rows, at: index)
+                tile(pick, rows: rows, at: index).selectCollection(rows, at: index)
+                    .libraryRow("item:rows:Playlists", key: pick.pin.id, index: index)
             }
         }
     }
@@ -294,7 +347,7 @@ struct PhoneCreatePlaylist: View {
     @State private var editingRules = false
     @State private var pending: Task<Void, Never>?
     @State private var failed = false
-    @State private var detent = PresentationDetent.height(324)
+    @State private var detent = PresentationDetent.height(392)
 
     private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var valid: Bool {
@@ -340,7 +393,7 @@ struct PhoneCreatePlaylist: View {
         .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .listeningSheetSurface()
-        .presentationDetents([.height(324), .large], selection: $detent)
+        .presentationDetents([.height(392), .large], selection: $detent)
         .presentationDragIndicator(.visible)
         .disabled(pending != nil)
         .interactiveDismissDisabled(pending != nil || editingRules)

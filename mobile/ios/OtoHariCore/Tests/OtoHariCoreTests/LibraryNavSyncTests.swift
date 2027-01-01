@@ -1,6 +1,6 @@
 #if os(iOS)
 import XCTest
-import OtoHariCore
+@testable import OtoHariCore
 @testable import OtoHariListening
 
 final class LibraryNavSyncTests: XCTestCase {
@@ -210,6 +210,26 @@ final class LibraryNavSyncTests: XCTestCase {
             .smart,
             .detail(id: smartPin.id, kind: .smart, historyIndex: 1)
         ])
+    }
+
+    func testFolderNavigationPreservesAncestryBelowPlaylistDetails() {
+        var state = makeState(tab: .playlists)
+        state.playlistPath = [.folder("parent"), .folder("child")]
+        let folderRoutes: [LibraryNavRoute] = [
+            .category(.playlists), .playlistFolder(.folder("parent")), .playlistFolder(.folder("child"))
+        ]
+        XCTAssertEqual(LibraryNavSync.path(for: state), folderRoutes)
+        let playlist = Pin(.playlist, "p", "Shared list")
+        var opened = makeState(tab: .playlists, detail: playlist, history: [
+            .init(destination: .playlists, detail: nil, sectionKey: nil, returnHome: false,
+                  shelf: nil, fromSmart: false, hasByEar: false, guideID: nil)
+        ])
+        opened.playlistPath = state.playlistPath
+        XCTAssertEqual(LibraryNavSync.path(for: opened), folderRoutes + [
+            .detail(id: playlist.id, kind: .playlist, historyIndex: 1)
+        ])
+        state.playlistPath = [.unfiled]
+        XCTAssertEqual(LibraryNavSync.path(for: state), [.category(.playlists), .playlistFolder(.unfiled)])
     }
 
     func testOfflineBoardAndFileSearchPaths() {

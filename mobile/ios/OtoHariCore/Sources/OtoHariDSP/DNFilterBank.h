@@ -18,6 +18,40 @@ typedef struct {
     int active;
 } DNCrossfeed;
 
+typedef struct {
+    double hz[DNBandCount], db[DNBandCount], q[DNBandCount], preamp;
+    unsigned count;
+} DNPeaks;
+
+static inline double DNPreparePeaks(DNBand *bands, const DNPeaks *profile, double rate) {
+    memset(bands, 0, sizeof(DNBand) * DNBandCount);
+    if (!isfinite(rate) || rate < 8000 || rate > 384000 || profile->count > DNBandCount ||
+        !isfinite(profile->preamp) || fabs(profile->preamp) > 12) return 1;
+    double boost = profile->preamp;
+    for (unsigned i = 0; i < profile->count; i++) {
+        double hz = profile->hz[i], db = profile->db[i], q = profile->q[i];
+        if (!isfinite(hz) || !isfinite(db) || !isfinite(q) || hz < 20 || hz > 20000 ||
+            hz * 2 >= rate || fabs(db) > 12 || q < .1 || q > 20) {
+            memset(bands, 0, sizeof(DNBand) * DNBandCount);
+            return 1;
+        }
+        double omega = 2 * acos(-1) * hz / rate;
+        double A = pow(10, db / 40), alpha = sin(omega) / (2 * q), a0 = 1 + alpha / A;
+        DNBand *b = &bands[i];
+        b->b0 = (1 + alpha * A) / a0;
+        b->b1 = b->a1 = -2 * cos(omega) / a0;
+        b->b2 = (1 - alpha * A) / a0;
+        b->a2 = (1 - alpha / A) / a0;
+        if (!(fabs(b->a2) < 1 && fabs(b->a1) < 1 + b->a2)) {
+            memset(bands, 0, sizeof(DNBand) * DNBandCount);
+            return 1;
+        }
+        b->active = 1;
+        boost += fmax(0, db);
+    }
+    return pow(10, (profile->preamp - fmax(0, boost)) / 20);
+}
+
 static inline void DNPrepareBands(DNBand *bands, const double *levels, double rate) {
     static const double frequencies[DNBandCount] = {31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
     memset(bands, 0, sizeof(DNBand) * DNBandCount);
@@ -89,7 +123,7 @@ static inline float DNLimitSample(double scaled, bool softLimit) {
     return (float)copysign(fmin(1.0, limited), scaled);
 }
 
-static inline float DNFilterSampleLimited(DNBand *bands, int channel, double value, double gain, bool softLimit) {
+static inline double DNCascade(DNBand *bands, int channel, double value) {
     if (!isfinite(value)) value = 0;
     for (int i = 0; i < DNBandCount; ++i) {
         DNBand *b = &bands[i];
@@ -103,7 +137,11 @@ static inline float DNFilterSampleLimited(DNBand *bands, int channel, double val
         }
         value = out;
     }
-    return DNLimitSample(value * gain, softLimit);
+    return value;
+}
+
+static inline float DNFilterSampleLimited(DNBand *bands, int channel, double value, double gain, bool softLimit) {
+    return DNLimitSample(DNCascade(bands, channel, value) * gain, softLimit);
 }
 
 static inline float DNFilterSample(DNBand *bands, int channel, double value, double gain) {

@@ -85,7 +85,40 @@ private func revisionToken(_ row: Row, _ key: String) -> String? {
     return text.isEmpty ? nil : text
 }
 
+// An admin override requires the same login, file, revision and removal options.
+public struct SharedRemoval: Error, Sendable {
+    fileprivate let policy: DroppedNeedle.NetworkPolicy
+    fileprivate let path: String
+    fileprivate let options: [URLQueryItem]
+    fileprivate let confirmation = AlbumConfirmation()
+    public let canConfirm: Bool
+}
+
 public extension DroppedNeedle.LibrarySession {
+    private func removeFile(_ path: String, options: [URLQueryItem], admin: Bool,
+                            confirmation: SharedRemoval?) async throws -> Reply {
+        guard !offlineOnly else { throw RequestChanged() }
+        var query = options
+        if let confirmation {
+            guard admin, confirmation.canConfirm, policy === confirmation.policy,
+                  path == confirmation.path, options == confirmation.options,
+                  await confirmation.confirmation.claim() else { throw RequestChanged() }
+            query.append(.init(name: "for_everyone", value: "true"))
+        }
+        var call = request(path, query: query)
+        call.httpMethod = "DELETE"
+        try Task.checkCancellation()
+        let reply = try await client.fetch(call, 65536)
+        if reply.status == 409 {
+            if confirmation == nil, let body = (try? JSONSerialization.jsonObject(with: reply.data)) as? Row,
+               let error = body["error"] as? Row, error.text("code") == "OTHERS_HAVE_IT" {
+                throw SharedRemoval(policy: policy, path: path, options: options, canConfirm: admin)
+            }
+            throw RequestChanged()
+        }
+        return reply
+    }
+
     func libraryPermissions() async throws -> LibraryPermissions {
         guard !offlineOnly else { return LibraryPermissions(role: "user") }
         let user = try await read("me")
@@ -202,22 +235,19 @@ public extension DroppedNeedle.LibrarySession {
         return try parseEditionStatus(status.albumId, from: (json["status"] as? Row) ?? json)
     }
 
-    func removeLibraryTrack(_ track: Track) async throws -> RemovalReceipt {
-        guard try await libraryPermissions().canCurate else { throw DNError.denied }
+    func removeLibraryTrack(_ track: Track, confirmation: SharedRemoval? = nil) async throws -> RemovalReceipt {
+        let permissions = try await libraryPermissions()
+        guard permissions.canCurate else { throw DNError.denied }
         guard validID(track.id) else { throw RequestChanged() }
         let detail = try await read("library/tracks/\(track.id)")
         guard let revision = revisionToken(detail, "row_revision") else { throw RequestChanged() }
-        var call = request(
+        let reply = try await removeFile(
             "library/tracks/\(track.id)",
-            query: [
+            options: [
                 .init(name: "expected_revision", value: revision),
                 .init(name: "delete_file", value: "true"),
-            ]
+            ], admin: permissions.isAdmin, confirmation: confirmation
         )
-        call.httpMethod = "DELETE"
-        try Task.checkCancellation()
-        let reply = try await client.fetch(call, 65536)
-        if reply.status == 409 { throw RequestChanged() }
         guard (200...204).contains(reply.status) else { throw DNError.invalidResponse }
         let json = (try? JSONSerialization.jsonObject(with: reply.data)) as? Row
         let removalId = json.flatMap { revisionToken($0, "removal_id") }
@@ -231,25 +261,21 @@ public extension DroppedNeedle.LibrarySession {
         )
     }
 
-    func removeLibraryAlbum(_ albumId: String, title: String, stopWanted: Bool) async throws -> RemovalReceipt {
+    func removeLibraryAlbum(_ albumId: String, title: String, stopWanted: Bool, confirmation: SharedRemoval? = nil) async throws -> RemovalReceipt {
         guard try await libraryPermissions().isAdmin else { throw DNError.denied }
         guard validID(albumId) else { throw RequestChanged() }
         let detail = try await read("library/albums/\(albumId)")
         guard let rowRev = revisionToken(detail, "row_revision"),
               let listRev = revisionToken(detail, "listing_revision") else { throw RequestChanged() }
-        var call = request(
+        let reply = try await removeFile(
             "library/albums/\(albumId)",
-            query: [
+            options: [
                 .init(name: "expected_revision", value: rowRev),
                 .init(name: "expected_listing_revision", value: listRev),
                 .init(name: "delete_files", value: "true"),
                 .init(name: "stop_wanted", value: stopWanted ? "true" : "false"),
-            ]
+            ], admin: true, confirmation: confirmation
         )
-        call.httpMethod = "DELETE"
-        try Task.checkCancellation()
-        let reply = try await client.fetch(call, 65536)
-        if reply.status == 409 { throw RequestChanged() }
         guard (200...204).contains(reply.status) else { throw DNError.invalidResponse }
         let json = (try? JSONSerialization.jsonObject(with: reply.data)) as? Row
         let removalId = json.flatMap { revisionToken($0, "removal_id") }

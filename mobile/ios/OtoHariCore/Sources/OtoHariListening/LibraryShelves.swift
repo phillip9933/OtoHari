@@ -14,7 +14,11 @@ extension Library {
             if let shortcut = shelf.shortcut {
                 Button { openShortcut(shortcut) } label: {
                     HStack {
-                        Text(model.layout.title(shelf, language))
+                        let title = model.layout.title(shelf, language)
+                        Text(title)
+                            #if os(iOS)
+                            .needleHeading(title)
+                            #endif
                         Spacer()
                         Image(systemName: "chevron.right")
                     }.frame(minHeight: 44).contentShape(Rectangle())
@@ -57,7 +61,10 @@ extension Library {
         }
         #if os(iOS)
         if phonePlaylists || (phoneSearch && tab == .playlists) {
+            if phonePlaylists { playlistFolderRows }
             if !picks.isEmpty { playlistGrid(metrics: metrics, split: split) }
+        } else if source.artistCollections && !picks.isEmpty {
+            phoneLibraryPicks(source.artistSection == .related ? .artists : .albums, metrics: metrics, split: split)
         } else if let page = phoneLibraryPage ?? searchPage, page != .tracks, page != .favorites, !picks.isEmpty {
             phoneLibraryPicks(page, metrics: metrics, split: split)
         } else if phoneSearch && tab == .all {
@@ -199,7 +206,16 @@ extension Library {
     @ViewBuilder private func discoverRows(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         let sections = model.discover.rows(picks, guides, extras: requested == loadedShelves ? extras : HomePicks(), phone: !television)
         if sections.isEmpty && discoverNotice == nil && !loading && !failed && (requested.isEmpty || (!loadingShelves && requested == loadedShelves && extras.unavailable.isEmpty)) {
-            Text(language[.discoverEmpty]).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(language[.discoverEmpty]).foregroundStyle(.secondary)
+                #if os(iOS)
+                if model.canEdit {
+                    Button { editing = true } label: {
+                        Label(language[.discoverEdit], systemImage: "pencil")
+                    }.listeningSecondary()
+                }
+                #endif
+            }.frame(maxWidth: .infinity, alignment: .leading)
         }
         ForEach(sections) { row in
             let rawDisplay = model.discover.displays[row.block] ??
@@ -365,7 +381,7 @@ extension Library {
             } label: {
                 #if os(iOS)
                 HStack {
-                    Text(title)
+                    Text(title).needleHeading(title)
                     Spacer()
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .accessibilityLabel(language[expanded ? .homeShowLess : .homeShowAll])
@@ -636,10 +652,10 @@ extension Library {
             Button("Downloaded only", action: openDownloadedHome).font(.caption)
         }
         #if os(iOS)
-        if !pins.isEmpty {
+        if !pins.isEmpty || (canOrganizePlaylists && !playlistDisplay.folderPins.isEmpty) {
             HStack {
                 sectionHeading(language[.homePinned], ShelfDisplay.pins)
-                if model.canPin {
+                if model.canPin && !pins.isEmpty {
                     Button { arrangingPins = true; editing = true } label: {
                         Label(language[.pinArrange], systemImage: "slider.horizontal.3")
                             .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
@@ -647,14 +663,22 @@ extension Library {
                 }
             }
         }
+        pinnedPlaylistFolders
         #endif
         pinPlaybackStatus
         if model.canEdit && !model.canPin {
             Text(language[.pinUnavailable]).font(.caption).foregroundStyle(.secondary)
         } else if model.layout.pins.isEmpty {
+            #if os(iOS)
+            if canOrganizePlaylists && !playlistDisplay.folderPins.isEmpty { EmptyView() }
+            else if requested.isEmpty && !model.layout.recent && !model.filters.contains(where: { $0.home != nil }) {
+                Text(language[.pinHint]).font(.caption).foregroundStyle(.secondary)
+            }
+            #else
             if television || requested.isEmpty && !model.layout.recent && !model.filters.contains(where: { $0.home != nil }) {
                 Text(language[.pinHint]).font(.caption).foregroundStyle(.secondary)
             }
+            #endif
         } else if let rawDisplay = preview(ShelfDisplay.pins) {
             let display = adaptiveDisplay(rawDisplay, metrics: metrics, split: split)
             ShelfPreview(session: session, model: model, display: display,
@@ -856,7 +880,7 @@ extension Library {
                 pin: pick.pin
             )
             #if os(iOS)
-            PadAnchoredPickMenu(
+            LibraryPickActions(
                 pick: pick,
                 model: model,
                 player: player,
@@ -875,8 +899,8 @@ extension Library {
                 Button { managePlaylist(pick.pin) } label: { Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44) }
                     .accessibilityLabel("Manage " + pick.pin.title)
             }
-            #endif
             PinButton(player.downloads == nil ? pick.pin : pick.pin.remembering(pick.tracks), model: model)
+            #endif
         }
     }
 }

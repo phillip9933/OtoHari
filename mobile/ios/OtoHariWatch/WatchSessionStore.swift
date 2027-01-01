@@ -72,7 +72,13 @@ struct WatchGuestDJOption: Identifiable, Equatable {
     ]
 
     static func title(for mode: String) -> String {
-        all.first(where: { $0.id == mode })?.title ?? "Queue Mix"
+        // Show a mode started on the phone without advertising unsupported remote commands.
+        switch mode {
+        case "bridge": return "Bridge"
+        case "freeze": return "Freeze"
+        case "scout": return "Scout"
+        default: return all.first(where: { $0.id == mode })?.title ?? "Queue Mix"
+        }
     }
 }
 
@@ -80,12 +86,89 @@ struct WatchGuestDJOption: Identifiable, Equatable {
 @MainActor
 final class WatchSessionStore: NSObject, ObservableObject {
     @Published private(set) var snapshot: WatchPlaybackSnapshot = .empty
-    @Published private(set) var isReachable = false
-    @Published private(set) var isActivated = false
+    @Published private(set) var isReachable = false {
+        didSet { if oldValue != isReachable { refreshLibrary() } }
+    }
+    @Published private(set) var isActivated = false {
+        didSet { if oldValue != isActivated { refreshLibrary() } }
+    }
     @Published private(set) var isSyncing = false
     @Published private(set) var statusMessage: String?
 
     private var hasActivated = false
+    @Published private(set) var library: CompanionBrowse?
+    @Published private(set) var libraryMessage: String?
+    @Published private(set) var libraryBusy = false
+    @Published private(set) var playedSelection = UUID()
+    private var visible = false
+    private var generation = UUID()
+    private var expiry: Task<Void, Never>?
+
+    func showLibrary(_ visible: Bool) {
+        self.visible = visible
+        refreshLibrary()
+    }
+
+    private func clearLibrary(_ message: String? = nil) {
+        generation = UUID()
+        library = nil
+        libraryMessage = message
+        libraryBusy = false
+        expiry?.cancel()
+        expiry = nil
+    }
+
+    func refreshLibrary() {
+        clearLibrary()
+        guard visible, isActivated, isReachable else { return }
+        requestLibrary(nil)
+    }
+
+    func playSelection(_ data: Data) {
+        guard visible, !libraryBusy, let page = library, page.contains(data) else { return }
+        requestLibrary(data)
+    }
+
+    /// Live interactive requests only. Never enqueue a stale play or save library rows.
+    private func requestLibrary(_ selection: Data?) {
+        clearLibrary()
+        #if canImport(WatchConnectivity)
+        guard isActivated, isReachable, WCSession.default.isReachable else { return }
+        let token = generation
+        let playing = selection != nil
+        libraryBusy = true
+        libraryMessage = playing ? "Opening on iPhone…" : "Loading library…"
+        expiry = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(120)) } catch { return }
+            guard self?.generation == token else { return }
+            self?.clearLibrary("Refresh to see current choices.")
+        }
+        var message: [String: Any] = ["browse": playing ? "play" : "list"]
+        if let selection { message["selection"] = selection }
+        WCSession.default.sendMessage(message, replyHandler: { [weak self] reply in
+            let played = reply["played"] as? Bool == true
+            let data = reply["page"] as? Data
+            Task { @MainActor [weak self] in
+                guard let self, self.generation == token else { return }
+                self.libraryBusy = false
+                if playing {
+                    self.clearLibrary(played ? nil : "Couldn’t play. Check OtoHari on iPhone.")
+                    if played { self.playedSelection = UUID() }
+                } else if let data, let page = CompanionBrowse(data) {
+                    self.library = page
+                    self.libraryMessage = page.items.isEmpty ? "Pin an album or playlist on iPhone." : nil
+                } else {
+                    self.clearLibrary("Open OtoHari on iPhone and go online.")
+                }
+            }
+        }, errorHandler: { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard self?.generation == token else { return }
+                self?.clearLibrary("Check the connection to your iPhone.")
+            }
+        })
+        #endif
+    }
 
     func activate() {
         #if canImport(WatchConnectivity)
@@ -344,6 +427,10 @@ extension WatchSessionStore: WCSessionDelegate {
     }
 
     nonisolated func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {
+        if message["browseClear"] as? Bool == true {
+            Task { @MainActor [weak self] in self?.clearLibrary("Library changed. Refresh for new choices.") }
+            return
+        }
         guard let decoded = WatchPayloadCodec.decodeSnapshot(from: message) else { return }
         Task { @MainActor [weak self] in
             self?.snapshot = decoded

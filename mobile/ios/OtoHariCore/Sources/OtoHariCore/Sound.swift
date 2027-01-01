@@ -237,7 +237,8 @@ public struct Loudness: Codable, Equatable, Sendable {
 }
 
 public struct SoundSettings: Equatable, Codable, Sendable {
-    public static let bands = ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
+    package static let bandFrequencies = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+    public static let bands = bandFrequencies.map { $0 < 1000 ? String($0) : "\($0 / 1000)k" }
     public static let presets: [(name: String, levels: [Int])] = [
         ("Flat", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
         ("Rock", [5, 4, 3, 1, -1, 1, 3, 4, 5, 5]),
@@ -259,6 +260,8 @@ public struct SoundSettings: Equatable, Codable, Sendable {
     public var gain: ReplayGain
     public var enabled: Bool
     public private(set) var levels: [Int]
+    // Listener-only processing assembled at playback time. Never exported with a device calibration.
+    public var parametric: ParametricEQ? = nil
     public var active: [Int] { enabled ? levels : Self.presets[0].levels }
 
     public var crossfeed: CrossfeedMode
@@ -360,7 +363,7 @@ public struct SoundSettings: Equatable, Codable, Sendable {
     }
 
     public var hasActiveEqualizer: Bool {
-        enabled && levels.contains { $0 != 0 }
+        parametric != nil || (enabled && levels.contains { $0 != 0 })
     }
 
     public var hasCrossfeed: Bool {
@@ -394,9 +397,9 @@ public struct SoundSettings: Equatable, Codable, Sendable {
         let speedActive = speed.isFinite && abs(speed - 1.0) > 0.01
         let speedText = String(format: "%g×", speed.isFinite ? speed : 1.0)
         let crossfeedValue = (monoDownmix && crossfeed != .off) ? "Bypassed (Mono)" : crossfeed.rawValue
-        let eqActive = enabled
+        let eqActive = hasActiveEqualizer
         let gainActive = gain != .off
-        let limiterEngaged = preventClipping && (gainActive || hasActiveEqualizer || hasCrossfeed || monoDownmix)
+        let limiterEngaged = preventClipping && (gainActive || eqActive || hasCrossfeed || monoDownmix)
         let preampValue: String = {
             guard gainActive else { return "Off (ReplayGain off)" }
             return String(format: "%+.1f dB / %+.1f dB", replayGainPreampDB, untaggedPreampDB)

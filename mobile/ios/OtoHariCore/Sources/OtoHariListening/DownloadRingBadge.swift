@@ -384,8 +384,8 @@ struct PadAnchoredTrackMenuButton<PopoverContent: View>: View {
     }
 }
 
-/// Native anchored menu for collection/album/artist rows on iPad.
-struct PadAnchoredPickMenu: View {
+/// Keep a single trailing action. On iPad the anchored menu already includes Pin.
+struct LibraryPickActions: View {
     @Environment(\.listeningColors) private var colors
     @Environment(\.appLanguage) private var language
     let pick: Pick
@@ -396,14 +396,15 @@ struct PadAnchoredPickMenu: View {
     let onTrackMore: ((Track) -> Void)?
 
     var body: some View {
+        let candidate = player.downloads == nil ? pick.pin : pick.pin.remembering(pick.tracks)
         if PadPresentation.isPad {
             Menu {
                 Button { onOpen() } label: {
                     Label("Open", systemImage: "arrow.right.circle")
                 }
                 if model.canPin {
-                    let pinned = model.layout.contains(pick.pin)
-                    Button { model.toggle(pick.pin) } label: {
+                    let pinned = model.layout.contains(candidate)
+                    Button { model.toggle(candidate) } label: {
                         Label(
                             language[pinned ? .unpinShort : .pinShort],
                             systemImage: pinned ? "pin.slash" : "pin"
@@ -447,6 +448,8 @@ struct PadAnchoredPickMenu: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(Text("More for " + pick.pin.title))
+        } else {
+            PhoneLibraryPin(model: model, pin: candidate)
         }
     }
 }

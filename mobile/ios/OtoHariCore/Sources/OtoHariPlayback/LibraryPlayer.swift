@@ -172,7 +172,7 @@ public final class LibraryPlayer: ObservableObject {
 
     var playbackProblem: PlaybackProblem?
     // A full-screen artwork view can overlap its presenter during a transition.
-    var visualObservers = Set<UUID>()
+    var visualObservers = [UUID: Bool]() // true for FFT, false for stereo only
 
 
     let feed = StationFeed()
@@ -187,6 +187,9 @@ public final class LibraryPlayer: ObservableObject {
     var guestDJTask: Task<Void, Never>?
     var guestDJInjectedIDs = Set<String>()
     var guestDJLastOccurrence: UUID?
+    var guestDJAnchor: String?
+    @Published var guestDJSound: Bool?
+    var guestDJCheckedAt: TimeInterval = 0
 
 
     @Published public private(set) var historyRevision = 0
@@ -470,6 +473,7 @@ public final class LibraryPlayer: ObservableObject {
     }
 
     func previewChanged() {
+        if preview.target != .queue, guestDJTask != nil { cancelGuestDJ() }
         #if os(iOS) || os(tvOS)
         if preview.playing { remote.activate(self) }
         #endif
@@ -1032,6 +1036,7 @@ public final class LibraryPlayer: ObservableObject {
         guard preview.target.allowsNavigation else { return }
         if preview.target == .sample { preview.seek(seconds); return }
         guard seconds.isFinite, current != nil, !failed else { return }
+        if guestDJTask != nil { cancelGuestDJ() }
         if ended {
             // AVQueuePlayer may already have removed the final item.
             guard duration > 0 else { return }
@@ -1196,6 +1201,7 @@ public final class LibraryPlayer: ObservableObject {
     }
 
     public func stop(forget: Bool = false) {
+        preferences.localLoudness.clear()
         handoff.close()
         stopListeningAlong()
         shareOnPause()
@@ -1216,6 +1222,7 @@ public final class LibraryPlayer: ObservableObject {
         detachStation()
         cancelRefill()
         cancelGuestDJ(resetInjected: true)
+        guestDJSound = nil
         if forget {
             guestDJ = .off
             UserDefaults.standard.removeObject(forKey: Self.guestDJKey)

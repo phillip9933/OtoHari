@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 struct OtoHariWatchApp: App {
     @StateObject private var store = WatchSessionStore()
+    @State private var selection = 0
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some Scene {
@@ -16,16 +17,21 @@ struct OtoHariWatchApp: App {
                     store.activate()
                 }
                 .onChange(of: scenePhase) { phase in
+                    store.showLibrary(phase == .active && selection == 2)
                     if phase == .active {
                         store.requestSync()
                     }
                 }
+                .onChange(of: selection) { tab in
+                    store.showLibrary(scenePhase == .active && tab == 2)
+                }
+                .onChange(of: store.playedSelection) { _ in selection = 0 }
         }
     }
 
     @ViewBuilder
     private var watchTabs: some View {
-        let tabs = TabView {
+        let tabs = TabView(selection: $selection) {
             WatchNowPlayingView(store: store)
                 .tag(0)
             WatchQueueView(store: store)

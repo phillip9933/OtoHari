@@ -350,7 +350,10 @@ public final class SavedMusic: ObservableObject {
         guard index?.policy.waveforms == true, song.bytes <= 128 * 1024 * 1024,
               let duration = song.track.durationSeconds, duration > 0, duration <= 3600 else { return }
         try Task.checkCancellation()
-        let peaks = await EdgeReader().waveform(AVURLAsset(url: song.file), duration: duration)
+        let capture = network.localLoudness.capture(song.file, track: song.track.id, tags: song.track.loudness,
+                                                    enabled: network.measureMissingLoudness && network.equalizer.output?.external != true,
+                                                    mode: network.sound.gain)
+        let peaks = await EdgeReader().waveform(AVURLAsset(url: song.file), duration: duration, capture: capture)
         try Task.checkCancellation()
         if !peaks.isEmpty { try? await disk.saveWaveform(peaks, for: song) }
     }
@@ -370,6 +373,21 @@ public final class SavedMusic: ObservableObject {
     public func lyrics(_ track: Track) async -> [LyricLine]? {
         guard let song = local[track.id] else { return nil }
         return await disk.savedLyrics(song)
+    }
+
+    // Never delete a downloaded companion or silently replace its text. Upgrade
+    // only matching lines when a newer DN supplies the missing word timing.
+    package func upgradeLyrics(_ track: Track, previous: [LyricLine]) async -> [LyricLine]? {
+        guard online, !closed, let song = local[track.id],
+              let lines = try? await session.lyrics(track), !Task.isCancelled,
+              lines.count == previous.count, lines.contains(where: { $0.words?.isEmpty == false }),
+              zip(lines, previous).allSatisfy({ next, old in
+                  next.text == old.text && (old.start == nil || next.start != nil)
+              }),
+              await disk.savedLyrics(song) == previous, !closed, !Task.isCancelled,
+              local[track.id]?.file == song.file else { return nil }
+        try? await disk.saveLyrics(lines, for: song)
+        return lines
     }
 
     public func cover(_ track: Track) async -> Data? {
@@ -580,18 +598,12 @@ public final class SavedMusic: ObservableObject {
     }
 
     private func saveManual(_ tracks: [Track]) async throws -> String? {
-        let requested = Set(tracks.map(\.id))
-        let available = requested.isSubset(of: local.keys)
-        guard available || !offlineOnly else { return "Turn off offline mode to download." }
-        for row in songs where row.cached && requested.contains(row.track.id) {
-            try Task.checkCancellation()
-            try await disk.makeManual(row)
+        if offlineOnly && tracks.contains(where: { local[$0.id] == nil }) {
+            return "Turn off offline mode to download."
         }
-        if available { return "Available offline." }
-        var seen = Set(local.keys)
-        let batch = tracks.filter { seen.insert($0.id).inserted }
-        // Older paused requests join the recovery list, never this network operation.
-        manual = (try? await disk.manualQueue(completed: Set(local.keys), adding: batch)) != nil
+        let batch = try await disk.prepareManual(tracks, local: local)
+        if batch.isEmpty { return "Available offline." }
+        manual = true
         try Task.checkCancellation()
         manualFailures.begin()
         lastManualFailures = 0

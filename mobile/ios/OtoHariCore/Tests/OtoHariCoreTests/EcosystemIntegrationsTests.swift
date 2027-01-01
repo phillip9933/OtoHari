@@ -119,6 +119,33 @@ final class EcosystemIntegrationsTests: XCTestCase {
         XCTAssertFalse(OtoHariIntentCommand.playMusic(query: "Bad\u{0000}Query", kind: .any).isValid)
     }
 
+    func testMusicPresetIntentUsesOnlyPickerIDsAndPreservesOutputEQ() throws {
+        let names = OtoHariIntentCommand.musicPresets
+        XCTAssertEqual(names, ["Off", "Flat", "Rock", "Pop", "Jazz", "Classical", "Bass Boost",
+                               "Treble Boost", "Vocal", "Electronic", "Acoustic"])
+        var eq = Equalization()
+        eq.replay(.track)
+        let device = OutputDevice(key: "wired", name: "Headphones", format: "PCM", external: false)
+        let custom = SoundSettings(enabled: true, levels: Array(-5...4))
+        eq.route(device, saved: custom)
+        let previous = eq
+        for name in names {
+            let command = OtoHariIntentCommand.setMusicPreset(name: name)
+            XCTAssertTrue(command.isValid)
+            XCTAssertEqual(try OtoHariIntentCommand.decode(from: command.encoded()), command)
+            eq.listener(name == "Off" ? nil : name)
+            XCTAssertEqual(eq.music, name == "Off" ? nil : name)
+            XCTAssertEqual(eq.output, previous.output)
+            XCTAssertEqual(eq.calibration, previous.calibration)
+            XCTAssertEqual(eq.defaults, previous.defaults)
+        }
+        eq.listener(nil)
+        XCTAssertEqual(eq, previous)
+        for invalid in ["", "rock", "Off ", "Custom", "Bass Boost\n"] {
+            XCTAssertFalse(OtoHariIntentCommand.setMusicPreset(name: invalid).isValid)
+        }
+    }
+
     @MainActor
     func testIntentBridgeRoutesCommandsAndDrainsPending() async {
         final class MockExecutor: OtoHariIntentExecutor {
@@ -133,6 +160,10 @@ final class EcosystemIntegrationsTests: XCTestCase {
         let missing = await bridge.execute(.nextTrack, waitForPlayer: 0)
         XCTAssertFalse(missing.succeeded)
         XCTAssertEqual(bridge.pendingCommand, .nextTrack)
+        let unbound = await bridge.execute(.setMusicPreset(name: "Jazz"), waitForPlayer: 0)
+        XCTAssertFalse(unbound.succeeded)
+        bridge.enqueue(.setMusicPreset(name: "Off"))
+        XCTAssertEqual(bridge.pendingCommand, .nextTrack)
 
         let executor = MockExecutor()
         bridge.attach(executor)
@@ -142,6 +173,12 @@ final class EcosystemIntegrationsTests: XCTestCase {
         XCTAssertEqual(drained?.succeeded, true)
         XCTAssertNil(bridge.pendingCommand)
         XCTAssertEqual(executor.received, [.nextTrack])
+        let invalid = await bridge.execute(.setMusicPreset(name: "Custom"), waitForPlayer: 0)
+        XCTAssertFalse(invalid.succeeded)
+        XCTAssertEqual(executor.received, [.nextTrack])
+        let applied = await bridge.execute(.setMusicPreset(name: "Bass Boost"), waitForPlayer: 0)
+        XCTAssertTrue(applied.succeeded)
+        XCTAssertEqual(executor.received.last, .setMusicPreset(name: "Bass Boost"))
 
         let immediate = await bridge.execute(.playMusic(query: "  Slowdive  ", kind: .artist), waitForPlayer: 0)
         XCTAssertTrue(immediate.succeeded)

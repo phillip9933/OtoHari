@@ -1,8 +1,8 @@
 import Foundation
 import OtoHariCore
 
-public struct OutputDevice: Equatable, Sendable {
-    let key: String
+public struct OutputDevice: Hashable, Sendable {
+    package let key: String
     public let name, format: String
     public let external: Bool
 }
@@ -27,6 +27,7 @@ public struct Equalization: Equatable, Sendable {
     public private(set) var defaults = SoundSettings()
     public private(set) var output: OutputDevice?
     private(set) var calibration: SoundSettings?
+    package private(set) var headphone: HeadphoneEQ?
     public private(set) var music: String?
 
     public var assigned: Bool { calibration != nil }
@@ -50,7 +51,14 @@ public struct Equalization: Equatable, Sendable {
         return SoundSettings(gain: base.gain, enabled: true, levels: combined.map { max(-12, $0 - headroom) })
     }
 
-    mutating func route(_ next: OutputDevice?, saved: SoundSettings?) {
+    mutating func correct(_ expected: OutputDevice, using value: HeadphoneEQ?) -> Bool {
+        guard output?.key == expected.key, output?.external == false, !expected.external else { return false }
+        headphone = value
+        return true
+    }
+
+    mutating func route(_ next: OutputDevice?, saved: SoundSettings?, correction: HeadphoneEQ? = nil) {
+        headphone = next?.external == false ? correction : nil
         output = next
         calibration = next?.external == false ? saved : nil
     }
@@ -69,6 +77,10 @@ public struct Equalization: Equatable, Sendable {
         var value = settings
         value.gain = defaults.gain
         if assigned { calibration = value } else { defaults = value }
+    }
+
+    mutating func setDefaults(_ curve: SoundSettings) {
+        defaults = SoundSettings(gain: defaults.gain, enabled: curve.enabled, levels: curve.levels)
     }
 
     mutating func replay(_ mode: ReplayGain) { defaults.gain = mode }

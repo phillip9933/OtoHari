@@ -5,6 +5,24 @@ import OtoHariHome
 import OtoHariPlayback
 import OtoHariCore
 
+#if os(iOS)
+/// The app's tinted switch style is for inline settings. In a native menu
+/// a custom switch can become an inert row, so use a checked action instead.
+struct LibraryMenuCheck: View {
+    let title: String
+    let isOn: Bool
+    let set: (Bool) -> Void
+
+    var body: some View {
+        Button { set(!isOn) } label: {
+            if isOn { Label(title, systemImage: "checkmark") }
+            else { Text(title) }
+        }
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+}
+#endif
+
 @MainActor
 final class BoardState: ObservableObject {
     let shuffleSeed = UInt64.random(in: 0 ... .max)
@@ -298,7 +316,7 @@ struct LibraryBoard: View {
 
     private func downloadedHome(_ showAll: @escaping () -> Void) -> some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            BrowseScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     #if os(iOS)
                     // The parent Home header also stays visible in offline mode.
@@ -409,7 +427,7 @@ struct LibraryBoard: View {
         #if os(iOS)
         if canFilterOffline {
             Menu {
-                Toggle(language[.savedShowOffline], isOn: Binding(get: { saved }, set: showOffline))
+                LibraryMenuCheck(title: language[.savedShowOffline], isOn: saved, set: showOffline)
             } label: {
                 SubpageIconBadge(icon: "filter", active: saved)
             }.accessibilityLabel(language[.savedLibraryFilters]).accessibilityAddTraits(saved ? .isSelected : [])
@@ -436,7 +454,7 @@ struct LibraryBoard: View {
     #endif
 
     private var directory: some View {
-        ScrollView {
+        BrowseScrollView {
             VStack(spacing: 0) {
                 HStack {
                     #if os(iOS)
@@ -480,7 +498,7 @@ struct LibraryBoard: View {
 
     private var overview: some View {
         ScrollViewReader { proxy in
-            ScrollView {
+            BrowseScrollView {
                 LazyVStack(alignment: .leading, spacing: television ? 28 : 14) {
                     HStack {
                         #if os(iOS)
@@ -545,9 +563,17 @@ struct LibraryBoard: View {
                 state.filtered = item.key
                 state.block = .tracks
             } label: {
-                HStack { Text(item.name); Image(systemName: "chevron.right") }
-                    .font(.headline).frame(minHeight: 44)
+                HStack {
+                    Text(item.name)
+                    #if os(iOS)
+                    Spacer()
+                    #endif
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }.font(.headline).frame(minHeight: 44).contentShape(Rectangle())
             }
+            #if os(iOS)
+            .buttonStyle(.plain)
+            #endif
             if let display = item.library?.style(item.kind, tv: television), display.preview {
                 if let files = shelves[item.key] {
                     if let note = files.note { Text(language[note]).foregroundStyle(.secondary) }
@@ -619,6 +645,13 @@ struct LibraryBoard: View {
             let page = try await session.librarySection(block, layout: model.layout)
             try Task.checkCancellation()
             state.online[block] = page
+            #if os(iOS) && canImport(WatchConnectivity)
+            if block == .played {
+                PhoneWatchSessionBridge.shared.updateLibrary(player, albums: page.albumNeighbors)
+            } else if block == .playlists {
+                PhoneWatchSessionBridge.shared.updateLibrary(player, playlists: page.picks.prefix(64).map(\.pin))
+            }
+            #endif
             previous[block] = nil
             model.rememberArt(page.picks)
         } catch DNError.signedOut { if !Task.isCancelled { expired() } }
@@ -737,7 +770,7 @@ struct LibraryBoard: View {
         if let matches {
             if matches.isEmpty { Text(language[.savedNoResults]).foregroundStyle(.secondary) }
             ScrollViewReader { proxy in
-                ScrollView {
+                BrowseScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
                         ForEach(DownloadSearch.categories, id: \.self) { block in
                             if let page = matches[block] { resultSection(block, page) }
@@ -785,7 +818,7 @@ struct LibraryBoard: View {
                 if let song {
                     #if os(iOS)
                     PadAnchoredTrackMenuButton(
-                        label: language[.morePick] + " for " + song.title,
+                        label: language[.queueMoreFor].replacingOccurrences(of: "{song}", with: song.title),
                         raised: false,
                         track: song,
                         onPhoneTap: { more(song) }
@@ -867,7 +900,7 @@ struct LibraryBoard: View {
                 }
             }
             ScrollViewReader { proxy in
-                ScrollView {
+                BrowseScrollView {
                     LazyVStack(alignment: .leading, spacing: television ? 28 : 12) {
                         if let note = shelf?.note { Text(language[note]).foregroundStyle(.secondary) }
                         if showAllHome != nil && homeRows != nil && row == nil {
@@ -928,9 +961,10 @@ struct LibraryBoard: View {
                             else {
                                 if let shelf { songActions(shelf.songs()) }
                                 #if os(iOS)
-                                if saved, LibraryPages.categories.contains(block), key == nil, state.deviceQuery == nil,
-                                   showAllHome == nil, page.listens.isEmpty, let store = player.downloads {
-                                    PhoneSavedPage(session: session, store: store, display: model.library.pages[block],
+                                if saved, state.deviceQuery == nil, page.listens.isEmpty,
+                                   let pageStyle = block.savedCategoryPage(shelfKey: key, filters: model.filters),
+                                   let store = player.downloads {
+                                    PhoneSavedPage(session: session, store: store, display: model.library.pages[pageStyle],
                                                    picks: page.picks) { activate(block, page, $0, filter: key) }
                                 } else { expandedRows(block, page, key) }
                                 #else
@@ -1025,7 +1059,7 @@ struct LibraryBoard: View {
                 #endif
                 #if os(iOS)
                 PadAnchoredTrackMenuButton(
-                    label: language[.morePick] + " for " + song.title,
+                    label: language[.queueMoreFor].replacingOccurrences(of: "{song}", with: song.title),
                     raised: false,
                     track: song,
                     onPhoneTap: { more(song) }

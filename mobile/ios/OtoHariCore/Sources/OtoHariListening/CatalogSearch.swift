@@ -52,7 +52,7 @@ struct CatalogSearch: View {
                             ArtistCatalog(session: session, player: player, artist: artist, showLibrary: true,
                                           expired: expired, open: open, play: play, close: back)
                                 .padding(14)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                                .modifier(PhoneDockPage())
                                 .background(uiColors.canvas.ignoresSafeArea())
                                 .toolbar(.hidden, for: .navigationBar)
                                 .interactivePop(enabled: enabled && !choosing && confirm == nil)

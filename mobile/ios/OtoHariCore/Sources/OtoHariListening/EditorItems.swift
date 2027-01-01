@@ -44,6 +44,7 @@ private func itemDetails(_ field: PlayerField) -> (category: ItemCategory, glyph
     case .artwork: return (.artwork, "disc_3")
     case .fireplace: return (.artwork, "sun")
     case .clock: return (.artwork, "timer")
+    case .vu: return (.artwork, "gauge")
     case .levels: return (.artwork, "audio_lines")
     case .sleep: return (.more, "timer")
     case .settings: return (.more, "sliders_horizontal")

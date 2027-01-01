@@ -52,7 +52,7 @@ public struct Station: Equatable, Sendable {
         if let pattern, let seed {
             let anchor = pattern.followsLastTrack ? queue.last ?? seed : seed
             return try await neighbours(pattern, seed: anchor, queue: queue) { id in
-                try await session.similar(id, limit: 50, allowMissing: id != anchor.id)
+                try await session.similar(id, limit: 50, allowMissing: id != anchor.id, place: anchor.membership)
             }
         }
         let planned = try await session.planRadio(request(queue))

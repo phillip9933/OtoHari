@@ -5,12 +5,12 @@ import OtoHariCore
 /// Keep the hit and focus rectangle fixed when the face travels into the chassis.
 struct DeckFaceplate<Content: View>: View {
     @Environment(\.listeningColors) private var colors
+    @Environment(\.classicWalnut) private var classicWalnut
     let style: DeckKeyStyle
     let finish: DeckKeyFinish?
     var tile: PlayerTile? = nil
     private var look: TileAppearance? { tile?.appearance }
     private var customColor: Int? { look?.buttonColor.flatMap { Int($0.dropFirst(), radix: 16) } }
-    private var caption: String? { tile?.buttonLabel }
     var pressed = false
     var focused = false
     var active = false
@@ -75,15 +75,15 @@ struct DeckFaceplate<Content: View>: View {
         return CGSize(width: width, height: width / ratio)
     }
 
-    @ViewBuilder private func legend(_ height: CGFloat) -> some View {
-        if let caption, !caption.isEmpty, height >= 42 {
-            Text(caption).font(.system(size: television ? 16 : height >= 80 ? 13 : 9, weight: .bold, design: .monospaced))
-                .minimumScaleFactor(0.65).lineLimit(1).fixedSize(horizontal: false, vertical: true)
-                .accessibilityHidden(true)
-        }
+    var body: some View {
+        if let tile, let art = tile.keyArt {
+            ArtKeyFace(tile: tile, art: art, pressed: pressed, focused: focused, active: active, content: content)
+        } else if let tile, tile.classicPush(classicWalnut, style: style) {
+            ClassicPushFace(tile: tile, pressed: pressed, focused: focused, active: active, content: content)
+        } else { standard }
     }
 
-    var body: some View {
+    private var standard: some View {
         GeometryReader { area in
             let key = dimensions(area.size)
             let side = min(key.width, key.height)
@@ -93,11 +93,7 @@ struct DeckFaceplate<Content: View>: View {
                 ZStack {
                     shape.fill(face)
                     shape.fill(LinearGradient(colors: sheen, startPoint: .top, endPoint: .bottom))
-                    VStack(spacing: 0) {
-                        if look?.labelPosition == "above" { legend(key.height) }
-                        content().frame(maxWidth: .infinity, maxHeight: .infinity)
-                        if look?.labelPosition != "above" { legend(key.height) }
-                    }.foregroundStyle(ink).padding(.vertical, caption == nil ? 0 : 3)
+                    KeyLegend(tile: tile, height: key.height, content: content).foregroundStyle(ink)
                     shape.strokeBorder(.white.opacity(0.28), lineWidth: 1)
                 }
                 .overlay(alignment: .bottom) {
@@ -155,7 +151,7 @@ struct DeckCaption: View {
     private var style: InfoStyle { tile.infoStyle ?? .plain }
     private var ink: Color {
         switch style {
-        case .display: return ListeningColors.rgb(0xaefcde)
+        case .display: return tile.lcd == nil ? ListeningColors.rgb(0xaefcde) : colors.text
         case .label: return ListeningColors.rgb(0x262323)
         case .engraved: return colors.text
         default: return hearth ? ListeningColors.rgb(0xfff3dc) : (tile.field == .title ? colors.accent : colors.muted)
@@ -163,7 +159,7 @@ struct DeckCaption: View {
     }
     private var background: Color {
         switch style {
-        case .display: return ListeningColors.rgb(0x0f1919)
+        case .display: return tile.lcd == nil ? ListeningColors.rgb(0x0f1919) : .clear
         case .label: return ListeningColors.rgb(0xece5d3)
         default: return .clear
         }
@@ -211,7 +207,7 @@ struct DeckCaption: View {
             .foregroundStyle(focused ? colors.onAccent : ink)
             .minimumScaleFactor(0.6)
             .multilineTextAlignment(tile.align == .start ? .leading : tile.align == .end ? .trailing : .center)
-            .padding(.horizontal, style == .display || style == .label ? 8 : 0)
+            .padding(.horizontal, tile.captionFaceInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: Alignment(horizontal: tile.align.frameAlignment.horizontal, vertical: vertical))
     }
 }

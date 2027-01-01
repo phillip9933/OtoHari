@@ -3,16 +3,34 @@ import SwiftUI
 import OtoHariCore
 
 enum SkinTab: String, CaseIterable {
-    case designs = "Designs", layers = "Layers", style = "Style"
+    case layers = "Sections", style = "Style", stack = "Stack sections", selection = "Selection"
+    case remix = "Remix", buttons = "Buttons"
+
+    var parent: SkinTab { self == .style || self == .stack ? .layers : self }
+    static var tabs: [SkinTab] {
+        #if os(iOS)
+        return [.layers, .selection, .remix]
+        #else
+        return [.layers, .selection]
+        #endif
+    }
 }
 
-/// Work against the editor's draft. Only Use skin writes a single entry to editing history.
+/// Choosing a template happens in Layout library. This sheet only changes the current draft.
 struct SkinControls: View {
     @Environment(\.listeningColors) private var colors
     let profile: LayoutTarget
+    let coverOpening: CGSize
     @Binding var tab: SkinTab
     @Binding var layer: PlayerSkin.Layer
     @Binding var workspace: PlayerSkinDraft
+    @Binding var picks: Set<String>
+    @Binding var band: Set<String>
+
+    private var available: Set<String> { Set(grid.tiles.filter { !grid.locked($0.field) }.map(\.id)) }
+    private var selection: Binding<Set<String>> {
+        Binding(get: { picks.intersection(available) }, set: { picks = $0.intersection(available) })
+    }
     private var grid: PlayerGrid {
         get { workspace.grid }
         nonmutating set { workspace.edit(newValue) }
@@ -21,8 +39,6 @@ struct SkinControls: View {
     @State private var pauseSample = false
 
     private var design: PlayerSkin { grid.playerSkin ?? PlayerSkin() }
-    private let materials: [PlayerFinish] = [.walnut, .silver, .graphite]
-    private let metals: [DeckKeyFinish] = [.silver, .gold, .graphite]
 
     private func update(_ change: (inout PlayerSkin) -> Void) {
         var value = design
@@ -36,14 +52,25 @@ struct SkinControls: View {
 
     var body: some View {
         VStack(spacing: television ? 18 : 4) {
-            tabs
-            if tab != .designs { draftBar }
+            if tab != .buttons { tabs }
+            draftBar
             ScrollView {
                 VStack(alignment: .leading, spacing: television ? 24 : 10) {
                     switch tab {
-                    case .designs: designs
                     case .layers: layers
                     case .style: inspector
+                    case .selection:
+                        StudioSelection(grid: grid, selection: selection) { grid = $0 }
+                    case .stack:
+                        StudioStack(grid: grid, band: $band) { grid = $0 }
+                    #if os(iOS)
+                    case .remix:
+                        LayoutRemix(grid: grid, change: { grid = $0 })
+                    case .buttons:
+                        PlayerButtonEditor(grid: grid, change: { grid = $0 })
+                    #else
+                    case .remix, .buttons: layers
+                    #endif
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
                     .padding(television ? 20 : 4)
@@ -54,8 +81,8 @@ struct SkinControls: View {
 
     private var tabs: some View {
         HStack(spacing: 0) {
-            ForEach(SkinTab.allCases, id: \.self) { target in
-                let active = target == tab
+            ForEach(SkinTab.tabs, id: \.self) { target in
+                let active = target == tab.parent
                 Button { tab = target } label: {
                     Text(target.rawValue)
                         .font(.subheadline.weight(.semibold)).foregroundStyle(active ? colors.accent : colors.muted)
@@ -73,9 +100,25 @@ struct SkinControls: View {
         }
     }
 
+    private var currentTitle: String {
+        switch tab {
+        case .layers: return "My layout"
+        case .style: return layer.title
+        case .selection: return String(selection.wrappedValue.count) + " selected"
+        case .remix: return "Remix controls"
+        case .buttons: return profile.title
+        case .stack: return tab.rawValue
+        }
+    }
+
     private var draftBar: some View {
         HStack(spacing: 4) {
-            Text(workspace.selected?.rawValue ?? "My layout").font(.headline)
+            if tab != tab.parent {
+                Button { tab = tab.parent } label: {
+                    Image(systemName: "chevron.left").frame(minWidth: 44, minHeight: 44)
+                }.accessibilityLabel("All sections")
+            }
+            Text(currentTitle).font(.headline)
                 .frame(maxWidth: .infinity, alignment: .leading).lineLimit(1)
             Button { workspace.undo() } label: {
                 Image(systemName: "arrow.uturn.backward").frame(minWidth: 44, minHeight: 44)
@@ -90,59 +133,6 @@ struct SkinControls: View {
         #endif
     }
 
-    @ViewBuilder private var designs: some View {
-        HStack {
-            Text(workspace.selected?.rawValue ?? "Player skins").font(.headline)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Button("My layout") { workspace.selected = nil }
-                .accessibilityAddTraits(workspace.selected == nil ? .isSelected : [])
-                .frame(minHeight: 44)
-        }
-        choices(["Use full design", "Keep my layout"], selected: workspace.full ? 0 : 1) { i in
-            workspace.full = i == 0
-        } sample: { _ in EmptyView() }
-        Text(workspace.full ? "Try this design’s artwork, controls and positions."
-             : "Change the finish and keys. Keep your artwork, locked layers and positions.")
-            .font(.footnote).foregroundStyle(colors.muted).fixedSize(horizontal: false, vertical: true)
-        let column = GridItem(.adaptive(minimum: profile.wide ? (television ? 290 : 132) : (television ? 160 : 84)), spacing: television ? 28 : 10)
-        LazyVGrid(columns: [column], spacing: television ? 30 : 14) {
-            ForEach(PlayerSkin.Preset.allCases, id: \.self) { preset in
-                presetButton(preset)
-            }
-        }
-        if grid.playerSkin != nil {
-            Button("Remove skin") { grid.playerSkin = nil }.listeningSecondary()
-        }
-    }
-
-    private func presetButton(_ preset: PlayerSkin.Preset) -> some View {
-        let selected = workspace.selected == preset
-        return Button {
-            workspace.selected = preset
-        } label: {
-            VStack(spacing: 6) {
-                Color.clear.aspectRatio(CGFloat(profile.ratio), contentMode: .fit)
-                    .overlay { LayoutSample(grid: workspace.sample(preset), profile: profile) }
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(selected ? colors.accent : colors.line, lineWidth: selected ? 2 : 1))
-                    .overlay(alignment: .topTrailing) {
-                        if selected {
-                            Image(systemName: "checkmark.circle.fill").symbolRenderingMode(.palette)
-                                .foregroundStyle(colors.onAction, colors.action).padding(6)
-                        }
-                    }
-                    .accessibilityHidden(true)
-                Text(preset.rawValue).font(.subheadline.weight(.semibold))
-                    .foregroundStyle(selected ? colors.accent : colors.text)
-            }.contentShape(Rectangle())
-        }
-        .accessibilityLabel(Text(preset.rawValue))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        #if os(iOS)
-        .buttonStyle(.plain)
-        #endif
-    }
 
     private func lock(_ item: PlayerSkin.Layer) -> some View {
         let locked = design.locks.contains(item)
@@ -161,6 +151,19 @@ struct SkinControls: View {
 
     private var layers: some View {
         VStack(spacing: 4) {
+            let rows = grid.stackRows()
+            if rows.count > 1 {
+                Button {
+                    if !rows.contains(band) { band = rows[0] }
+                    tab = .stack
+                } label: {
+                    HStack {
+                        Label("Stack sections", systemImage: "arrow.up.arrow.down")
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                    }.frame(minHeight: 44).padding(.horizontal, 10).contentShape(Rectangle())
+                }
+            }
             ForEach(PlayerSkin.Layer.allCases, id: \.self) { item in
                 HStack {
                     Button {
@@ -178,12 +181,21 @@ struct SkinControls: View {
                             Image(systemName: "chevron.right").foregroundStyle(colors.muted)
                         }.frame(minHeight: 48).contentShape(Rectangle())
                     }.accessibilityLabel(Text(item.title))
+                        .accessibilityValue(Text(layerDetail(item)))
                     lock(item)
                 }.padding(.horizontal, 10).padding(.vertical, 4)
                     .background(colors.surface, in: RoundedRectangle(cornerRadius: 12))
             }
-            Text("Lock a layer to protect its style and items while you edit.").font(.footnote)
+            Text("Choose a section to style it. Lock a section to protect its items.").font(.footnote)
                 .foregroundStyle(colors.muted).padding(.top, 6)
+            if grid.playerSkin != nil {
+                Button("Clear finishes") { grid.playerSkin = nil }.listeningSecondary()
+                    .disabled(!design.locks.isEmpty)
+                    .accessibilityHint("Return to the original finishes without moving any items.")
+                if !design.locks.isEmpty {
+                    Text("Unlock all sections to clear finishes.").font(.caption).foregroundStyle(colors.muted)
+                }
+            }
         }
         #if os(iOS)
         .buttonStyle(.plain)
@@ -192,9 +204,9 @@ struct SkinControls: View {
 
     private func layerDetail(_ item: PlayerSkin.Layer) -> String {
         switch item {
-        case .background: return design.surface.rawValue.capitalized
+        case .background: return artworkSurface?.title ?? design.surface.rawValue.capitalized
         case .media: return design.media.label
-        case .card: return design.card == .none ? "No backing" : design.card.rawValue.capitalized
+        case .card: return design.card == .none ? "No backing" : design.card.title
         case .controls: return design.keys == .original ? "As designed" : design.keys.rawValue.capitalized
         case .shortcuts:
             let count = grid.tiles.filter { $0.field.skinLayer == item }.count
@@ -204,8 +216,10 @@ struct SkinControls: View {
 
     @ViewBuilder private func sample(_ item: PlayerSkin.Layer) -> some View {
         switch item {
-        case .media: SkinMedia(skin: design)
-        case .background: SkinSurface(surface: design.surface).background(colors.canvas)
+        case .media: SkinMedia(skin: design, artwork: grid.item(.artwork)?.artwork)
+        case .background:
+            if let surface = artworkSurface { FinishBackground(finish: surface) }
+            else { SkinSurface(surface: design.surface).background(colors.canvas) }
         case .card:
             SkinCard(card: design.card).overlay(Text("Aa").font(.headline).modifier(SkinInk(palette: design.card.palette)))
         case .controls: keySample(design.center ?? design.keys)
@@ -215,17 +229,17 @@ struct SkinControls: View {
 
     @ViewBuilder private var inspector: some View {
         HStack {
-            EditorMenu(title: "Layer", value: layer.title, choices: PlayerSkin.Layer.allCases.map(\.title)) {
+            EditorMenu(title: "Section", value: layer.title, choices: PlayerSkin.Layer.allCases.map(\.title)) {
                 layer = PlayerSkin.Layer.allCases[$0]
             }
             lock(layer)
         }
         if design.locks.contains(layer) {
-            Text("Unlock this layer to make changes.").foregroundStyle(colors.muted)
+            Text("Unlock this section to make changes.").foregroundStyle(colors.muted)
         } else {
             let items = grid.tiles.filter { $0.field.skinLayer == layer }
             if items.isEmpty && layer != .background {
-                Text("Add an item for this layer in the layout editor.").foregroundStyle(colors.muted)
+                Text("Choose Add item in the editor to fill this section.").foregroundStyle(colors.muted)
             } else {
                 switch layer {
                 case .media: artwork
@@ -237,70 +251,80 @@ struct SkinControls: View {
                         .foregroundStyle(colors.muted)
                 }
                 if layer != .background {
-                    EditorProperties(title: "Move layer") {
-                        HStack {
-                            move("left", -1, 0)
-                            move("up", 0, -1)
-                            move("down", 0, 1)
-                            move("right", 1, 0)
-                        }
-                        Text(items.map(\.editorTitle).joined(separator: " · ")).font(.caption).foregroundStyle(colors.muted)
+                    let movable = items.filter { $0.rim == nil }
+                    if !movable.isEmpty {
+                        StudioMove(grid: grid, items: movable, title: "Move section") { grid = $0 }
                     }
                 }
             }
         }
     }
 
-    private func move(_ direction: String, _ dx: Int, _ dy: Int) -> some View {
-        let proposal = grid.moving(layer, dx: dx, dy: dy)
-        return Button { if let proposal { grid = proposal } } label: {
-            Image(systemName: "arrow." + direction).frame(maxWidth: .infinity, minHeight: 44)
-        }.listeningSecondary().disabled(proposal == nil)
-            .accessibilityLabel(Text("Move " + layer.title + " " + direction))
+    private func mediaSample(_ media: PlayerSkin.Media) -> some View {
+        var sample = design
+        sample.media = media
+        return SkinMedia(skin: sample, artwork: grid.item(.artwork)?.artwork)
+            .frame(width: television ? 72 : 46, height: television ? 72 : 46)
+            .clipShape(RoundedRectangle(cornerRadius: 7))
     }
 
     @ViewBuilder private var artwork: some View {
         EditorProperties(title: "Artwork") {
-            let media = PlayerSkin.Media.allCases
-            EditorMenu(title: "Display", value: design.media.label, choices: media.map(\.label)) { index in
-                update { $0.media = media[index] }
+            let media = PlayerSkin.Media.allCases.filter { $0 != .desktop || design.media == .desktop }
+            StudioSwatches(title: "Display", names: media.map(\.label), selected: media.firstIndex(of: design.media),
+                           choose: { index in update { $0.media = media[index] } }) { index in
+                mediaSample(media[index])
             }
             if design.media != .original {
+                if design.media.canPositionCover {
+                    CoverWindowEditor(design: design, opening: coverOpening) { x, y in
+                        update { $0.cropX = x; $0.cropY = y }
+                    }
+                }
                 EditorDoubleSlider(title: "Cover zoom", value: Binding(
                     get: { Double(design.zoom) }, set: { amount in update { $0.zoom = Int(amount.rounded()) } }
-                ), range: 100...200, step: 5, formatted: { "\(Int($0))%" })
+                ), range: 100...200, step: 5, formatted: { "\(Int($0))%" }, reset: {
+                    update { $0.cropX = nil; $0.cropY = nil; $0.zoom = 100 }
+                })
                 if [.realistic, .tape, .cd].contains(design.media) {
                     Toggle("Spin during playback", isOn: property(\.spin))
                 }
-            } else if let art = grid.item(.artwork) {
-                choices(["Walnut", "Silver", "Graphite"], selected: art.playerFinish.flatMap { materials.firstIndex(of: $0) }) { i in
-                    grid = grid.skin(material: materials[i])
-                } sample: { i in
-                    FinishBackground(finish: materials[i]).frame(height: television ? 54 : 30)
-                        .clipShape(RoundedRectangle(cornerRadius: 7))
+            } else {
+                Text("Uses the artwork settings in Edit item.").font(.footnote).foregroundStyle(colors.muted)
+            }
+            if let art = grid.item(.artwork),
+               design.media == .realistic || (design.media == .original && art.artwork.style == "turntable") {
+                if design.media == .realistic {
+                    Toggle("Follow song position", isOn: Binding(
+                        get: { grid.studio.followArm }, set: { grid.studio.followArm = $0 }
+                    ))
                 }
-                if art.artwork.style == "turntable" {
-                    Toggle("Picture disc", isOn: Binding(get: { art.artwork.fullRecord }, set: { full in
-                        guard var tile = grid.item(.artwork) else { return }
-                        tile.artwork.recordCoverage = full ? "full" : "label"
-                        if let updated = grid.putting(tile) { grid = updated }
-                    }))
-                }
+                Toggle("Picture disc", isOn: Binding(get: { art.artwork.fullRecord }, set: { full in
+                    guard var tile = grid.item(.artwork) else { return }
+                    tile.artwork.recordCoverage = full ? "full" : "label"
+                    if let updated = grid.putting(tile) { grid = updated }
+                }))
             }
         }
+    }
+
+    private var artworkSurface: PlayerFinish? {
+        guard design.surface == .theme, let finish = grid.item(.artwork)?.playerFinish, finish != .theme else { return nil }
+        return finish
     }
 
     @ViewBuilder private var surfaces: some View {
         EditorProperties(title: "Player finish") {
             let faces = PlayerSkin.Surface.allCases
-            ForEach([0, 4], id: \.self) { start in
-                let row = Array(faces[start..<(start + 4)])
-                choices(row.map { $0.rawValue.capitalized }, selected: row.firstIndex(of: design.surface)) { i in
-                    update { $0.surface = row[i] }
-                } sample: { i in
-                    SkinSurface(surface: row[i]).background(colors.canvas).frame(height: television ? 64 : 44)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                }
+            if let finish = artworkSurface {
+                Text("Using " + finish.title + " from the artwork. Choose Theme to reset it.")
+                    .font(.footnote).foregroundStyle(colors.muted)
+            }
+            StudioSwatches(title: "Background", names: faces.map { $0.rawValue.capitalized },
+                           selected: artworkSurface != nil ? nil : faces.firstIndex(of: design.surface),
+                           choose: { grid = grid.selectSurface(faces[$0]) }) { index in
+                SkinSurface(surface: faces[index]).background(colors.canvas)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
             }
         }
         if design.surface == .theme { GridBackdropControls(grid: Binding(get: { grid }, set: { grid = $0 })) }
@@ -309,16 +333,30 @@ struct SkinControls: View {
     private var card: some View {
         EditorProperties(title: "Track card") {
             let cards = PlayerSkin.Card.allCases
-            EditorMenu(title: "Paper or display", value: design.card.rawValue.capitalized,
-                       choices: cards.map { $0.rawValue.capitalized }) { index in
-                update { $0.card = cards[index] }
+            StudioSwatches(title: "Card style", names: cards.map(\.title),
+                           selected: cards.firstIndex(of: design.card),
+                           choose: { index in update { $0.card = cards[index] } }) { index in
+                let value = cards[index]
+                SkinCard(card: value)
+                    .overlay(Text(value.display == nil ? "Aa" : "3:42")
+                        .font(.headline).modifier(SkinInk(palette: value.palette)))
             }
-            let labels = grid.tiles.filter { [.title, .artist, .album, .trackInfo].contains($0.field) }
-            if !labels.isEmpty {
+            if design.card.display != nil {
+                Text("One LCD covers the whole card, including buttons. Individual display colors take priority.")
+                    .font(.caption).foregroundStyle(colors.muted)
+            }
+            let card = grid.tiles.filter { $0.field.skinLayer == .card && $0.rim == nil }
+            if card.contains(where: { $0.lcd != nil && !grid.locked($0.field) }) {
+                Button("Clear individual LCD colors") { grid = grid.withLcd(nil, ids: Set(card.map(\.id))) }
+                    .listeningSecondary()
+            }
+            let labels = card.filter { $0.field.metadata }
+            if !labels.isEmpty && design.card.display == nil {
                 let current = Set(labels.map { $0.infoStyle?.rawValue.capitalized ?? "Follow player" })
                 EditorMenu(title: "Track lettering", value: current.count == 1 ? current.first ?? "" : "Mixed",
                            choices: InfoStyle.allCases.map { $0.rawValue.capitalized }) {
-                    grid = grid.skin(text: InfoStyle.allCases[$0])
+                    let style = InfoStyle.allCases[$0]
+                    grid = grid.styleItems(ids: Set(labels.map(\.id))) { $0.infoStyle = style }
                 }
             }
         }
@@ -333,70 +371,50 @@ struct SkinControls: View {
         }
     }
 
-    @ViewBuilder private var keys: some View {
+    private var keys: some View {
         EditorProperties(title: "Playback buttons") {
-            choices(["All buttons", "Play / pause"], selected: centerOnly ? 1 : 0) {
+            choices(["Playback keys", "Play / pause"], selected: centerOnly ? 1 : 0) {
                 centerOnly = $0 == 1
             } sample: { _ in EmptyView() }
-            let faces = PlayerSkin.Keys.allCases
-            ForEach([0, 4], id: \.self) { start in
-                let row = Array(faces[start..<(start + 4)])
+            let relevant = grid.transportKeys.filter { !centerOnly || $0.field.centerKey || $0.field == .transport }
+            if relevant.contains(where: \.individualKey) {
+                Text("Individual finishes take priority. Choose Match playback in Edit item to include a button.")
+                    .font(.footnote).foregroundStyle(colors.muted)
+            }
+            if relevant.contains(where: { !$0.individualKey }) {
+                let faces = PlayerSkin.Keys.allCases
                 let current = centerOnly ? design.center : design.keys
-                choices(row.map { $0 == .original ? "Classic" : $0.rawValue.capitalized },
-                        selected: current.flatMap { row.firstIndex(of: $0) }) { i in
+                StudioSwatches(title: "Finish", names: faces.map { $0 == .original ? "Classic" : $0.rawValue.capitalized },
+                               selected: current.flatMap { faces.firstIndex(of: $0) }, choose: { index in
                     update { value in
-                        if centerOnly { value.center = row[i] }
-                        else { value.keys = row[i] }
+                        if centerOnly { value.center = faces[index] }
+                        else { value.keys = faces[index] }
                     }
-                } sample: { i in
-                    keySample(row[i]).frame(height: television ? 74 : 44)
+                }) { index in keySample(faces[index]) }
+                if centerOnly && design.center != nil {
+                    Button("Match play / pause to other buttons") { update { $0.center = nil } }.listeningSecondary()
                 }
-            }
-            if design.center != nil {
-                Button("Match play / pause to other buttons") { update { $0.center = nil } }.listeningSecondary()
-            }
-            if design.keys != .original || (design.center ?? .original) != .original {
-                HStack {
-                    Button { pauseSample.toggle() } label: {
-                        Image(systemName: pauseSample ? "pause.fill" : "play.fill").font(.title3)
-                    }.buttonStyle(GridKeyStyle(tile: PlayerTile(.toggle, 0, 0, 8, 6)))
-                        .environment(\.playerSkin, design).frame(width: 76, height: 76)
-                        .accessibilityLabel("Try button")
-                    Text("Try the button here without changing playback.").font(.callout).foregroundStyle(colors.muted)
-                }
-                EditorDoubleSlider(title: "Button depth", value: Binding(
-                    get: { Double(design.depth) }, set: { amount in update { $0.depth = Int(amount.rounded()) } }
-                ), range: 0...5, step: 1, formatted: { String(Int($0)) })
-                Toggle("Indicator light", isOn: property(\.lamp))
+                if design.keys != .original || (design.center ?? .original) != .original { feedback }
             }
         }
-        if design.keys == .original { playbackButtons }
     }
 
-    private var playbackButtons: some View {
-        let keys = grid.transportKeys
-        let styles = Set(keys.map(\.buttonStyle))
-        let style = styles.count == 1 ? keys.first?.buttonStyle : nil
-        let finish = Set(keys.map(\.buttonFinish)).count == 1 ? keys.first?.buttonFinish : nil
-        let names = DeckKeyStyle.allCases.map { $0.rawValue.replacingOccurrences(of: "-", with: " ").capitalized }
-        let current = style.flatMap { DeckKeyStyle.allCases.firstIndex(of: $0) }.map { names[$0] }
-        return EditorProperties(title: "Playback buttons") {
-            EditorMenu(title: "Shape", value: current ?? (styles.count == 1 ? "Follow player" : "Mixed"), choices: names) {
-                grid = grid.skin(shape: DeckKeyStyle.allCases[$0])
-            }
-            if style != .outline {
-                choices(["Silver", "Gold", "Graphite"], selected: finish.flatMap { metals.firstIndex(of: $0) }) { i in
-                    grid = grid.skin(keys: metals[i])
-                } sample: { i in
-                    DeckFaceplate(style: style ?? .round, finish: metals[i]) {
-                        Image(systemName: "play.fill").font(.system(size: television ? 26 : 15))
-                    }.frame(width: television ? 80 : 44, height: television ? 80 : 44)
-                }
-            }
-            if keys.contains(where: { $0.appearance.buttonColor != nil || $0.appearance.buttonIconColor != nil }) {
-                Text("Individual button colors take priority. Change them in Edit item.").foregroundStyle(colors.muted)
+    @ViewBuilder private var feedback: some View {
+        let face = design.center ?? design.keys
+        if face != .original {
+            HStack {
+                Button { pauseSample.toggle() } label: {
+                    Image(systemName: pauseSample ? "pause.fill" : "play.fill").font(.title3)
+                }.buttonStyle(GridKeyStyle(tile: PlayerTile(.toggle, 0, 0, 8, 6)))
+                    .environment(\.playerSkin, design).frame(width: 76, height: 76)
+                    .accessibilityLabel("Try button")
+                Text("Try the button here without changing playback.").font(.callout).foregroundStyle(colors.muted)
             }
         }
+        EditorDoubleSlider(title: "Button depth", value: Binding(
+            get: { Double(design.depth) }, set: { amount in update { $0.depth = Int(amount.rounded()) } }
+        ), range: 0...5, step: 1, formatted: { String(Int($0)) })
+        if face != .flat && face != .glass { Toggle("Indicator light", isOn: property(\.lamp)) }
     }
 
     private func choices<Sample: View>(_ labels: [String], selected: Int?, choose: @escaping (Int) -> Void,
@@ -422,6 +440,77 @@ struct SkinControls: View {
                 .buttonStyle(.plain)
                 #endif
             }
+        }
+    }
+}
+
+/// The light part of the mask shows the source area selected for the artwork.
+private struct CoverWindowEditor: View {
+    let design: PlayerSkin
+    let opening: CGSize
+    let place: (Int?, Int?) -> Void
+    #if os(iOS)
+    @GestureState private var movement: CGSize = .zero
+    #endif
+
+    private func radius(for frame: CGRect) -> CGFloat {
+        switch design.media {
+        case .sleeve: return 0
+        case .meters: return opening.width > 0 ? 6 * frame.width / opening.width : 0
+        case .tape: return frame.width * 0.024 / 0.746
+        default: return frame.width / 2
+        }
+    }
+
+    @ViewBuilder private func source(_ value: PlayerSkin, side: CGFloat) -> some View {
+        let frame = value.coverWindow(in: opening).applying(CGAffineTransform(scaleX: side, y: side))
+        let shape = RoundedRectangle(cornerRadius: radius(for: frame), style: .circular)
+        FinishImage("skin_sample").scaledToFill()
+            .frame(width: side, height: side).clipped()
+            .overlay {
+                Color.black.opacity(0.6)
+                    .overlay {
+                        shape.fill(Color.black).frame(width: frame.width, height: frame.height)
+                            .position(x: frame.midX, y: frame.midY).blendMode(.destinationOut)
+                    }
+                    .compositingGroup()
+                shape.strokeBorder(.white, lineWidth: 1.5).shadow(radius: 2)
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
+            }
+            .contentShape(Rectangle()).accessibilityHidden(true)
+    }
+
+    var body: some View {
+        let size: CGFloat = television ? 240 : 160
+        let window = design.coverWindow(in: opening)
+        #if os(iOS)
+        if window.width < 1 || window.height < 1 {
+            source(design.movingCover(by: movement, side: size, in: opening), side: size)
+                .gesture(DragGesture(minimumDistance: 2).updating($movement) { drag, state, _ in
+                    state = drag.translation
+                }.onEnded { drag in
+                    let value = design.movingCover(by: drag.translation, side: size, in: opening)
+                    if value != design { place(value.cropX, value.cropY) }
+                })
+                .frame(maxWidth: .infinity)
+            Text("Drag the bright area to choose which part of each cover to show.").font(.caption)
+        } else {
+            source(design, side: size).frame(maxWidth: .infinity)
+            Text("At 100% the cover fills the frame. Zoom in to move it.").font(.caption)
+        }
+        #else
+        source(design, side: size).frame(maxWidth: .infinity)
+        #endif
+        if window.width < 1 {
+            EditorDoubleSlider(title: "Horizontal position", value: Binding(
+                get: { Double(design.focusX) }, set: { place(Int($0.rounded()), design.cropY) }
+            ), range: 0...100, step: 1, formatted: { "\(Int($0))%" })
+        }
+        if window.height < 1 {
+            EditorDoubleSlider(title: "Vertical position", value: Binding(
+                get: { Double(design.focusY) }, set: { place(design.cropX, Int($0.rounded())) }
+            ), range: 0...100, step: 1, formatted: { "\(Int($0))%" })
         }
     }
 }

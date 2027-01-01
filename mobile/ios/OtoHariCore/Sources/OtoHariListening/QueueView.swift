@@ -218,6 +218,8 @@ struct QueueView: View {
     #endif
     #if os(iOS)
     @Environment(\.listeningColors) private var colors
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     private enum QueueAction { case saved, select, shuffle, jump, find, loadMore, playlist, downloaded, restore }
     @State private var selection: QueueAction?
     @State private var selectionQueue: UUID?
@@ -255,14 +257,14 @@ struct QueueView: View {
         .alert(language[.queueChanged], isPresented: $changed) {
             Button(language[.close], role: .cancel) {}
         } message: { Text(language[.queueCheckAgain]) }
-        #if os(iOS)
-        activeQueueSwitcher
-        #endif
         #if os(tvOS)
         if !prefs.offlineOnly {
             HStack {
                 JamButton(session: session, player: player, expired: expired)
                 if player.listeningAlong != nil {
+                    if player.downloads?.online != false {
+                        TVJamGuestShortcut(session: session, page: player.listeningAlong, expired: expired)
+                    }
                     Button(player.listeningAlong?.jam?.host == true ? language[.queueStopHosting] : language[.queueStopListening]) { player.stopListeningAlong() }
                 } else {
                     AccountQueueButton(session: session, player: player, expired: expired, loaded: {}, label: language[.queueServices])
@@ -271,21 +273,7 @@ struct QueueView: View {
         }
         #endif
         if let jam = player.listeningAlong?.jam {
-            #if os(iOS)
-            HStack(spacing: 8) {
-                if !prefs.offlineOnly {
-                    Button { showingJam = true } label: {
-                        HStack(spacing: 6) {
-                            AppGlyph(name: "users_round").frame(width: 18, height: 18)
-                            Text(language[.savedJams])
-                        }
-                    }.listeningSecondary()
-                }
-                Button(jam.host ? language[.queueStopHosting] : language[.queueStopListening]) { player.stopListeningAlong() }.listeningSecondary()
-            }
-            PhoneJamTransport(player: player, host: jam.host)
-            Text(jam.localStatus(paused: player.jamPaused)).font(.subheadline).foregroundStyle(colors.muted)
-            #else
+            #if os(tvOS)
             if jam.host { JamHostKeys(player: player) } else {
                 Button(player.jamPaused ? language[.queueRejoin] : language[.queuePauseHere]) { player.pauseJam(!player.jamPaused) }
                 Text(player.jamPaused ? language[.queuePausedHere] : (jam.playing ? language[.queueListening] : language[.queueHostPaused]))
@@ -294,6 +282,24 @@ struct QueueView: View {
             #endif
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
+                    #if os(iOS)
+                    VStack(spacing: 8) {
+                        let layout = textSize > .large ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+                        layout {
+                            if !prefs.offlineOnly {
+                                Button { showingJam = true } label: {
+                                    HStack(spacing: 6) {
+                                        AppGlyph(name: "users_round").frame(width: 18, height: 18)
+                                        Text(language[.savedJams])
+                                    }
+                                }.listeningSecondary()
+                            }
+                            Button(jam.host ? language[.queueStopHosting] : language[.queueStopListening]) { player.stopListeningAlong() }.listeningSecondary()
+                        }
+                        PhoneJamTransport(player: player, host: jam.host)
+                        Text(jam.localStatus(paused: player.jamPaused)).font(.subheadline).foregroundStyle(colors.muted)
+                    }.frame(maxWidth: .infinity)
+                    #endif
                     ForEach(jam.upcoming) { song in
                         let label = JamQueueLabel(song: song, session: session, player: player)
                         if jam.host, !player.jamPaused, let current = jam.upcoming.first,
@@ -368,7 +374,10 @@ struct QueueView: View {
                         option(language[.queueJump], icon: "audio_lines", action: .jump)
                         option(language[.findInQueue], icon: "search", action: .find)
                         if !prefs.offlineOnly {
-                            if player.hasMoreSongs && player.queueRefill == nil {
+                            if let status = player.queueRefill {
+                                QueueRefill(player: player, status: status)
+                                    .buttonStyle(QueueOptionStyle(icon: "list_end")).frame(minHeight: 44)
+                            } else if player.hasMoreSongs {
                                 option(language[.loadMoreSongs], icon: "list_end", action: .loadMore)
                             }
                             option(player.partialQueue ? language[.queueLoadedPlaylist] : language[.queueToPlaylist],
@@ -416,7 +425,8 @@ struct QueueView: View {
                 }
             }
             Text(player.listeningAlong?.jam?.name ?? player.queueName?.name ?? language[.playQueue])
-                .font(.title3.bold()).foregroundStyle(colors.accent).lineLimit(2)
+                .font(.title3.bold()).foregroundStyle(colors.accent)
+                .lineLimit(verticalSizeClass == .compact || textSize.isAccessibilitySize ? 1 : 2)
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
             if player.listeningAlong == nil {
@@ -510,10 +520,11 @@ struct QueueView: View {
                                 .frame(width: 7, height: 7)
                                 .shadow(color: colors.accent.opacity(0.65), radius: 3)
                         }
-                        Text(named ? "Active named queue" : "Unsaved queue · Switch or save")
+                        Text(language[named ? .queueNamedActive : .queueSwitchOrSave])
                             .font(.caption.weight(named ? .semibold : .medium))
                             .foregroundStyle(colors.text)
-                            .lineLimit(1)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
                         AppGlyph(name: "chevron_down")
                             .frame(width: 12, height: 12)
                             .foregroundStyle(named ? colors.accent : colors.muted)
@@ -527,7 +538,7 @@ struct QueueView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(Text(active.map { "Active named queue · \($0.name)" } ?? "Unsaved queue · Switch or save"))
+                .accessibilityLabel(Text(active.map { language[.queueNamedActive] + " · " + $0.name } ?? language[.queueSwitchOrSave]))
                 .accessibilityHint(Text(language[.savedQueues]))
                 Spacer(minLength: 0)
             }
@@ -543,17 +554,18 @@ struct QueueView: View {
 
     @ViewBuilder private var guestDJBadge: some View {
         #if os(iOS)
+        let offline = prefs.offlineOnly && player.guestDJ.requiresNetwork
         HStack(spacing: 4) {
             Menu {
-                ForEach(GuestDJMode.allCases) { mode in
+                ForEach(player.availableGuestDJModes) { mode in
                     let unavailable = mode.requiresNetwork && prefs.offlineOnly
                     Button {
                         player.setGuestDJ(mode)
                     } label: {
                         if mode == player.guestDJ {
-                            Label(mode.title, systemImage: "checkmark")
+                            Label(mode.title(in: language), systemImage: "checkmark")
                         } else {
-                            Text(mode.title)
+                            Text(mode.title(in: language))
                         }
                     }
                     .disabled(unavailable && mode != player.guestDJ)
@@ -563,15 +575,17 @@ struct QueueView: View {
                     AppGlyph(name: player.guestDJ.glyph)
                         .frame(width: 16, height: 16)
                         .foregroundStyle(colors.accent)
-                    Text("Queue Mix · \(player.guestDJ.title)")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(colors.text)
-                        .lineLimit(1)
-                    if prefs.offlineOnly && player.guestDJ.requiresNetwork {
-                        Text("Offline")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(colors.muted)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(language[.queueMixTitle] + " · " + player.guestDJ.title(in: language))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(colors.text)
+                        if offline {
+                            Text(language[.appOffline]).font(.caption.weight(.medium)).foregroundStyle(colors.muted)
+                        }
                     }
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 6)
                     AppGlyph(name: "chevron_down")
                         .frame(width: 14, height: 14)
                         .foregroundStyle(colors.accent)
@@ -580,8 +594,8 @@ struct QueueView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text("Queue Mix"))
-            .accessibilityValue(Text(player.guestDJ.title))
+            .accessibilityLabel(Text(language[.queueMixTitle]))
+            .accessibilityValue(Text(player.guestDJ.title(in: language) + (offline ? " · " + language[.appOffline] : "")))
             Spacer(minLength: 4)
             Button {
                 player.setGuestDJ(.off)
@@ -593,7 +607,7 @@ struct QueueView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(Text("Turn off Queue Mix"))
+            .accessibilityLabel(Text(language[.queueMixStop]))
         }
         .padding(.leading, 12)
         .padding(.trailing, 4)
@@ -604,31 +618,35 @@ struct QueueView: View {
         )
         #else
         HStack(spacing: 10) {
-            Label("Queue Mix · \(player.guestDJ.title)", systemImage: "music.note.list")
+            Label(language[.queueMixTitle] + " · " + player.guestDJ.title(in: language), systemImage: "music.note.list")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.tint)
                 .lineLimit(1)
             Spacer()
-            Button("Change") { showingGuestDJ = true }
+            Button(language[.queueMixChange]) { showingGuestDJ = true }
                 .font(.caption)
-                .confirmationDialog("Queue Mix", isPresented: $showingGuestDJ, titleVisibility: .visible) {
-                    ForEach(GuestDJMode.allCases) { mode in
-                        Button(mode == player.guestDJ ? "✓ \(mode.title)" : mode.title) {
+                .confirmationDialog(language[.queueMixTitle], isPresented: $showingGuestDJ, titleVisibility: .visible) {
+                    ForEach(player.availableGuestDJModes) { mode in
+                        Button((mode == player.guestDJ ? "✓ " : "") + mode.title(in: language)) {
                             player.setGuestDJ(mode)
                         }
                         .disabled(mode.requiresNetwork && prefs.offlineOnly && mode != player.guestDJ)
                     }
                     Button(language[.cancel], role: .cancel) {}
                 }
-            Button("Turn off") { player.setGuestDJ(.off) }
-                .font(.caption)
+            if player.guestDJ.isActive {
+                Button(language[.queueMixOff]) { player.setGuestDJ(.off) }
+                    .font(.caption)
+            }
         }
         .padding(.vertical, 4)
         #endif
     }
 
-    @ViewBuilder private var localQueue: some View {
+    @ViewBuilder private var queueControls: some View {
+        #if os(tvOS)
         if let status = player.queueRefill { QueueRefill(player: player, status: status) }
+        #endif
         if player.stationStatus != nil, player.queue.count > QueueSnapshot.stationLimit {
             Text(player.queue.count - player.index > QueueSnapshot.stationLimit
                  ? language[.queueLongStation]
@@ -646,7 +664,8 @@ struct QueueView: View {
                     }
                 }
             }
-            .tint(colors.accent).padding(.horizontal, 12).frame(minHeight: 48)
+            .accessibilityIdentifier("queue-autoplay")
+            .tint(colors.accent).padding(.horizontal, 12).padding(.vertical, 6).frame(minHeight: 48)
             .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
             #else
             Toggle(isOn: Binding(get: { prefs.autoplay }, set: player.setAutoplay)) {
@@ -661,22 +680,66 @@ struct QueueView: View {
                 Button(language[.retryAutoplay]) { [origin = player.queueID, token = player.occurrence] in
                     player.retryAutoplay(origin: origin, token: token)
                 }
+                #if os(iOS)
+                .listeningSecondary()
+                #endif
             }
-            if player.guestDJ.isActive {
-                guestDJBadge
+            if player.guestDJ.isActive || (television && !player.queue.isEmpty) {
+                guestDJBadge.task(id: prefs.offlineOnly) { await player.checkSoundMixes() }
             }
         }
+    }
+
+    #if os(iOS)
+    // Keep progress and retry at the same end of a long queue as Load more.
+    @ViewBuilder private var phoneQueueFooter: some View {
+        if !queueSelection.isSelecting && !editingRows && !prefs.offlineOnly {
+            if let status = player.queueRefill {
+                QueueRefill(player: player, status: status)
+                    .listeningSecondary().controlSize(.large).frame(minHeight: 44).padding(.vertical, 12)
+            } else if player.hasMoreSongs {
+                Button(language[.loadMoreSongs]) { [origin = player.queueID] in
+                    player.loadMoreSongs(origin: origin)
+                }.listeningSecondary().controlSize(.large).padding(.vertical, 12)
+            }
+        }
+    }
+
+    // Keep only the navigation row fixed. In landscape the notices, mix and
+    // autoplay settings can together exceed the height left above the dock.
+    private var phoneQueueControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            activeQueueSwitcher
+            queueControls
+            if !player.queue.isEmpty && player.partialQueue {
+                Text(player.queueCount.position(index: player.index, language: language))
+                    .font(.caption).foregroundStyle(colors.muted)
+            }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    #endif
+
+    @ViewBuilder private var localQueue: some View {
+        #if os(tvOS)
+        queueControls
+        #endif
         if player.queue.isEmpty {
+            #if os(iOS)
+            ScrollView {
+                VStack(spacing: 10) {
+                    phoneQueueControls
+                    Text(language[.emptyQueueHint]).foregroundStyle(.secondary)
+                    phoneQueueFooter
+                }
+            }
+            #else
             Text(language[.emptyQueueHint]).foregroundStyle(.secondary)
+            #endif
         } else {
             ScrollViewReader { proxy in
                 VStack {
+                    #if os(tvOS)
                     let position = player.queueCount.position(index: player.index, language: language)
-                    #if os(iOS)
-                    if player.partialQueue {
-                        Text(position).font(.caption).foregroundStyle(colors.muted)
-                    }
-                    #else
                     HStack {
                         Text(position).foregroundStyle(.tint)
                         Spacer()
@@ -687,6 +750,9 @@ struct QueueView: View {
                     #endif
                     ScrollView {
                         LazyVStack(spacing: television ? 24 : 0) {
+                            #if os(iOS)
+                            phoneQueueControls.padding(.bottom, 8)
+                            #endif
                             // Lazy rows can be evaluated after a queue replacement.
                             // Bind indexes to their own immutable snapshot and reject stale actions.
                             let songs = player.queue
@@ -700,16 +766,12 @@ struct QueueView: View {
                                 }
                             }
                             #if os(iOS)
-                            if !queueSelection.isSelecting && !editingRows && !prefs.offlineOnly &&
-                                player.hasMoreSongs && player.queueRefill == nil {
-                                Button(language[.loadMoreSongs]) { [origin = player.queueID] in
-                                    player.loadMoreSongs(origin: origin)
-                                }.listeningSecondary().controlSize(.large).padding(.vertical, 12)
-                            }
+                            phoneQueueFooter
                             #endif
                         }.padding(television ? 28 : 0)
                     }
                     #if os(iOS)
+                    .accessibilityIdentifier("queue-scroll")
                     .modifier(PhoneSelectionScope(session: session, player: player, layout: jamLibrary?.layout ?? HomeLayout(),
                                                  route: [player.queueRevision.uuidString], expired: expired,
                                                  add: savePlaylist, model: queueSelection))
@@ -735,8 +797,15 @@ struct QueueView: View {
                     }
                     .onChange(of: restored) { _ in jumpTo(player.index, proxy) }
                     .onAppear {
-                        if television && focusCurrentOnAppear { jumpTo(player.index, proxy) }
-                        else { proxy.scrollTo(player.index, anchor: television ? .center : .top) }
+                        #if os(iOS)
+                        // At the first song, leave the controls visible. Open a
+                        // longer queue around the playing song without following
+                        // subsequent playback changes while the user browses.
+                        if player.index > 0 { jumpTo(player.index, proxy) }
+                        #else
+                        if focusCurrentOnAppear { jumpTo(player.index, proxy) }
+                        else { proxy.scrollTo(player.index, anchor: .center) }
+                        #endif
                     }
                     #if os(tvOS)
                     .modifier(QueueEditMenu(player: player, editing: $editing, more: more) { jumpTo($0, proxy) })
@@ -816,18 +885,21 @@ struct QueueView: View {
         let spoken = QueueAccessibility(track, index: index, start: player.windowStart, language: language,
                                         marker: active ? .nowPlaying : nil)
         #if os(iOS)
+        let stacked = textSize.isAccessibilitySize
         HStack(spacing: 0) {
             Button { if player.queueRevision == revision { player.jump(to: index) } } label: {
                 HStack(spacing: 6) {
-                    Group {
+                    let marker = Group {
                         if active { AppGlyph(name: "audio_lines").frame(width: 19, height: 19).foregroundStyle(colors.accent) }
                         else { Text(String(player.windowStart + index + 1)).font(.subheadline.monospacedDigit()).foregroundStyle(colors.muted) }
-                    }.frame(minWidth: 40)
-                    QueueCover(track: track, session: session, player: player, side: editingRows ? 34 : 44)
+                    }
+                    if !stacked { marker.frame(minWidth: 40) }
+                    QueueCover(track: track, session: session, player: player, side: 44)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(track.title).font(.body.weight(.semibold)).foregroundStyle(colors.text)
-                        Text(track.artistName).font(.subheadline).foregroundStyle(colors.muted)
-                    }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        if stacked { marker }
+                        Text(track.title).font(.body.weight(.semibold)).foregroundStyle(colors.text).lineLimit(stacked ? 2 : 1)
+                        Text(track.artistName).font(.subheadline).foregroundStyle(colors.muted).lineLimit(1)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                 }.padding(.vertical, 8).frame(minHeight: 60).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -846,8 +918,7 @@ struct QueueView: View {
                     Image(systemName: "minus").foregroundStyle(.red).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(Text(language[.queueRemove] + " · " + track.title))
                     .accessibilityValue(Text(spoken.value))
-            }
-            if !queueSelection.isSelecting {
+            } else if !queueSelection.isSelecting {
                 if let target = player.editTarget(index, wholeQueue: wholeQueue) {
                     QueueRowActionMenu(
                         revision: revision,

@@ -244,7 +244,7 @@ struct SavedQueueList: View {
 
     #if os(iOS)
     private var activeBadge: some View {
-        Text("Active")
+        Text(language[.queueActiveBadge])
             .font(.caption2.weight(.bold))
             .foregroundStyle(colors.onAction)
             .padding(.horizontal, 8)
@@ -263,12 +263,12 @@ struct SavedQueueList: View {
                     .font(.subheadline)
                     .foregroundStyle(colors.muted)
             }
-            Text(active?.name ?? "Unsaved queue")
+            Text(active?.name ?? language[.queueNotSaved])
                 .font(.headline)
                 .foregroundStyle(colors.text)
                 .lineLimit(2)
             if named {
-                Text("Playback order stays synced with this saved queue")
+                Text(language[.queueKeepsOrder])
                     .font(.caption)
                     .foregroundStyle(colors.muted)
             } else if !player.queue.isEmpty && !offlineMode {
@@ -429,6 +429,54 @@ private struct QueueReview: View {
     let load: (QueueHit) -> Void
     @State private var selected: QueueHit?
 
+    @ViewBuilder private var menuButton: some View {
+        #if os(iOS)
+        PhoneAlbumButton(label: language[.queueMenu], icon: "ellipsis_vertical") { options = true }
+        #else
+        Button(language[.queueMenu]) { options = true }
+        #endif
+    }
+
+    #if os(iOS)
+    @Environment(\.listeningColors) private var colors
+
+    private func loadBookmark() {
+        let state = preview.state
+        load(QueueHit(state.index, state.tracks[state.index]))
+    }
+
+    private func phoneSummary(skipped: Int, time: String, proxy: ScrollViewProxy) -> some View {
+        let state = preview.state
+        let resume = language[.queueStartAt].replacingOccurrences(of: "{time}", with: time)
+        let paused = Button(language[.loadPaused], action: loadBookmark).listeningPrimary()
+        return VStack(alignment: .leading, spacing: 10) {
+            if skipped > 0 {
+                let notice = language[skipped == 1 ? .queueSkipOne : .queueSkipMany]
+                Text(notice.replacingOccurrences(of: "{n}", with: String(skipped)))
+                    .foregroundStyle(colors.accent).fixedSize(horizontal: false, vertical: true)
+            }
+            Text(resume + " · " + state.tracks[state.index].title)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(colors.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if state.index > 0 {
+                let jump = Button { proxy.scrollTo(state.index, anchor: .center) } label: {
+                    Label(language[.queueResume], systemImage: "bookmark.fill")
+                }
+                .listeningSecondary()
+                .accessibilityHint(Text(language[.queueJumpHint]))
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { paused; jump }.fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 8) { paused; jump }
+                }
+            } else {
+                paused
+            }
+            Text(language[.queuePickStart]).font(.caption).foregroundStyle(colors.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+    #endif
+
     var body: some View {
         let state = preview.state
         let tracks = state.tracks
@@ -437,13 +485,24 @@ private struct QueueReview: View {
         let time = String(seconds / 60) + ":" + String(format: "%02d", Int(seconds % 60))
         VStack(alignment: .leading, spacing: television ? 24 : 12) {
             HStack {
+                #if os(iOS)
+                PhoneAlbumButton(label: language[.back], icon: "chevron_left", raised: false, action: close)
+                Text(preview.row.name).font(.headline).foregroundStyle(colors.text).lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                #else
                 Button(language[.back], action: close)
                     .focused($focusBack)
                 Text(preview.row.name).font(.headline).foregroundStyle(.tint).lineLimit(1)
                 Spacer()
                 Button(language[.loadPaused]) { load(QueueHit(state.index, tracks[state.index])) }
-                Button(language[.queueMenu]) { options = true }
+                #endif
+                menuButton
                     .modalDialog(language.trackCount(tracks.count), isPresented: $options) {
+                        #if os(iOS)
+                        // Also available when the summary is far above the visible rows.
+                        Button(language[.loadPaused], action: loadBookmark)
+                        #endif
                         Button(language[.findInQueue]) { finding = true }
                         if player.current != nil && player.stationStatus == nil {
                             Button(language[.albumNext]) { enqueue(.next) }
@@ -454,15 +513,22 @@ private struct QueueReview: View {
                         Button(language[.cancel], role: .cancel) {}
                     }
             }.font(.caption)
+            #if os(tvOS)
             if skipped > 0 {
                 let notice = language[skipped == 1 ? .queueSkipOne : .queueSkipMany]
                 Text(notice.replacingOccurrences(of: "{n}", with: String(skipped))).foregroundStyle(.tint)
             }
             Text(language[.queueStartAt].replacingOccurrences(of: "{time}", with: time) + " · " + tracks[state.index].title).lineLimit(1)
             Text(language[.queuePickStart]).font(.caption).foregroundStyle(.secondary)
+            #endif
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: television ? 28 : 12) {
+                        #if os(iOS)
+                        // Start at the warning even when a large saved queue resumes
+                        // thousands of songs in. The bookmark jumps without loading.
+                        phoneSummary(skipped: skipped, time: time, proxy: proxy)
+                        #endif
                         ForEach(tracks.indices, id: \.self) { index in
                             let song = tracks[index]
                             Button { selected = QueueHit(index, song) } label: {
@@ -479,7 +545,11 @@ private struct QueueReview: View {
                         }
                     }.padding(television ? 32 : 4)
                 }
+                #if os(iOS)
+                .accessibilityIdentifier("queue-review-scroll")
+                #else
                 .onAppear { proxy.scrollTo(state.index, anchor: .top) }
+                #endif
             }
         }.padding(television ? 48 : 16)
         .adaptiveSheet(isPresented: $finding, onDismiss: {

@@ -10,16 +10,25 @@ struct AlbumMembership: View {
     let expired: () -> Void
     let changed: () -> Void
     var inMenu = false
+    var mine: Int? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.listeningColors) private var colors
 
     @State private var busy = false
     @State private var confirm = false
+    @State private var confirmWhole = false
     @State private var problem = false
+    @State private var undo: AlbumUndo?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if problem || place == nil {
+            if let undo {
+                Text("Removed from your library").foregroundStyle(colors.muted)
+                HStack {
+                    Button("Undo") { restore(undo) }.listeningSecondary()
+                    Button("Done") { finish() }.listeningSecondary()
+                }.disabled(busy)
+            } else if problem || place == nil {
                 Button("Check library status again") { problem = false; changed() }.listeningSecondary()
             } else if let place, place != .missing {
                 if place != .yours {
@@ -28,6 +37,19 @@ struct AlbumMembership: View {
                 }
                 if busy { Text("Updating library…").foregroundStyle(colors.muted) }
                 else if place == .yours {
+                    if let mine {
+                        let label = access.restricted ? "Ask to add whole album" : "Add whole album"
+                        Button { confirmWhole = true } label: {
+                            Label(label, systemImage: "plus")
+                                .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                            .alert(label + "?", isPresented: $confirmWhole) {
+                                Button("Cancel", role: .cancel) {}
+                                Button(label) { change(.yours, completingPart: mine) }
+                            } message: {
+                                Text("DroppedNeedle will include all songs and may request missing tracks using your request quota.")
+                            }
+                    }
                     removeButton
                         .alert("Remove \(pin.title)?", isPresented: $confirm) {
                             Button("Cancel", role: .cancel) {}
@@ -68,21 +90,98 @@ struct AlbumMembership: View {
         }
     }
 
-    private func change(_ before: AlbumPlace) {
+    private func finish() {
+        if inMenu { dismiss() }
+        changed()
+    }
+
+    private func restore(_ receipt: AlbumUndo) {
+        guard !busy else { return }
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            do { try await session.restoreAlbums(receipt); finish() }
+            catch DNError.signedOut { expired() }
+            catch { undo = nil; problem = true }
+        }
+    }
+
+    private func change(_ before: AlbumPlace, completingPart: Int? = nil) {
         guard !busy else { return }
         busy = true
         Task { @MainActor in
             defer { busy = false }
             do {
-                _ = try await session.changeAlbum(pin.key, before: before, access: access)
-                if inMenu { dismiss() }
-                changed()
+                undo = try await session.updateAlbum(pin.key, before: before, access: access, completingPart: completingPart).undo
+                if undo == nil { finish() }
             }
             catch DNError.signedOut { expired() }
             catch { problem = true }
         }
     }
 }
+
+#if os(iOS)
+struct SongMembership: View {
+    let session: DroppedNeedle.LibrarySession
+    let track: Track
+    let expired: () -> Void
+    let changed: () -> Void
+    @State private var place: AlbumPlace?
+    @State private var busy = false
+    @State private var confirm = false
+    @State private var problem = false
+
+    var body: some View {
+        if let access = session.libraryAccess, !session.offlineOnly, track.hasDownloadID {
+            VStack(alignment: .leading, spacing: 0) {
+                if problem {
+                    Button("Check library status again", action: changed).listeningSecondary()
+                } else if let place, place != .missing {
+                    let add = place == .server
+                    let label = add ? (access.restricted ? "Ask to add song" : "Add song to my library")
+                        : (place == .waiting ? "Cancel song request" : "Remove song from my library")
+                    Button { confirm = true } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: add ? "plus" : "minus").frame(width: 18, height: 18).accessibilityHidden(true)
+                            Text(busy ? "Updating library…" : label)
+                        }.frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(busy)
+                        .alert(label + "?", isPresented: $confirm) {
+                            Button("Cancel", role: .cancel) {}
+                            Button(label, role: add ? nil : .destructive) { change(place, access) }
+                        } message: {
+                            if place == .yours {
+                                Text(track.title + " • The album leaves your library if this is its last song." +
+                                     (access.restricted ? " Adding it again will need approval." : ""))
+                            } else {
+                                Text(track.title + (add ? " • Only this song will be added. Nothing downloads." : ""))
+                            }
+                        }
+                }
+            }.task(id: track.id) {
+                guard await session.supportsDN36() else { return }
+                do { place = try await session.trackPlace(track.id) }
+                catch DNError.signedOut { expired() }
+                catch { /* Unavailable for non-library sources. */ }
+            }
+        }
+    }
+
+    private func change(_ before: AlbumPlace, _ access: LibraryAccess) {
+        guard !busy else { return }
+        busy = true
+        Task { @MainActor in
+            defer { busy = false }
+            do {
+                _ = try await session.changeTrack(track.id, before: before, access: access)
+                changed()
+            } catch DNError.signedOut { expired() }
+              catch { problem = true }
+        }
+    }
+}
+#endif
 
 struct CopyActions: View {
     let session: DroppedNeedle.LibrarySession

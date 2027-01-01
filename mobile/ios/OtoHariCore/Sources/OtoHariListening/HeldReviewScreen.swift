@@ -18,6 +18,7 @@ struct HeldReviewScreen: View {
     let close: () -> Void
     @Environment(\.listeningColors) private var colors
 
+    @Environment(\.appLanguage) private var language
     @State private var review: HeldReview?
     @State private var current: HeldEntry?
     @State private var selected = Set<Int>()
@@ -26,6 +27,7 @@ struct HeldReviewScreen: View {
     @State private var checking = false
     @State private var matching = false
     @State private var revision = 0
+    @State private var loadingMore = false
     @State private var failed = false
     @State private var saving: Task<Void, Never>?
     @State private var receipt = ""
@@ -57,7 +59,7 @@ struct HeldReviewScreen: View {
                         #endif
                         Spacer()
                         if prompt == nil && !matching && !checking && !actions {
-                            PageAction(label: "Refresh", icon: "refresh_cw") { receipt = ""; revision += 1 }
+                            PageAction(label: "Refresh", icon: "refresh_cw") { receipt = ""; loadingMore = false; revision += 1 }
                         }
                     }
                     if let prompt { confirmation(prompt) }
@@ -73,7 +75,7 @@ struct HeldReviewScreen: View {
                             #endif
                         }
                         if failed { Text("Couldn’t load held files. Check your connection and DN version.") }
-                        else if let review {
+                        if let review {
                             if let entry = current {
                                 if checking {
                                     HeldEditionScreen(session: session, entry: entry, expired: expired) { plan, override in
@@ -108,7 +110,7 @@ struct HeldReviewScreen: View {
                                     }
                                 }
                             } else { groups(review) }
-                        } else { ProgressView() }
+                        } else if !failed { ProgressView() }
                     }
                 }
                 Spacer(minLength: 0)
@@ -117,15 +119,22 @@ struct HeldReviewScreen: View {
         }
         .onDisappear { saving?.cancel() }
         .task(id: revision) {
-            review = nil
-            actions = false
-            current = nil
+            let prior = loadingMore ? review : nil
+            if prior == nil {
+                review = nil
+                actions = false
+                current = nil
+            }
             failed = false
+            defer { if !Task.isCancelled { loadingMore = false } }
             do {
-                let response = try await session.heldReview(task: taskID)
+                let response: HeldReview
+                if let prior { response = try await session.moreHeld(prior) }
+                else { response = try await session.heldReview(task: taskID) }
                 try Task.checkCancellation()
                 review = response
-                if taskID != nil, response.entries.count == 1, let entry = response.entries.first { open(entry) }
+                if prior == nil, taskID != nil, !response.hasMore, response.entries.count == 1,
+                   let entry = response.entries.first { open(entry) }
             } catch DNError.signedOut { if !Task.isCancelled { expired() } }
             catch { if !Task.isCancelled { failed = true } }
         }
@@ -142,7 +151,7 @@ struct HeldReviewScreen: View {
         else if checking { checking = false }
         else if matching { matching = false }
         else if actions { actions = false }
-        else if current != nil && (taskID == nil || review?.entries.count != 1) { current = nil }
+        else if current != nil && (taskID == nil || review?.entries.count != 1 || review?.hasMore == true) { current = nil }
         else { close() }
     }
 
@@ -198,6 +207,7 @@ struct HeldReviewScreen: View {
             matching = false
             checking = false
             saving = nil
+            loadingMore = false
             revision += 1
         }
     }
@@ -206,7 +216,7 @@ struct HeldReviewScreen: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: television ? 28 : 10) {
                 Text(page.scope).font(.headline).foregroundStyle(.tint)
-                if page.entries.isEmpty { Text("No held files to review.").foregroundStyle(.secondary) }
+                if page.entries.isEmpty && !page.hasMore { Text("No held files to review.").foregroundStyle(.secondary) }
                 else {
                     Text("DN paused these imports. Check why each file was held before choosing what to do.")
                         .font(television ? .body : .subheadline)
@@ -227,7 +237,7 @@ struct HeldReviewScreen: View {
                 }
                 ForEach(page.entries) { row in
                     let count = row.files.count == 1 ? "1 file" : "\(row.files.count) files"
-                    let meta = [row.artist, row.source, count].filter { !$0.isEmpty }.joined(separator: " · ")
+                    let meta = [row.artist, row.source, row.ownerName, count].filter { !$0.isEmpty }.joined(separator: " · ")
                     #if os(iOS)
                     VStack(alignment: .leading, spacing: 8) {
                         Text(row.title).font(.headline).foregroundStyle(colors.text)
@@ -256,6 +266,16 @@ struct HeldReviewScreen: View {
                     Divider()
                     #endif
                 }
+                if page.hasMore {
+                    if loadingMore { ProgressView() }
+                    else {
+                        let count = page.total.map { $0 > page.entries.count ? " · \(page.entries.count) / \($0)" : "" } ?? ""
+                        Button(language[.loadMore] + count) { loadingMore = true; revision += 1 }
+                        #if os(iOS)
+                            .listeningSecondary()
+                        #endif
+                    }
+                }
             }.padding(television ? 28 : 4)
         }
     }
@@ -272,7 +292,7 @@ struct HeldReviewScreen: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: television ? 26 : 10) {
                 Text(entry.title).font(.title2.bold())
-                Text([entry.artist, entry.source, review?.scope ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                Text([entry.artist, entry.source, entry.ownerName, review?.scope ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(television ? .body : .subheadline).foregroundStyle(.secondary)
                 if entry.state != "held" { Text("DN is already handling these files.").foregroundStyle(.secondary) }
                 else {

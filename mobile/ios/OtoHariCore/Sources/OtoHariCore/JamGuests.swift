@@ -44,8 +44,13 @@ extension DroppedNeedle.LibrarySession {
         return JamDoor(qr: client.serverAddress + link.path, code: link.code, waiting: link.guestsWait)
     }
 
+    /// Deciding whether to show the shortcut must not request a guest code.
+    public func canManageJamGuests(_ page: JamPage) -> Bool {
+        page.session == sessionScope && page.jam?.host == true && !offlineOnly
+    }
+
     public func guestDoor(_ page: JamPage, change: DoorChange? = nil, expected: JamDoor? = nil) async throws -> JamDoor {
-        guard page.session == sessionScope, let jam = page.jam, jam.host, !offlineOnly else { throw JamError.changed }
+        guard canManageJamGuests(page), let jam = page.jam else { throw JamError.changed }
         let before = try await readDoor(jam.id)
         guard let change else { return before }
         // A code rotation may leave the Jam revision unchanged.

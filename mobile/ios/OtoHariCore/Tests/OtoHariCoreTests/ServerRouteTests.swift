@@ -143,6 +143,12 @@ final class ServerRouteTests: XCTestCase {
         ))
         let track = Track(id: "t1", title: "Track", artistName: "Artist", albumId: "a1", albumTitle: "Album")
 
+        // An unavailable name must never silently bypass the allowlist.
+        session.updateRouteNetwork(ServerRouteNetwork(transport: .wifi))
+        _ = try await session.serverVersion()
+        XCTAssertEqual(calls.map { $0.url?.host }, ["music.example"])
+        calls.removeAll()
+
         // Non-matching Wi-Fi SSID skips LAN probe and uses WAN directly.
         session.updateRouteNetwork(ServerRouteNetwork(transport: .wifi, ssid: "CafeWiFi"))
         _ = try await session.serverVersion()
@@ -194,6 +200,154 @@ final class ServerRouteTests: XCTestCase {
         XCTAssertEqual(session.routeState.activeRoute, .lan)
         XCTAssertFalse(session.routeState.fallbackActive)
         XCTAssertEqual(calls.last?.url?.host, "nas.local")
+    }
+
+    private func automaticSession(_ fetch: @escaping (URLRequest) async throws -> Reply) throws -> DroppedNeedle.LibrarySession {
+        let client = try DroppedNeedle(address: remote, clientID: "otohari", fetch: { call, _ in
+            try await fetch(call)
+        }, now: { 0 }, wait: { _ in })
+        let session = DroppedNeedle.LibrarySession(client: client, token: "fixture", device: "Phone")
+        try session.configureRoute(ServerRouteConfig(lanURL: lanHTTPS))
+        session.updateRouteNetwork(ServerRouteNetwork(transport: .ethernet))
+        return session
+    }
+
+    func testAmbiguousWritesAreNeverReplayed() async throws {
+        let body = #"{"folders":[{"id":"a","name":"A"},{"id":"b","name":"B"}],"placements":[]}"#
+        let changes: [PlaylistFolderChange?] = [
+            .create("C", parent: nil), .move("b", parent: "a"),
+            .file(Pin(.playlist, "p", "Songs"), into: "a"), .delete("b"),
+            nil // playback/stop
+        ]
+        for change in changes {
+            for status in [nil, 502, 503, 504] as [Int?] {
+                var writes = [String]()
+                let session = try automaticSession { call in
+                    if call.httpMethod == "HEAD" || call.httpMethod == "GET" {
+                        return Reply(status: 200, data: Data(body.utf8))
+                    }
+                    writes.append(call.url?.host ?? "")
+                    guard let status, call.url?.host != "music.example" else { throw URLError(.timedOut) }
+                    return Reply(status: status, data: Data())
+                }
+                let snapshot = try await session.playlistFolders()
+                let before = try XCTUnwrap(snapshot)
+                do {
+                    if let change {
+                        _ = try await session.changePlaylistFolders(before, change)
+                    } else {
+                        try await session.report("stop", payload: Data("{}".utf8))
+                    }
+                    XCTFail("Expected the ambiguous error to reach the caller")
+                } catch DNError.invalidResponse {
+                    XCTAssertNotNil(status)
+                } catch let error as URLError {
+                    XCTAssertNil(status)
+                    XCTAssertEqual(error.code, .timedOut)
+                }
+                XCTAssertEqual(writes, ["nas.local"])
+                XCTAssertTrue(session.routeState.fallbackActive)
+            }
+        }
+    }
+
+    func testReadHasOnlyOneFallbackAndNeverRetriesCancellation() async throws {
+        for cancel in [false, true] {
+            var hosts = [String]()
+            let session = try automaticSession { call in
+                if call.httpMethod == "HEAD" { return Reply(status: 200, data: Data()) }
+                hosts.append(call.url?.host ?? "")
+                if cancel { throw CancellationError() }
+                if call.url?.host == "nas.local" { return Reply(status: 504, data: Data()) }
+                throw URLError(.timedOut)
+            }
+            do {
+                _ = try await session.serverVersion()
+                XCTFail("Expected the final transport error")
+            } catch is CancellationError {
+                XCTAssertTrue(cancel)
+            } catch let error as URLError {
+                XCTAssertFalse(cancel)
+                XCTAssertEqual(error.code, .timedOut)
+            }
+            XCTAssertEqual(hosts, cancel ? ["nas.local"] : ["nas.local", "music.example"])
+        }
+    }
+
+    func testWriteCanFailOverWhenConnectionWasNeverEstablished() async throws {
+        var hosts = [String]()
+        let session = try automaticSession { call in
+            if call.httpMethod == "HEAD" { return Reply(status: 200, data: Data()) }
+            hosts.append(call.url?.host ?? "")
+            if call.url?.host == "nas.local" { throw URLError(.cannotConnectToHost) }
+            return Reply(status: 204, data: Data())
+        }
+        try await session.revoke()
+        XCTAssertEqual(hosts, ["nas.local", "music.example"])
+    }
+
+    func testOldConnectionTestCannotSetHealthForReplacementLAN() async throws {
+        for status in [200, 405, 503] {
+            weak var router: ServerRouteController?
+            var hosts = [String]()
+            let session = try automaticSession { call in
+                hosts.append(call.url?.host ?? "")
+                try router?.configure(ServerRouteConfig(lanURL: "https://replacement.local/dn"))
+                return Reply(status: status, data: Data())
+            }
+            router = session.routeController
+            let result = await session.testRouteConnection()
+            XCTAssertFalse(result.reachable)
+            XCTAssertEqual(hosts, ["nas.local"])
+            XCTAssertNil(session.routeState.lanReachable)
+            XCTAssertEqual(session.routeState.activeRoute, .wan)
+        }
+    }
+
+    func testOfflineSwitchStopsExplicitConnectionTestWithoutWanFallback() async throws {
+        weak var policy: DroppedNeedle.NetworkPolicy?
+        var hosts = [String]()
+        let session = try automaticSession { call in
+            hosts.append(call.url?.host ?? "")
+            policy?.offlineOnly = true
+            XCTAssertTrue(Task.isCancelled)
+            return Reply(status: 405, data: Data())
+        }
+        policy = session.policy
+        let probe = await session.testRouteConnection()
+        XCTAssertFalse(probe.reachable)
+        XCTAssertEqual(hosts, ["nas.local"])
+        XCTAssertNil(session.routeState.lanReachable)
+    }
+
+    func testOfflineDuringProbeBlocksGetAndFallbackUntilReconnected() async throws {
+        weak var policy: DroppedNeedle.NetworkPolicy?
+        var methods = [String]()
+        let session = try automaticSession { call in
+            methods.append(call.httpMethod ?? "")
+            if methods.count == 1 {
+                policy?.offlineOnly = true
+                return Reply(status: 405, data: Data())
+            }
+            return Reply(status: 200, data: Data(#"{"version":"3.6.0"}"#.utf8))
+        }
+        policy = session.policy
+        do {
+            _ = try await session.serverVersion()
+            XCTFail("Offline mode must stop the initial request")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .notConnectedToInternet)
+        }
+        session.updateRouteNetwork(ServerRouteNetwork(transport: .cellular))
+        session.updateRouteNetwork(ServerRouteNetwork(transport: .wifi))
+        let probe = await session.testRouteConnection()
+        XCTAssertFalse(probe.reachable)
+        XCTAssertEqual(methods, ["HEAD"])
+        XCTAssertNil(session.routeState.lanReachable)
+        session.policy.offlineOnly = false
+        _ = try await session.serverVersion()
+        XCTAssertEqual(methods, ["HEAD", "HEAD", "GET"])
+        XCTAssertEqual(session.routeState.activeRoute, .lan)
     }
 
     func testPerRouteProxyHeadersAndModeOverrides() async throws {

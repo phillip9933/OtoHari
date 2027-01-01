@@ -27,7 +27,7 @@ struct LibraryRowPreference: PreferenceKey {
     }
 }
 
-private extension View {
+extension View {
     func libraryRow(_ shelf: String, key: String, index: Int) -> some View {
         background {
             GeometryReader { geometry in
@@ -98,6 +98,8 @@ private struct PageTile<Actions: View>: View {
     var artist: Pin?
     var cacheOnly: SavedMusic?
     var collection: Pick?
+    var album: Pick?
+    var downloads: SavedMusic?
     var genre = false
     var active = false
     let open: () -> Void
@@ -110,6 +112,23 @@ private struct PageTile<Actions: View>: View {
                             cacheOnly: cacheOnly, pin: collection.pin)
         } else {
             AlbumThumbnail(session: session, id: artwork, side: side, artist: artist, cacheOnly: cacheOnly, group: group)
+                .overlay(alignment: .bottomTrailing) {
+                    if cacheOnly != nil, let album, !album.tracks.isEmpty {
+                        // The saved shelf contains only completed files.
+                        DownloadRingBadge(status: .downloaded, size: 18).padding(2)
+                    } else if let album, let downloads {
+                        StoreDownloadRingOverlay(store: downloads, pin: album.pin, tracks: album.tracks, size: 18)
+                            .padding(2)
+                    }
+                }
+                .overlay(alignment: .topLeading) {
+                    if display.grid, let album {
+                        ViewThatFits(in: .horizontal) {
+                            CodecBadgePill(tracks: album.tracks, store: downloads, pin: album.pin)
+                            Color.clear.frame(width: 0, height: 0)
+                        }.padding(4)
+                    }
+                }
         }
     }
 
@@ -153,6 +172,9 @@ private struct PageTile<Actions: View>: View {
                             cover(compact ? 38 : 50)
                         }
                         labels
+                        if let album {
+                            CodecBadgePill(tracks: album.tracks, store: downloads, pin: album.pin)
+                        }
                         if genre && !subtitle.isEmpty {
                             Text(subtitle).font(.subheadline).foregroundStyle(colors.muted).lineLimit(1)
                         }
@@ -171,12 +193,12 @@ struct PhoneLibraryPicks: View {
     @ObservedObject var model: HomeModel
     let display: ShelfDisplay
     let picks: [Pick]
-    let remember: Bool
+    let downloads: SavedMusic?
     let open: (Int) -> Void
 
     @ViewBuilder private func options(_ pick: Pick) -> some View {
         if model.canPin {
-            let candidate = remember ? pick.pin.remembering(pick.tracks) : pick.pin
+            let candidate = downloads != nil ? pick.pin.remembering(pick.tracks) : pick.pin
             Button(language[model.layout.contains(candidate) ? .unpinShort : .pinShort]) { model.toggle(candidate) }
         }
     }
@@ -187,7 +209,8 @@ struct PhoneLibraryPicks: View {
                 let pick = picks[index]
                 let pin = pick.pin
                 PageTile(session: session, display: display, title: pin.title, subtitle: pick.subtitle,
-                         artwork: pin.key, group: pin.artworkGroup, artist: pin.kind == .artist ? pin : nil, genre: pin.kind == .genre,
+                         artwork: pin.key, group: pin.artworkGroup, artist: pin.kind == .artist ? pin : nil,
+                         album: pin.kind == .album ? pick : nil, downloads: downloads, genre: pin.kind == .genre,
                          open: { open(index) }) {
                     if model.canPin && !(display.grid && pin.kind == .album) {
                         Menu { options(pick) } label: {
@@ -218,7 +241,8 @@ struct PhoneSavedPage: View {
                 let pick = picks[index]
                 PageTile(session: session, display: display, title: pick.pin.title, subtitle: "\(pick.tracks.count) saved",
                          artwork: pick.tracks.first?.albumId ?? "", artist: pick.savedArtist, cacheOnly: store,
-                         collection: pick.pin.isCollection ? pick : nil, genre: pick.pin.kind == .genre,
+                         collection: pick.pin.isCollection ? pick : nil,
+                         album: pick.pin.kind == .album ? pick : nil, downloads: store, genre: pick.pin.kind == .genre,
                          open: { open(index) }) { EmptyView() }
                     .selectCollection(picks, at: index, local: true)
                     .id(index)

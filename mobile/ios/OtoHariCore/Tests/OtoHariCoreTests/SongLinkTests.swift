@@ -12,6 +12,15 @@ private let emptyPlaylist = #"{"id":"p","name":"Mix","is_owner":true,"can_edit":
 private let missingEntry = #"{"id":"p","name":"Mix","is_owner":true,"can_edit":true,"is_redacted":false,"kind":"own","updated_at":99,"track_count":1,"tracks":[{"id":"r","position":0,"track_name":"Missing","artist_name":"Band","album_name":"Disc","source_type":"","recording_mbid":"12345678-1234-4234-8234-123456789012"}]}"#
 
 final class SongLinkClientTests: ClientFixture {
+    func testShortSpotifyCodeGoesToDNWithoutTracking() {
+        let link = "https://spotify.link/hRkBrwub9xb"
+        XCTAssertEqual(SongLink.extract("Track " + link + "?si=private#ref"), link)
+        for bad in [link + "/other", link + "%2F", "https://spotify.link.evil/abc",
+                    "https://spotify.link/../abc", "https://spotify.link/" + String(repeating: "x", count: 41)] {
+            XCTAssertNil(SongLink.extract(bad))
+        }
+    }
+
     func testOnlyExactNewDailyMixRecordingsCanBeRequestedByTheOriginalSession() async throws {
         let daily = """
         {"sections":[{"key":"daily_mixes","content":{"shape":"mixes","mixes":[{"name":"Morning","id":"slot","tracks":[

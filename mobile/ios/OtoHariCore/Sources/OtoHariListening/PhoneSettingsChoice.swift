@@ -36,6 +36,7 @@ private struct StableChoiceMenu<Value: Hashable>: View, Equatable {
     let radius: CGFloat
     let filled: Bool
     let colors: ListeningColors
+    let editorGrid: PlayerGrid?
     let select: (Value) -> Void
 
     static func == (lhs: Self, rhs: Self) -> Bool {
@@ -45,7 +46,8 @@ private struct StableChoiceMenu<Value: Hashable>: View, Equatable {
         lhs.selectedTitle == rhs.selectedTitle &&
         lhs.radius == rhs.radius &&
         lhs.filled == rhs.filled &&
-        lhs.colors == rhs.colors
+        lhs.colors == rhs.colors &&
+        lhs.editorGrid == rhs.editorGrid
     }
 
     var body: some View {
@@ -72,9 +74,10 @@ private struct StableChoiceMenu<Value: Hashable>: View, Equatable {
                 }
                 Text(selectedTitle).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
-                AppGlyph(name: "chevron_down").frame(width: 18, height: 18).foregroundStyle(colors.accent)
+                Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
+                    .foregroundStyle(colors.accent).accessibilityHidden(true)
             }.padding(.horizontal, 12).frame(minHeight: 49)
-                .foregroundStyle(colors.text).phoneSurface(colors.phoneRaised, in: shape, role: .control, visible: filled)
+                .foregroundStyle(colors.text).phoneSurface(colors.phoneRaised, in: shape, role: .toolbar, visible: filled)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(Text(label)).accessibilityValue(Text(selectedTitle))
     }
@@ -91,6 +94,9 @@ struct PhoneSettingsChoice<Value: Hashable>: View {
     var radius: CGFloat = 12
     var filled = true
     var palette: ((Value) -> OtoHariCore.Palette)? = nil
+    // A value-based editor binding captures the entire draft. Refresh the
+    // action after a sibling changes it, while still ignoring playback ticks.
+    var editorGrid: PlayerGrid? = nil
 
     var body: some View {
         StableChoiceMenu(
@@ -101,6 +107,7 @@ struct PhoneSettingsChoice<Value: Hashable>: View {
             radius: radius,
             filled: filled,
             colors: colors,
+            editorGrid: editorGrid,
             select: { selection = $0 }
         ).equatable()
     }

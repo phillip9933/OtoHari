@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 @testable import OtoHariCore
 
 final class PlayerSkinTests: XCTestCase {
@@ -29,6 +32,26 @@ final class PlayerSkinTests: XCTestCase {
                 XCTAssertEqual(json["backdropBlur"] as? Int, 35)
                 XCTAssertEqual(PlayerGrid.decode(raw), grid)
                 XCTAssertEqual(DeviceLayout.read(try DeviceLayout.encode(grid)), grid)
+                XCTAssertEqual(PlayerLayoutCode.read(try XCTUnwrap(PlayerLayoutCode.encode(grid))), grid)
+            }
+        }
+    }
+
+    func testPictureDiscRetainsItsCropWhenChangingCoverageAndSharing() throws {
+        for wide in [false, true] {
+            var grid = PlayerGrid.template(.studio, wide: wide)
+            grid.playerSkin?.zoom = 155
+            grid.playerSkin?.cropX = 0
+            grid.playerSkin?.cropY = 100
+            let aperture = try XCTUnwrap(grid.playerSkin).coverWindow()
+            for full in [true, false] {
+                var tile = try XCTUnwrap(grid.item(.artwork))
+                tile.artwork.recordCoverage = full ? "full" : "label"
+                grid = try XCTUnwrap(grid.putting(tile))
+                let restored = try XCTUnwrap(PlayerGrid.decode(try grid.encode()))
+                XCTAssertEqual(restored.item(.artwork)?.artwork.fullRecord, full)
+                XCTAssertEqual(restored.playerSkin?.media, .realistic)
+                XCTAssertEqual(restored.playerSkin?.coverWindow(), aperture)
                 XCTAssertEqual(PlayerLayoutCode.read(try XCTUnwrap(PlayerLayoutCode.encode(grid))), grid)
             }
         }

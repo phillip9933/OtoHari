@@ -894,6 +894,7 @@ struct PhoneArtistOverview<Shuffle: View>: View {
                         .accessibilityAddTraits(.isHeader)
                     if let albums, albums.picks.count > 12 || albums.next != nil {
                         Button(language[.savedSeeAll]) { change(.albums, .all) }
+                            .accessibilityIdentifier("artist-library-all")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(colors.accent)
                             .frame(minHeight: 44)

@@ -363,10 +363,10 @@ struct JamPanel: View {
             VStack(spacing: 0) {
                 let ready = player.accountSnapshot() != nil
                 DirectoryLink(label: "Now Playing queue", icon: "audio_lines", category: true,
-                              subtitle: ready ? "From the current song and position" : "Needs 1–500 library songs outside radio") {
+                              subtitle: ready ? "From the current song and position" : language[player.unavailableJamQueueHint]) {
                     guard let state = player.accountSnapshot(),
                           let source = JamStart(name: player.queueName?.name ?? "Now Playing queue", queue: state) else {
-                        message = "Choose a fully loaded queue of 1–500 library songs outside radio."
+                        message = language[song == nil ? player.unavailableJamQueueHint : .jamQueueUnavailable]
                         return
                     }
                     message = ""
@@ -394,7 +394,7 @@ struct JamPanel: View {
         Button("Review Jam") {
             guard let state = song.map({ QueueSnapshot(tracks: [$0], index: 0, offsetMs: 0, repeatMode: 0, next: nil) }) ?? player.accountSnapshot(),
                   let source = JamStart(name: song == nil ? "Now Playing queue" : "Selected song", queue: state) else {
-                message = "Choose a fully loaded queue of 1–500 library songs outside radio."
+                message = language[song == nil ? player.unavailableJamQueueHint : .jamQueueUnavailable]
                 return
             }
             prepare(source, current: song == nil)
@@ -402,7 +402,7 @@ struct JamPanel: View {
         #else
         Button("Start a Jam") {
             guard let source = song.map({ QueueSnapshot(tracks: [$0], index: 0, offsetMs: 0, repeatMode: 0, next: nil) }) ?? player.accountSnapshot() else {
-                message = "Choose a fully loaded queue of 1–500 library songs outside radio."
+                message = language[song == nil ? player.unavailableJamQueueHint : .jamQueueUnavailable]
                 return
             }
             review = Review(title: "Start a Jam?", detail: "Share from “" + source.tracks[source.index].title +

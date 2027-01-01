@@ -11,6 +11,7 @@ struct CollectionCover: View {
     var cacheOnly: SavedMusic? = nil
 
     var pin: Pin? = nil
+    var memoryOnly = false
     #if os(iOS)
     var landscape = false
     #endif
@@ -31,6 +32,7 @@ struct CollectionCover: View {
                 } else if loaded != request { Color.clear.frame(width: side, height: side) }
                 else { automatic }
             }.task(id: request) {
+                guard !memoryOnly else { return }
                 if let hit = scope.thumbnails?.cached(request) {
                     image = UIImage(cgImage: hit)
                     loaded = request
@@ -93,7 +95,7 @@ struct CollectionCover: View {
                         ForEach(0..<count, id: \.self) { column in
                             let part = parts[row * 2 + column]
                             let album = cacheOnly != nil && part.hasPrefix("album:") ? String(part.dropFirst(6)) : ""
-                            AlbumThumbnail(session: session, id: album, side: max(width, height), tile: part, cacheOnly: cacheOnly)
+                            AlbumThumbnail(session: session, id: album, side: max(width, height), tile: part, cacheOnly: cacheOnly, memoryOnly: memoryOnly)
                                 .frame(width: width, height: height).clipped()
                         }
                     }

@@ -3,6 +3,14 @@ import OtoHariPlayback
 @testable import OtoHariCore
 
 final class JamTests: ClientFixture {
+    func testExplainsRejectedQueueWithoutEnablingSharing() {
+        XCTAssertEqual(jamQueueHint(songs: 0, radio: true, partial: true), .jamQueueRadio)
+        XCTAssertEqual(jamQueueHint(songs: 501, radio: false, partial: true), .jamQueueLarge)
+        XCTAssertEqual(jamQueueHint(songs: 10, radio: false, partial: true), .jamQueuePartial)
+        XCTAssertEqual(jamQueueHint(songs: 0, radio: false, partial: false), .jamQueueEmpty)
+        XCTAssertEqual(jamQueueHint(songs: 500, radio: false, partial: false), .jamQueueUnavailable)
+    }
+
     private let me = #"{"id":"self"}"#
     private let invite = #"{"jam":null,"invites":[{"jam_id":"r1","host_name":"DJ","name":"Night"}]}"#
     private let song = #"{"id":"a","title":"Sound","album_id":"b","artist_name":"Band","album_title":"Set"}"#
@@ -34,6 +42,8 @@ final class JamTests: ClientFixture {
         let session = DroppedNeedle.LibrarySession(client: client, token: "beta", device: "TV")
         let initial = try await session.jams()
         let page = try XCTUnwrap(initial)
+        XCTAssertTrue(session.canManageJamGuests(page))
+        XCTAssertFalse(calls.contains { $0.url?.path.hasSuffix("/jam/guests") == true })
         let closed = try await session.guestDoor(page)
         XCTAssertNil(closed.code)
         XCTAssertTrue(calls.allSatisfy { $0.httpMethod == "GET" })
@@ -62,6 +72,8 @@ final class JamTests: ClientFixture {
         XCTAssertTrue(calls.allSatisfy { $0.httpMethod == "GET" })
         let other = DroppedNeedle.LibrarySession(client: client, token: "beta", device: "Phone")
         let member = try await other.jams()
+        XCTAssertFalse(other.canManageJamGuests(try XCTUnwrap(member)))
+        XCTAssertFalse(other.canManageJamGuests(page))
         do { _ = try await other.guestDoor(XCTUnwrap(member)); XCTFail() } catch JamError.changed {}
         do { _ = try await other.guestDoor(page); XCTFail() } catch JamError.changed {}
         XCTAssertEqual(calls.count, 8)

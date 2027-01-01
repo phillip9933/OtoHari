@@ -105,7 +105,9 @@ public extension PlaylistDocument {
     }
 }
 
-public struct PlaylistChanged: Error {}
+public struct PlaylistChanged: Error {
+    public init() {}
+}
 public enum PlaylistChange: Sendable {
     case addRecording(CatalogRecording)
     case removeRows([String])

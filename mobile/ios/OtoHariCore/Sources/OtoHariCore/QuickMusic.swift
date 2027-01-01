@@ -1105,7 +1105,7 @@ public struct QuickMusic: Sendable {
             rows = [QuickRow("Start mix", seed.title + " · " + seed.artistName, selection: start)] + songs(batch, station: station, start: 1)
         case .matches(let seed):
             guard !session.offlineOnly else { return QuickRead() }
-            let matches = try await session.soundMatches(seed.id)
+            let matches = try await session.soundMatches(seed.id, place: seed.membership)
             let tracks = matches.map(\.track)
             rows = matches.enumerated().map { index, match in
                 let parts = [match.track.artistName, match.closeness(in: language)] + match.tags.prefix(2)

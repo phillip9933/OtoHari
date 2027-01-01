@@ -4,7 +4,8 @@ import Foundation
 /// buffers must not be interpreted as a quiet edge.
 struct EdgeSamples {
     private var sums, peaks: [Double]
-    private var counts: [Int]
+    private var counts, tickCount: [Int]
+    private var ticks: [Double]
     private var hz = 0.0
     private var width = 0
     private var previousOffset: Double?
@@ -14,6 +15,8 @@ struct EdgeSamples {
         sums = Array(repeating: 0, count: bins)
         peaks = sums
         counts = Array(repeating: 0, count: bins)
+        ticks = Array(repeating: 0, count: bins * 10)
+        tickCount = Array(repeating: 0, count: bins * 10)
     }
 
     mutating func add(_ pcm: [Int16], rate: Double, channels: Int, offset: Double) -> Bool {
@@ -31,15 +34,18 @@ struct EdgeSamples {
             if let previousOffset, offset <= previousOffset { repeatedBuffer = true }
             previousOffset = offset
         }
-        func position(_ frame: Int) -> Double { (offset + Double(frame) / rate) * 10 }
+        // Keep the original 100 ms cut points even when a decoder timestamp
+        // lies within a rounding error of the boundary.
+        func position(_ frame: Int) -> Double { (offset + Double(frame) / rate) * 10 * 10 }
         var frame = 0
         while frame < frames {
             let relative = position(frame)
-            guard relative < Double(counts.count) else { break }
-            let bin = relative < 0 ? -1 : Int(relative)
-            // Locate the first frame of the next 100 ms bin with the same
+            guard relative < Double(ticks.count) else { break }
+            let tick = relative < 0 ? -1 : Int(relative)
+            let bin = tick < 0 ? -1 : tick / 10
+            // Locate the first frame of the next 10 ms bin with the same
             // timestamp calculation as the decoder, including negative pre-roll.
-            let boundary = Double(bin + 1)
+            let boundary = Double(tick + 1)
             var end = frames
             if position(frames - 1) >= boundary {
                 var low = frame + 1
@@ -58,7 +64,10 @@ struct EdgeSamples {
                     energy &+= Int64(sample &* sample)
                     peak = max(peak, abs(sample))
                 }
-                sums[bin] += Double(energy) / (32768.0 * 32768.0)
+                let normalized = Double(energy) / (32768.0 * 32768.0)
+                sums[bin] += normalized
+                ticks[tick] += normalized
+                tickCount[tick] += (end - frame) * channels
                 peaks[bin] = max(peaks[bin], Double(peak) / 32768.0)
                 counts[bin] += (end - frame) * channels
             }
@@ -91,7 +100,8 @@ struct EdgeSamples {
                 levels.append(sqrt(sums[index] / count))
             }
         }
+        let pulse = ticks.indices.map { sqrt(ticks[$0] / Double(max(1, tickCount[$0]))) }
         return SmartFade.Edge(levels: tail ? Array(levels.reversed()) : levels,
-                              peaks: tail ? Array(peaks.reversed()) : peaks, duration: duration)
+                              peaks: tail ? Array(peaks.reversed()) : peaks, duration: duration, pulse: pulse)
     }
 }

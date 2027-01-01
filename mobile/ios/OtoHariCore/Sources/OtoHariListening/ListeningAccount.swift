@@ -26,12 +26,18 @@ final class ListeningRuntime: ObservableObject {
             #if os(iOS)
             guard UIApplication.shared.isProtectedDataAvailable else { throw JournalError.unavailable }
             #endif
-            if let session = try DeviceVault.load(clientID: clientID) {
+            let restored = try DeviceVault.load(clientID: clientID)
+            #if os(iOS)
+            InterfaceAppearance.preparePhoneDefaults(in: .standard, restoredAccount: restored != nil,
+                                                     systemGlass: PhoneChrome.supportsGlass)
+            #endif
+            if let session = restored {
                 account = ListeningAccount(session, remembered: true)
             } else {
                 #if os(iOS)
                 PlaylistActions.shared.clear()
                 WidgetActions.shared.clear()
+                PhoneRequestAlerts.shared.stop()
                 #endif
             }
             locked = false
@@ -55,6 +61,7 @@ final class ListeningRuntime: ObservableObject {
         }
         #if os(iOS)
         WidgetActions.shared.clear()
+        PhoneRequestAlerts.shared.stop()
         #endif
         account = ListeningAccount(session, remembered: true)
     }
@@ -76,6 +83,7 @@ final class ListeningRuntime: ObservableObject {
         #if os(iOS)
         PlaylistActions.shared.clear()
         WidgetActions.shared.clear()
+        PhoneRequestAlerts.shared.stop()
         if WidgetActions.shared.sink != nil { SharedSongInbox.discardPending() }
         #endif
         account = nil
@@ -137,6 +145,12 @@ final class ListeningAccount: Identifiable {
             if let owner = model.storageKey {
                 saved = SavedQueues(owner: owner)
                 player.preferences.connect(owner)
+                #if os(iOS) && canImport(WatchConnectivity)
+                PhoneWatchSessionBridge.shared.attachLibrary(player, session: session) { [weak self] in
+                    guard let self, !self.closed, self.model.storageKey == owner else { return nil }
+                    return self.model.layout
+                }
+                #endif
                 #if os(tvOS)
                 let playerName = "Apple TV"
                 #else
@@ -166,6 +180,9 @@ final class ListeningAccount: Identifiable {
 
     func close() {
         closed = true
+        #if os(iOS) && canImport(WatchConnectivity)
+        PhoneWatchSessionBridge.shared.detachLibrary(player)
+        #endif
         albumTurn.cancel()
         connection?.cancel()
         connection = nil

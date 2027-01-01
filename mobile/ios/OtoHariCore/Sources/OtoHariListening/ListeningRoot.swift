@@ -37,6 +37,9 @@ private struct LibraryHost: View {
             #if os(iOS)
             .onAppear { PhoneLauncher.shared.sync(prefs.theme.phonePalette(dark: scheme == .dark)) }
             .onChange(of: prefs.theme.phonePalette(dark: scheme == .dark)) { PhoneLauncher.shared.sync($0) }
+            .task(id: phase == .active && !prefs.offlineOnly) {
+                if phase == .active && !prefs.offlineOnly { await PhoneRequestAlerts.shared.foreground(account) }
+            }
             .onChange(of: phase) { if $0 == .active { PhoneLauncher.shared.update() } }
             #endif
     }
@@ -54,6 +57,9 @@ public struct ListeningRoot: View {
     @ObservedObject private var runtime = ListeningRuntime.shared
 
     @AppStorage("interface.language") private var overrideCode = ""
+    #if os(iOS)
+    @AppStorage(NeedleStyleSetting.preference) private var needleStyle = false
+    #endif
     @Environment(\.locale) private var locale
     @State private var theme = DeviceTheme.preset(.dark)
     @Environment(\.colorScheme) private var scheme
@@ -107,6 +113,7 @@ public struct ListeningRoot: View {
         .foregroundStyle(colors.text, colors.muted)
         .tint(colors.accent)
         .toggleStyle(PhoneSwitchStyle())
+        .environment(\.needleStyle, needleStyle)
         .layoutColors(fill: colors.action, ink: colors.onAction, raised: colors.phoneRaised, text: colors.text,
                       muted: colors.muted, edge: colors.controlEdge, actionEdge: colors.actionEdge, focus: colors.focus)
         #endif

@@ -7,6 +7,10 @@ import OtoHariPlayback
 struct ListeningColors: Equatable {
     let canvas, surface, text, muted, accent, raised, onAccent, line, action, onAction: Color
     let dark: Bool
+    #if os(iOS)
+    private let paperPalette: OtoHariCore.Palette
+    var printedPaper: Color { Self.rgb(paperPalette.printedPaper) }
+    #endif
     let heading, edge: Color
     let focus, actionEdge, controlEdge: Color?
     private let statuses: [StatusTone: StatusColors]
@@ -22,6 +26,9 @@ struct ListeningColors: Equatable {
     }
     init(_ palette: OtoHariCore.Palette) {
         let rgb = Self.rgb
+        #if os(iOS)
+        paperPalette = palette
+        #endif
         canvas = rgb(palette.canvas)
         surface = rgb(palette.surface)
         text = rgb(palette.text)
@@ -179,6 +186,7 @@ struct ThemeSettings: View {
                 #if os(iOS)
                 themeLibrary
                 if !community {
+                    NeedleStyleSetting()
                     PhoneAppIconSettings()
                     artworkMenu
                     Toggle(language[.followAccountTheme], isOn: Binding(get: { prefs.followsTheme }, set: {

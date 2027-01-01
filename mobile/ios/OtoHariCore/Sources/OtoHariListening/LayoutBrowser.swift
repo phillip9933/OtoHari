@@ -12,11 +12,36 @@ import OtoHariHome
     let current: PlayerGrid
     let transfer: () -> Void
     let close: () -> Void
+    var first = false
+    var recovered = false
+    var use: (PlayerGrid) -> Void = { _ in }
     let apply: (PlayerGrid) -> Void
+    @State private var finishOnly = false
+    @State private var remix: PlayerGrid?
+    @State private var remixExpanded = false
+
+    private func previewGrid(_ item: LayoutChoice) -> PlayerGrid {
+        finishOnly && item.grid.hasFinish ? current.applyingFinish(item.grid) : (remix ?? item.grid)
+    }
+
+    private func select(_ item: LayoutChoice, keepingFinishOnly: Bool = false) {
+        message = ""
+        remix = nil
+        remixExpanded = false
+        finishOnly = keepingFinishOnly && item.grid.hasFinish
+        preview = item
+    }
+    private var direct: Bool { first && !recovered }
+    private var shown: [LayoutChoice] {
+        (community ? gallery.items : local).filter { category == nil || $0.category == category }
+    }
     @State private var local = [LayoutChoice]()
     @State private var category: LayoutCategory?
     @State private var preview: LayoutChoice?
     @State private var returning: String?
+    #if os(iOS)
+    @Environment(\.dynamicTypeSize) private var textSize
+    #endif
     #if os(tvOS)
     private enum Target: Hashable { case device, apply, card(String) }
     @FocusState private var focus: Target?
@@ -77,7 +102,7 @@ import OtoHariHome
     }
 
     private func saveCopy() {
-        if let item = LayoutChoice.saved(name, target: profile, grid: preview?.grid ?? current), prefs.saveCopy(item) {
+        if let item = LayoutChoice.saved(name, target: profile, grid: preview.map(previewGrid) ?? current), prefs.saveCopy(item) {
             reload()
             category = nil
             message = "Saved " + item.name + " on this device"
@@ -90,33 +115,7 @@ import OtoHariHome
         VStack(alignment: .leading, spacing: television ? 22 : 10) {
             header
             if let item = preview {
-                Text(profile.title + " · " + item.label(for: profile)).foregroundStyle(colors.muted)
-                LayoutSample(grid: item.grid, profile: profile)
-                    .aspectRatio(CGFloat(profile.ratio), contentMode: .fit)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                HStack {
-                    Button("Apply to draft") { apply(item.grid) }
-                        #if os(iOS)
-                        .listeningPrimary()
-                        #else
-                        .focused($focus, equals: .apply)
-                        .onAppear { focus = .apply }
-                        #endif
-                    if community {
-                        if local.contains(where: { $0.id == item.id }) { Text("On device").foregroundStyle(colors.accent) }
-                        else {
-                            Button("Download") {
-                                if prefs.saveCopy(item) {
-                                    reload()
-                                    message = "Saved on device"
-                                } else { message = "Couldn’t save. Check available library space." }
-                            }
-                        }
-                    } else if item.removable { Button("Remove copy", role: .destructive) { removing = true } }
-                }
-                #if os(iOS)
-                .listeningSecondary()
-                #endif
+                review(item)
             } else {
                 #if os(tvOS)
                 sources
@@ -131,7 +130,7 @@ import OtoHariHome
                     }
                 }
             }
-            if !message.isEmpty { Text(message).foregroundStyle(colors.accent) }
+            if preview == nil, !message.isEmpty { Text(message).foregroundStyle(colors.accent) }
         }
         .padding(television ? 44 : 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -156,6 +155,144 @@ import OtoHariHome
         }
         #if os(tvOS)
         .onExitCommand(perform: back)
+        #endif
+    }
+
+    #if os(iOS)
+    private func useNow(_ grid: PlayerGrid) {
+        if let old = prefs.grids[profile], old != grid,
+           !local.contains(where: { $0.id != "active" && $0.target == profile && $0.grid == old }) {
+            guard let copy = LayoutChoice.saved("Previous layout", target: profile, grid: old), prefs.saveCopy(copy) else {
+                message = "Couldn’t keep your current layout. Free space in the library or choose Customize."
+                return
+            }
+        }
+        use(grid)
+    }
+
+    private func layoutActions(_ grid: PlayerGrid) -> some View {
+        HStack {
+            if direct {
+                Button { apply(grid) } label: { Text("Customize").frame(maxWidth: .infinity) }
+                    .listeningSecondary()
+            }
+            Button {
+                if direct { useNow(grid) } else { apply(grid) }
+            } label: {
+                Text(direct ? "Apply layout" : "Apply to draft").frame(maxWidth: .infinity)
+            }.listeningPrimary()
+        }
+    }
+
+    private func move(_ index: Int) {
+        let items = shown
+        guard items.indices.contains(index) else { return }
+        withAnimation(.easeOut(duration: 0.18)) {
+            select(items[index], keepingFinishOnly: finishOnly)
+        }
+    }
+
+    private func pageTitle(_ item: LayoutChoice, _ index: Int) -> some View {
+        HStack {
+            Button { move(index - 1) } label: {
+                Image(systemName: "chevron.left").frame(width: 44, height: 44)
+            }.disabled(index <= 0).accessibilityLabel("Previous layout")
+            VStack {
+                Text(profile.title + " · " + String(index + 1) + " of " + String(shown.count))
+                Text(item.label(for: profile)).font(.caption).foregroundStyle(colors.muted)
+            }.frame(maxWidth: .infinity)
+            Button { move(index + 1) } label: {
+                Image(systemName: "chevron.right").frame(width: 44, height: 44)
+            }.disabled(index + 1 >= shown.count).accessibilityLabel("Next layout")
+        }.buttonStyle(.plain)
+    }
+    #endif
+
+    @ViewBuilder private func copyActions(_ item: LayoutChoice) -> some View {
+        if community {
+            if local.contains(where: { $0.id == item.id }) { Text("On device").foregroundStyle(colors.accent) }
+            else {
+                Button("Download") {
+                    if prefs.saveCopy(item) {
+                        reload()
+                        message = "Saved on device"
+                    } else { message = "Couldn’t save. Check available library space." }
+                }
+            }
+        } else if item.removable { Button("Remove copy", role: .destructive) { removing = true } }
+    }
+
+    @ViewBuilder private func review(_ item: LayoutChoice) -> some View {
+        #if os(iOS)
+        let index = shown.firstIndex { $0.id == item.id } ?? 0
+        let grid = previewGrid(item)
+        // LayoutSample disables hit testing. Handle paging on its enclosing surface.
+        let drawing = ZStack {
+            LayoutSample(grid: grid, profile: profile)
+                .aspectRatio(CGFloat(profile.ratio), contentMode: .fit)
+        }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 24).onEnded { event in
+                let dx = event.translation.width
+                if abs(dx) >= 44 && abs(dx) > abs(event.translation.height) {
+                    move(index + (dx < 0 ? 1 : -1))
+                }
+            })
+        let details = VStack(alignment: .leading, spacing: 10) {
+            if item.grid.hasFinish {
+                Picker("What to apply", selection: $finishOnly) {
+                    Text("Full layout").tag(false)
+                    Text("Finish only").tag(true)
+                }.pickerStyle(.segmented)
+                Text(finishOnly ? "Use the background and keys. Keep your artwork, positions and locks."
+                     : "Use the artwork, controls and arrangement shown here.")
+                    .font(.footnote).foregroundStyle(colors.muted)
+            }
+            if !finishOnly && !grid.listenerOptions.isEmpty {
+                DisclosureGroup("Remix", isExpanded: $remixExpanded) {
+                    LayoutListenerControls(grid: grid) { remix = $0 }.padding(.top, 8)
+                    if remix != nil {
+                        Button("Reset preview") { remix = nil }.listeningSecondary()
+                    }
+                }
+            }
+            copyActions(item)
+            if !message.isEmpty { Text(message).foregroundStyle(colors.accent) }
+            layoutActions(grid)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        pageTitle(item, index)
+        GeometryReader { area in
+            if area.size.width >= 440 && area.size.width > area.size.height {
+                HStack(spacing: 16) {
+                    drawing
+                    ScrollView { details }.frame(width: area.size.width * 0.46)
+                }
+            } else if remixExpanded || textSize.isAccessibilitySize || area.size.height < 480 {
+                ScrollView {
+                    VStack(spacing: 12) {
+                        drawing.frame(height: max(150, area.size.height * 0.5))
+                        details
+                    }
+                }
+            } else {
+                VStack(spacing: 10) { drawing; details.fixedSize(horizontal: false, vertical: true) }
+            }
+        }
+        #else
+        Text(profile.title + " · " + item.label(for: profile)).foregroundStyle(colors.muted)
+        LayoutSample(grid: item.grid, profile: profile)
+            .aspectRatio(CGFloat(profile.ratio), contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        HStack {
+            Button("Apply to draft") { apply(item.grid) }
+                .focused($focus, equals: .apply).onAppear { focus = .apply }
+            if item.grid.hasFinish {
+                Button("Finish only") { apply(current.applyingFinish(item.grid)) }
+            }
+            copyActions(item)
+        }
+        if !message.isEmpty { Text(message).foregroundStyle(colors.accent) }
         #endif
     }
 
@@ -285,25 +422,40 @@ import OtoHariHome
 
     #endif
 
+    private func cardStatus(_ item: LayoutChoice, active: Bool, saved: Bool) -> String {
+        let label = item.label(for: profile)
+        if active && recovered { return "✓ Draft · " + label }
+        if active { return (item.id == "active" ? "✓ " : "✓ In use · ") + label }
+        return saved ? "On device · " + label : label
+    }
+
     private var designs: some View {
         let items = community ? gallery.items : local
         let active = items.first { $0.grid == current }?.id
         let width: CGFloat = television ? 320 : profile.wide ? 164 : 134
         let gap: CGFloat = television ? 34 : 12
         return ScrollView {
+            #if os(iOS)
+            if recovered && first && source == .device {
+                Button("Resume draft") { apply(current) }.listeningSecondary()
+            }
+            #endif
+            if source == .device {
+                FinishDownload(prefs: prefs)
+            }
             if source == .device, !items.contains(where: { category == nil || $0.category == category }) {
                 Text("No saved layouts match this style.").foregroundStyle(colors.muted)
             }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: width), spacing: gap, alignment: .top)], spacing: gap) {
                 ForEach(items.filter { category == nil || $0.category == category }) { item in
                     let saved = community && local.contains { $0.id == item.id }
-                    Button { message = ""; preview = item } label: {
+                    Button { select(item) } label: {
                         VStack(alignment: .leading, spacing: 6) {
                             LayoutSample(grid: item.grid, profile: profile)
                                 .aspectRatio(CGFloat(profile.ratio), contentMode: .fit)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
                             Text(item.name).font(.headline)
-                            Text((active == item.id ? "✓ Draft · " : saved ? "On device · " : "") + item.label(for: profile))
+                            Text(cardStatus(item, active: active == item.id, saved: saved))
                                 .font(.caption).foregroundStyle(colors.muted)
                         }.multilineTextAlignment(.leading)
                             .padding(television ? 16 : 10)
@@ -318,6 +470,8 @@ import OtoHariHome
                     .buttonStyle(.plain)
                     #endif
                     .accessibilityAddTraits(active == item.id ? .isSelected : [])
+                    .accessibilityLabel(Text(item.name))
+                    .accessibilityValue(Text(item.label(for: profile)))
                     .id(item.id)
                     .onAppear {
                         guard returning == item.id else { return }
@@ -341,8 +495,12 @@ struct LayoutSample: View {
         let art = grid.item(.artwork)
         let finish = art?.playerFinish ?? .theme
         let palette = finish == .frosted ? PlayerFinish.graphite.palette : finish.palette
-        let colors = palette.map(ListeningColors.init) ?? uiColors
-        let width: CGFloat = profile.wide ? 720 : 360
+        let base = palette.map(ListeningColors.init) ?? uiColors
+        let treatment = grid.backgroundTreatment ?? .theme
+        let colors = treatment == .oledBlack && !base.dark
+            ? ListeningColors(ThemePreset.dark.resolve(dark: true)) : base
+        let width = profile.previewWidth
+        let landscape = grid.phoneHeader(profile) == .corner
         return GeometryReader { area in
             PlayerCanvas(grid: grid) { tile in
                 #if os(iOS)
@@ -357,15 +515,21 @@ struct LayoutSample: View {
                 } else { SampleTile(tile: tile, preview: true) }
                 #endif
             }
+            .environment(\.landscapeDeck, landscape)
+            .background {
+                if landscape, let skin = grid.playerSkin { SkinSurface(surface: skin.surface) }
+            }
             .environment(\.listeningColors, colors)
             .foregroundStyle(colors.text, colors.muted).tint(colors.accent)
             .frame(width: width, height: width / CGFloat(profile.ratio))
             .background {
-                if finish == .frosted {
-                    LinearGradient(colors: [0x393058, 0x101527, 0x204343].map(ListeningColors.rgb),
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                } else { FinishBackground(finish: finish) }
+                GridBackdropLayer(treatment: treatment, dim: grid.backdropDim, blur: grid.backdropBlur,
+                                  artworkImage: GridBackdropLayer.sampleCover, finish: finish)
+                    .environment(\.listeningColors, colors)
             }.background(colors.canvas)
+            #if os(iOS)
+            .dynamicTypeSize(.large)
+            #endif
             .scaleEffect(area.size.width / width, anchor: .topLeading)
         }.clipped().allowsHitTesting(false).accessibilityHidden(true)
     }

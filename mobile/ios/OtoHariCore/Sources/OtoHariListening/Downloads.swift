@@ -208,18 +208,34 @@ private struct CacheSummary: View {
     }
 }
 
-private enum OfflineShelf: String, CaseIterable {
-    case saved = "Saved downloads"
-    case automatic = "Automatic downloads"
-    case cache = "Playback cache"
+private enum OfflineShelf {
+    case saved, automatic, cache
 
-    func summary(_ count: Int) -> String {
-        let songs = count == 1 ? "1 song" : "\(count) songs"
+    var label: InterfaceLabel {
         switch self {
-        case .saved: return "\(songs) saved by you"
-        case .automatic: return "\(songs) saved from your collections"
-        case .cache: return "\(songs) kept temporarily after playback"
+        case .saved: return .offlineManual
+        case .automatic: return .offlineAuto
+        case .cache: return .signalCache
         }
+    }
+
+    var field: InterfaceLabel {
+        switch self {
+        case .saved: return .offlineFilterManual
+        case .automatic: return .offlineFilterAuto
+        case .cache: return .offlineFilterCache
+        }
+    }
+
+    func summary(_ language: AppLanguage, count: Int) -> String {
+        let songs = language[count == 1 ? .offlineOne : .offlineMany].replacingOccurrences(of: "{n}", with: String(count))
+        let format: InterfaceLabel
+        switch self {
+        case .saved: format = .offlineManualCount
+        case .automatic: format = .offlineAutoCount
+        case .cache: format = .offlineCacheCount
+        }
+        return language[format].replacingOccurrences(of: "{songs}", with: songs)
     }
 
     func includes(_ song: SavedTrack) -> Bool {
@@ -228,17 +244,18 @@ private enum OfflineShelf: String, CaseIterable {
         return self == .saved
     }
 
-    var empty: String {
+    var empty: InterfaceLabel {
         switch self {
-        case .saved: return "Choose Save offline on a library song or selection to keep it here."
-        case .automatic: return "Choose a collection in Download tools to keep songs here automatically."
-        case .cache: return "Enable playback caching to keep completed streams here."
+        case .saved: return .offlineManualHint
+        case .automatic: return .offlineAutoHint
+        case .cache: return .offlineCacheHint
         }
     }
 }
 
 #if os(iOS)
 private struct PhoneOfflineHeader: View {
+    @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     @Environment(\.dynamicTypeSize) private var typeSize
     @Binding var shelf: OfflineShelf
@@ -249,7 +266,7 @@ private struct PhoneOfflineHeader: View {
     private func choice(_ item: OfflineShelf) -> some View {
         let active = item == shelf
         return Button { shelf = item } label: {
-            Text(item.rawValue).font(.footnote.bold()).multilineTextAlignment(.center)
+            Text(language[item.label]).font(.footnote.bold()).multilineTextAlignment(.center)
                 .foregroundStyle(active ? colors.onAction : colors.text)
                 .padding(.horizontal, 6).padding(.vertical, 9).frame(maxWidth: .infinity, minHeight: 54)
                 .background(active ? colors.action : colors.phoneRaised, in: RoundedRectangle(cornerRadius: 12))
@@ -259,21 +276,22 @@ private struct PhoneOfflineHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Offline music").font(.largeTitle.bold()).foregroundStyle(colors.heading)
+                PhonePageTitle(language[.savedOffline])
                 Spacer()
-                PageAction(label: "Download tools", icon: "sliders_horizontal") { tools.toggle() }
+                PageAction(label: language[.offlineTools], icon: "sliders_horizontal") { tools = true }
             }
             let layout = typeSize > .large ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
             layout { choice(.saved); choice(.automatic); choice(.cache) }
-            Text(shelf.summary(count)).font(.subheadline).foregroundStyle(.secondary)
+            Text(shelf.summary(language, count: count)).font(.subheadline).foregroundStyle(.secondary)
             HStack {
                 AppGlyph(name: "search").frame(width: 20, height: 20).foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("Filter offline songs", text: $query).submitLabel(.done).autocorrectionDisabled()
+                TextField(language[shelf.field], text: $query).submitLabel(.done).autocorrectionDisabled()
                 if !query.isEmpty {
                     Button { query = "" } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }
-                        .buttonStyle(.plain).accessibilityLabel("Clear filter")
+                        .buttonStyle(.plain).accessibilityLabel(Text(language[.offlineFilterClear]))
                 }
             }.padding(.horizontal, 12).frame(minHeight: 48)
+                .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
         }
     }
 }
@@ -303,7 +321,14 @@ struct DownloadTool: View {
 }
 
 struct DownloadList<Rows: View>: View {
+    @Environment(\.appLanguage) private var language
     #if os(iOS)
+    @Environment(\.listeningColors) private var colors
+    private enum ToolDestination {
+        case search(String)
+        case settings(DownloadPolicy)
+    }
+    @State private var destination: ToolDestination?
     @Environment(\.musicSelection) private var selection
     #endif
     @ObservedObject var store: SavedMusic
@@ -323,26 +348,72 @@ struct DownloadList<Rows: View>: View {
     @State private var filter: FeedbackField?
     @ViewBuilder let rows: ([Track]) -> Rows
 
+    #if os(iOS)
+    private func finishTools() {
+        showMaintenance = false
+        guard let next = destination else { return }
+        destination = nil
+        switch next {
+        case .search(let term): searchFiles(term)
+        case .settings(let settings): edit(settings)
+        }
+    }
+
+    private var toolsSheet: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text(language[.offlineTools]).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Spacer()
+                PageAction(label: language[.close], icon: "x") { tools = false }
+            }.padding(.top, 16)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    toolsPanel
+                }.padding(.bottom, 16)
+            }
+        }
+        .padding(.horizontal, 20)
+        .foregroundStyle(colors.text, colors.muted)
+        .tint(colors.accent)
+        .background(colors.surface.ignoresSafeArea())
+        .presentationDragIndicator(.visible)
+        .presentationDetents([.medium, .large])
+    }
+    #endif
+
     @ViewBuilder private var toolsPanel: some View {
         let size = store.songs.reduce(Int64(0)) { $0 + $1.bytes }
-        Text("\(store.songs.count) saved · \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))")
-            .foregroundStyle(.secondary)
         #if os(iOS)
-        DownloadTool("Search downloads", icon: "magnifyingglass") { searchFiles((typed ?? query).trimmingCharacters(in: .whitespacesAndNewlines)) }
-        #endif
+        Text(language[.offlineSpace].replacingOccurrences(of: "{size}", with: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)))
+            .font(.subheadline).foregroundStyle(.secondary)
+        DownloadTool(language[.offlineSearchAll], icon: "magnifyingglass") {
+            destination = .search((typed ?? query).trimmingCharacters(in: .whitespacesAndNewlines))
+            tools = false
+        }
+        if store.busy { TransferStatus(store: store) }
+        if let message = store.message { Text(message).font(.caption).foregroundStyle(.secondary) }
+        DownloadCollections(store: store, lists: lists, filters: filters, edit: {
+            destination = .settings($0)
+            tools = false
+        }, play: { songs in
+            tools = false
+            play(songs)
+        })
         CacheSummary(store: store)
-        DownloadCollections(store: store, lists: lists, filters: filters, edit: edit, play: play)
-        #if os(iOS)
         if !store.busy && ((!store.songs.isEmpty && !store.offlineOnly) || store.played != nil) {
             Divider()
             DisclosureGroup(isExpanded: $showMaintenance) {
                 maintenance
             } label: {
-                Label("Song details and play history", systemImage: "clock.arrow.circlepath")
+                Label(language[.offlineHistory], systemImage: "clock.arrow.circlepath")
                     .frame(minHeight: 44)
             }
         }
         #else
+        Text("\(store.songs.count) saved · \(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))")
+            .foregroundStyle(.secondary)
+        CacheSummary(store: store)
+        DownloadCollections(store: store, lists: lists, filters: filters, edit: edit, play: play)
         maintenance
         #endif
     }
@@ -382,11 +453,9 @@ struct DownloadList<Rows: View>: View {
         #if os(iOS)
         let request = Request(query: (typed ?? query).trimmingCharacters(in: .whitespacesAndNewlines),
                               files: store.songs.filter(shelf.includes))
-        let showTools = tools
-        let empty = shelf.empty
+        let empty = language[shelf.empty]
         #else
         let request = Request(query: query, files: store.songs)
-        let showTools = true
         let empty = "Use More on a song to save it here."
         #endif
         let checking = !request.query.isEmpty && request != loaded
@@ -399,24 +468,19 @@ struct DownloadList<Rows: View>: View {
             LazyVStack(spacing: 14) {
                 #if os(iOS)
                 PhoneOfflineHeader(shelf: $shelf, count: request.files.count, query: Binding(get: { typed ?? query }, set: { typed = $0 }), tools: $tools)
-                    .onChange(of: tools) { open in if !open { showMaintenance = false } }
                 #endif
                 TransferStatus(store: store)
                 UnfinishedDownloads(store: store)
                 EditStatus(store: store)
                 if let message = store.message { Text(message).font(.caption) }
-                if showTools {
-                    #if os(iOS)
-                    StoragePanel { toolsPanel }
-                    #else
-                    toolsPanel
-                    #endif
-                }
+                #if os(tvOS)
+                toolsPanel
+                #endif
                 if !store.songs.isEmpty {
                     Picker("Show downloads", selection: $filter) {
-                        Text("All").tag(FeedbackField?.none)
-                        Text("Favorites").tag(FeedbackField?.some(.favorite))
-                        Text("Rated").tag(FeedbackField?.some(.rating))
+                        Text(language[.savedAll]).tag(FeedbackField?.none)
+                        Text(language[.savedFavorites]).tag(FeedbackField?.some(.favorite))
+                        Text(language[.offlineRated]).tag(FeedbackField?.some(.rating))
                     }
                     #if os(iOS)
                     .pickerStyle(.segmented).padding(.vertical, 4)
@@ -424,7 +488,7 @@ struct DownloadList<Rows: View>: View {
                 }
                 if !store.ready || checking { ProgressView() }
                 else if songs.isEmpty {
-                    Text(request.query.isEmpty && filter == nil ? empty : "No matching songs.")
+                    Text(request.query.isEmpty && filter == nil ? empty : language[.offlineNoMatch])
                         .frame(maxWidth: .infinity, alignment: .leading).foregroundStyle(.secondary)
                 } else { rows(songs) }
             }.padding(4)
@@ -441,6 +505,8 @@ struct DownloadList<Rows: View>: View {
             } catch { /* A new query or inventory cancels the previous search. */ }
         }
         #if os(iOS)
+        .scrollDismissesKeyboard(.interactively)
+        .sheet(isPresented: $tools, onDismiss: finishTools) { toolsSheet }
         .onChange(of: request) { _ in selection?.close() }
         .onChange(of: songs) { _ in selection?.close() }
         #endif

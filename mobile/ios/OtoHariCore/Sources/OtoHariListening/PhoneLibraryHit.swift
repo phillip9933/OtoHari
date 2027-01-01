@@ -3,10 +3,30 @@ import SwiftUI
 import OtoHariCore
 import OtoHariHome
 
-/// Only for search results verified to be in the listener's library.
-struct PhoneLibraryHit: View {
+struct PhoneLibraryPin: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.choosingMusic) private var choosing
+    @Environment(\.listeningColors) private var colors
+    @ObservedObject var model: HomeModel
+    let pin: Pin
+    var raised = false
+
+    var body: some View {
+        if model.canPin {
+            let pinned = model.layout.contains(pin)
+            Button { model.toggle(pin) } label: {
+                AppGlyph(name: "pin").frame(width: 18, height: 18)
+                    .foregroundStyle(pinned ? colors.accent : colors.muted).frame(width: 44, height: 44)
+                    .phoneSurface(colors.raised, in: Circle(), role: .control, visible: raised)
+            }.buttonStyle(.plain).opacity(choosing ? 0 : 1).allowsHitTesting(!choosing)
+                .accessibilityAddTraits(pinned ? .isSelected : [])
+                .accessibilityLabel(language[pinned ? .unpinNamed : .pinNamed].replacingOccurrences(of: "{title}", with: pin.title))
+        }
+    }
+}
+
+/// Only for search results verified to be in the listener's library.
+struct PhoneLibraryHit: View {
     let session: DroppedNeedle.LibrarySession
     @ObservedObject var model: HomeModel
     let pin: Pin
@@ -19,15 +39,8 @@ struct PhoneLibraryHit: View {
             .foregroundStyle(colors.accent).accessibilityLabel("In library")
     }
 
-    @ViewBuilder private var pinAction: some View {
-        if model.canPin {
-            let pinned = model.layout.contains(pin)
-            Button { model.toggle(pin) } label: {
-                AppGlyph(name: "pin").frame(width: 18, height: 18)
-                    .foregroundStyle(pinned ? colors.accent : colors.muted).frame(width: 44, height: 44)
-                    .phoneSurface(colors.raised, in: Circle(), role: .control, visible: display.grid)
-            }.buttonStyle(.plain).opacity(choosing ? 0 : 1).accessibilityLabel(language[pinned ? .unpinNamed : .pinNamed].replacingOccurrences(of: "{title}", with: pin.title))
-        }
+    private var pinAction: some View {
+        PhoneLibraryPin(model: model, pin: pin, raised: display.grid)
     }
 
     var body: some View {

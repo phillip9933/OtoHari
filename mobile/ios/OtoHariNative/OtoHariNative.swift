@@ -115,6 +115,7 @@ final class PhoneDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         PhoneDownloadRefresh.register()
+        PhoneRequestAlerts.shared.register()
         #if os(iOS) && canImport(WatchConnectivity)
         PhoneWatchSessionBridge.shared.start()
         #endif
@@ -346,6 +347,45 @@ struct RateCurrentTrackIntent: AppIntent {
 }
 
 @available(iOS 16.0, *)
+enum OtoHariMusicPresetAppEnum: String, AppEnum {
+    case off = "Off"
+    case flat = "Flat"
+    case rock = "Rock"
+    case pop = "Pop"
+    case jazz = "Jazz"
+    case classical = "Classical"
+    case bassBoost = "Bass Boost"
+    case trebleBoost = "Treble Boost"
+    case vocal = "Vocal"
+    case electronic = "Electronic"
+    case acoustic = "Acoustic"
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation { "Music Preset" }
+    static var caseDisplayRepresentations: [Self: DisplayRepresentation] {
+        [
+            .off: "Off", .flat: "Flat", .rock: "Rock", .pop: "Pop", .jazz: "Jazz",
+            .classical: "Classical", .bassBoost: "Bass Boost", .trebleBoost: "Treble Boost",
+            .vocal: "Vocal", .electronic: "Electronic", .acoustic: "Acoustic"
+        ]
+    }
+}
+
+@available(iOS 16.0, *)
+struct SetMusicPresetIntent: AppIntent {
+    static var title: LocalizedStringResource = "Set Music EQ"
+    static var description = IntentDescription("Choose a music preset for the current listener. Off keeps your output EQ and other audio settings.")
+    static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "Music Preset")
+    var preset: OtoHariMusicPresetAppEnum
+
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let outcome = await OtoHariIntentBridge.shared.execute(.setMusicPreset(name: preset.rawValue))
+        return .result(dialog: IntentDialog(stringLiteral: outcome.message))
+    }
+}
+
+@available(iOS 16.0, *)
 struct SetSleepTimerIntent: AppIntent {
     static var title: LocalizedStringResource = "Set OtoHari Sleep Timer"
     static var description = IntentDescription("Set a sleep timer in minutes, for the end of the song, or turn it off.")
@@ -412,6 +452,13 @@ struct OtoHariAppShortcuts: AppShortcutsProvider {
             intent: RateCurrentTrackIntent(),
             phrases: [
                 "Rate this song in \(.applicationName)"
+            ]
+        )
+        AppShortcut(
+            intent: SetMusicPresetIntent(),
+            phrases: [
+                "Set music EQ in \(.applicationName)",
+                "Set \(.applicationName) music EQ to \(\.$preset)"
             ]
         )
         AppShortcut(

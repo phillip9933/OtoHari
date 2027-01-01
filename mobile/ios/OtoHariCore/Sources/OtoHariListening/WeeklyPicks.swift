@@ -100,7 +100,7 @@ struct WeeklyPicks: View {
                                       }, close: closeArtist)
                     }
                     .padding(14)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .modifier(PhoneDockPage())
                     .background(uiColors.canvas.ignoresSafeArea())
                     .toolbar(.hidden, for: .navigationBar)
                     .interactivePop(enabled: popAllowed)
@@ -109,7 +109,7 @@ struct WeeklyPicks: View {
             .navigationDestination(isPresented: $editing) {
                 filters
                     .padding(14)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .modifier(PhoneDockPage())
                     .background(uiColors.canvas.ignoresSafeArea())
                     .toolbar(.hidden, for: .navigationBar)
                     .interactivePop(enabled: !writing && submission == nil)
@@ -121,7 +121,7 @@ struct WeeklyPicks: View {
                 if let answers {
                     history(answers)
                         .padding(14)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .modifier(PhoneDockPage())
                         .background(uiColors.canvas.ignoresSafeArea())
                         .toolbar(.hidden, for: .navigationBar)
                         .interactivePop(enabled: !writing && pending == nil && undo == nil)
@@ -132,7 +132,7 @@ struct WeeklyPicks: View {
                     addingArtist = false
                 }
                 .padding(14)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .modifier(PhoneDockPage())
                 .background(uiColors.canvas.ignoresSafeArea())
                 .toolbar(.hidden, for: .navigationBar)
                 .interactivePop()
@@ -144,7 +144,7 @@ struct WeeklyPicks: View {
                 if let taste {
                     TasteView(session: session, seeds: taste, expired: expired) { self.taste = nil }
                         .padding(14)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .modifier(PhoneDockPage())
                         .background(uiColors.canvas.ignoresSafeArea())
                         .toolbar(.hidden, for: .navigationBar)
                         .interactivePop()

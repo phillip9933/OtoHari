@@ -23,6 +23,7 @@ public struct Track: Identifiable, Codable, Equatable, Sendable {
     // Only the validated tile survives queue and download serialization.
     var coverTile: String? = nil
     var sourceAudio: SourceAudio? = nil
+    public internal(set) var membership: AlbumPlace? = nil
     public var artworkKey: String {
         if let coverTile { return coverTile }
         return albumId.isEmpty ? "track:" + id : "album:" + albumId
@@ -534,7 +535,11 @@ public struct DroppedNeedle {
     // copy must observe the switch. A separate sign-in must keep its own policy.
     package final class NetworkPolicy: @unchecked Sendable {
         private let lock = NSLock()
-        private var disabled = false
+        private let router: ServerRouteController
+
+        init(router: ServerRouteController) {
+            self.router = router
+        }
         private var cachedProfile = false
         private var notifyHistory: (@Sendable () -> Void)?
 
@@ -542,7 +547,7 @@ public struct DroppedNeedle {
         // Only delay playback reporting. Browsing can still detect recovery.
         package var deferHistory: Bool {
             lock.lock(); defer { lock.unlock() }
-            return disabled || cachedProfile
+            return offlineOnly || cachedProfile
         }
 
         package func observeHistory(_ notify: @escaping @Sendable () -> Void) {
@@ -551,7 +556,7 @@ public struct DroppedNeedle {
 
         package func usingCachedProfile(_ cached: Bool) {
             lock.lock()
-            guard !disabled, cachedProfile != cached else { lock.unlock(); return }
+            guard !offlineOnly, cachedProfile != cached else { lock.unlock(); return }
             cachedProfile = cached
             let notify = notifyHistory
             lock.unlock()
@@ -568,8 +573,8 @@ public struct DroppedNeedle {
             set { lock.lock(); media = newValue; lock.unlock() }
         }
         package var offlineOnly: Bool {
-            get { lock.lock(); defer { lock.unlock() }; return disabled }
-            set { lock.lock(); disabled = newValue; lock.unlock() }
+            get { router.offlineOnly }
+            set { router.offlineOnly = newValue }
         }
         func check() throws {
             if offlineOnly { throw URLError(.notConnectedToInternet) }
@@ -579,7 +584,6 @@ public struct DroppedNeedle {
     public struct LibrarySession {
         package let policy: NetworkPolicy
         package let routeController: ServerRouteController
-        private let unroutedFetch: (URLRequest, Int) async throws -> Reply
         public var offlineOnly: Bool { policy.offlineOnly }
 
         // Older servers ignore unknown query fields on downloads/clear. Never probe support with a write.
@@ -589,7 +593,7 @@ public struct DroppedNeedle {
                                   cachePolicy: .reloadIgnoringLocalCacheData)
             call.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
             // The regular session fetch routes again as a non-probe and drops the proxy headers.
-            let reply = try await routeController.execute(call, limit: 4_194_304, originalFetch: unroutedFetch, schemaProbe: true)
+            let reply = try await routeController.execute(call, limit: 4_194_304, schemaProbe: true)
             guard reply.status == 200, let spec = try JSONSerialization.jsonObject(with: reply.data) as? Row,
                   let params = spec.row("paths").row("/api/v3/downloads/clear").row("post")["parameters"] as? [Row]
             else { return false }
@@ -600,7 +604,6 @@ public struct DroppedNeedle {
         public var viewedMedia: ViewedMedia? { policy.viewedMedia }
 
         init(client: DroppedNeedle, token: String, device: String) {
-            let policy = NetworkPolicy()
             let routeController = ServerRouteController(
                 remoteURL: client.base,
                 clientID: client.clientID,
@@ -610,15 +613,15 @@ public struct DroppedNeedle {
                 fetch: client.fetch,
                 now: client.now
             )
+            let policy = NetworkPolicy(router: routeController)
             self.policy = policy
             self.routeController = routeController
             self.token = token
             self.device = device
-            unroutedFetch = client.fetch
             var guarded = client
             guarded.fetch = { request, limit in
                 try policy.check()
-                let reply = try await routeController.execute(request, limit: limit, originalFetch: client.fetch)
+                let reply = try await routeController.execute(request, limit: limit)
                 if request.httpMethod == "GET", request.value(forHTTPHeaderField: "Authorization") != nil, reply.status == 200 {
                     policy.usingCachedProfile(false)
                 }
@@ -632,6 +635,8 @@ public struct DroppedNeedle {
         public let device: String
 
         let albumRoute = AlbumArtworkRoute()
+        private let albumCovers = AlbumCoverVersions()
+        package func coverVersion(_ album: String) -> Int64? { albumCovers[album] }
         let observations = PickObservations()
         package let sessionScope = UUID()
         var sessionsPage: URL? { profilePage("sessions") }
@@ -690,11 +695,6 @@ public struct DroppedNeedle {
 
         @discardableResult
         public func testRouteConnection() async -> ServerRouteProbeResult {
-            if offlineOnly {
-                let snapshot = routeController.state
-                return ServerRouteProbeResult(route: snapshot.activeRoute, url: snapshot.activeURL,
-                                              reachable: false, statusCode: nil, errorMessage: "Offline mode is enabled.")
-            }
             return await routeController.testConnection()
         }
 
@@ -769,7 +769,7 @@ public struct DroppedNeedle {
         public func revoke() async throws {
             var call = request("auth/logout")
             call.httpMethod = "POST"
-            guard try await routeController.execute(call, limit: 65536, originalFetch: unroutedFetch).status == 204 else {
+            guard try await routeController.execute(call, limit: 65536, logout: true).status == 204 else {
                 throw DNError.invalidResponse
             }
         }
@@ -813,6 +813,7 @@ public struct DroppedNeedle {
             guard reply.status == 200, let json = try JSONSerialization.jsonObject(with: reply.data) as? Row
             else { throw DNError.invalidResponse }
             if path == "me" { policy.libraryAccess = LibraryAccess(json) }
+            albumCovers.observe(path, json)
             return json
         }
 
@@ -872,6 +873,12 @@ public struct DroppedNeedle {
             let reply = try await client.fetch(request("library/tracks", query: query), 1_048_576)
             guard reply.status == 200 else { throw DNError.invalidResponse }
             var page = try reply.decode(TrackPage.self)
+            if source?.kind == .album, let access = libraryAccess {
+                let playable = page.items.filter { $0.membership == nil || access.direct($0.membership) }
+                if playable.count != page.items.count {
+                    page = TrackPage(items: playable, next: page.next)
+                }
+            }
             if view != .mine {
                 guard let access = libraryAccess, access.views.contains(view), page.items.count <= limit else { throw DNError.denied }
                 let places = try reply.decode(TrackPlaces.self).items
@@ -928,15 +935,24 @@ public struct DroppedNeedle {
             return call
         }
 
+        private let analyses = TrackAnalysisCache()
+
         public func loudness(_ id: String) async throws -> Loudness {
+            try await audioAnalysis(id).loudness
+        }
+
+        public func audioAnalysis(_ id: String) async throws -> TrackAnalysis {
             guard validID(id) else { throw DNError.invalidResponse }
-            var call = request("library/tracks/" + id + "/loudness")
-            call.timeoutInterval = 5
-            let reply = try await client.fetch(call, 4096)
-            guard reply.status == 200, let row = try JSONSerialization.jsonObject(with: reply.data) as? Row else {
-                return Loudness()
+            try policy.check()
+            return try await analyses.read(id) {
+                var call = self.request("library/tracks/" + id + "/loudness")
+                call.timeoutInterval = 5
+                let reply = try await self.client.fetch(call, 4096)
+                guard reply.status == 200, let row = try JSONSerialization.jsonObject(with: reply.data) as? Row else {
+                    return TrackAnalysis([:])
+                }
+                return TrackAnalysis(row)
             }
-            return Loudness(row)
         }
 
         public func conversionState() async throws -> String {

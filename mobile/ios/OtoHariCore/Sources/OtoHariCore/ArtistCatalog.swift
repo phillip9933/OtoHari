@@ -61,7 +61,7 @@ public struct ArtistEntry: Sendable {
     public func withRequested(_ requested: Bool = true) -> ArtistEntry {
         let updated = CatalogItem(kind: sample.kind, title: sample.title, artist: sample.artist,
                                   context: sample.context, requested: requested, group: sample.group,
-                                  requestable: !requested && !owned)
+                                  requestable: !requested && !owned, releaseDate: sample.releaseDate)
         return ArtistEntry(sample: updated, group: group, owned: owned, albumID: albumID,
                            song: song, place: place, year: year, listenBrainzCount: listenBrainzCount)
     }
@@ -77,7 +77,8 @@ public struct ArtistEntry: Sendable {
         let credit = row.label("artist_name")
         let sample = CatalogItem(kind: .album, title: title, artist: credit.isEmpty ? artist.name : credit,
                                  context: context, requested: row["requested"] as? Bool == true, group: group,
-                                 requestable: row["in_library"] as? Bool == false && row["requested"] as? Bool == false)
+                                 requestable: row["in_library"] as? Bool == false && row["requested"] as? Bool == false,
+                                 releaseDate: row.catalogDate)
         return ArtistEntry(sample: sample, group: group, owned: local && (group != nil || album != nil),
                            albumID: album, song: nil, place: row.albumPlace, year: year)
     }

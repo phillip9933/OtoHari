@@ -13,11 +13,34 @@ public struct StreamInfo: Equatable {
     public var converted: Bool { source == "Converted stream" || delivery?.response == StreamDelivery.Response.converted.rawValue }
     public var original: Bool { source == "Original stream" }
 
+    // Check the playing copy rather than applying a library file's rate to
+    // a conversion or reporting an unsupported filter as active.
+    static func signalSettings(_ configured: SoundSettings, decoder: DecoderFormat?) -> SoundSettings {
+        var result = configured
+        let rate = decoder?.rate ?? 0
+        let channels = decoder?.channels ?? 0
+        // DNPrepareBands skips individual zero-gain and out-of-band graphic filters.
+        // Parametric filters are accepted or bypassed together.
+        result.enabled = configured.enabled && channels > 0 &&
+            zip(SoundSettings.bandFrequencies, configured.levels).contains { hz, gain in
+                gain != 0 && 2 * hz < rate
+            }
+        if let profile = configured.parametric,
+           !(1...8).contains(channels) || profile.plan(sampleRate: rate, enabled: true).bypass != nil {
+            result.parametric = nil
+        }
+        return result
+    }
+
     struct DecoderFormat: Equatable {
         let text: String
         let fidelity: SignalFidelity
+        let rate: Int
+        let channels: Int
 
         init(_ codec: String, rate: Int, channels: Int, depth: Int, kbps: Int) {
+            self.rate = rate
+            self.channels = channels
             text = audioDescription(codec, rate: rate, channels: channels, depth: depth, kbps: kbps)
             fidelity = SignalFidelity(codec, rate: rate, depth: depth)
         }

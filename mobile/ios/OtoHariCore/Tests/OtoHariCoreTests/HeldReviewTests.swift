@@ -30,6 +30,70 @@ private let editionPlan = """
 """
 
 final class HeldReviewClientTests: ClientFixture {
+    private let head = """
+        {"items":[{"id":9,"created_at":90,"state":"held","origin":"download","files":[
+        {"id":11,"original_name":"x.flac","source_task_id":"mine","created_at":1,"actions":[]}]}],
+        "next_cursor":"after_9","total":2}
+        """
+    private let tail = heldPage.replacingOccurrences(of: #""entries""#, with: #""next_cursor":null,"items""#)
+        .replacingOccurrences(of: #""original_name":"two.wav""#, with: #""original_name":"upload/two.wav","display_name":"two.wav""#)
+
+    func testReviewFollowsScopedCursorAndRechecksSecondPage() async throws {
+        let api = try await fixture(providers, challenge, token, adminUser, head, adminUser, tail,
+                                    adminUser, head, tail, heldReceipt).link(name: "TV") { _ in }
+        let first = try await api.heldReview(task: "mine")
+        XCTAssertTrue(first.hasMore)
+        XCTAssertEqual(first.total, 2)
+        let all = try await api.moreHeld(first)
+        XCTAssertFalse(all.hasMore)
+        XCTAssertEqual(all.entries.map(\.id), [9, 8])
+        let entry = try XCTUnwrap(all.entries.last)
+        XCTAssertEqual(entry.files.last?.name, "two.wav")
+        _ = try await api.applyHeld(all, entry: entry, ids: [4], action: .version)
+        for index in [6, 9] {
+            let query = try XCTUnwrap(calls[index].url?.query)
+            XCTAssertTrue(query.contains("task_id=mine"))
+            XCTAssertTrue(query.contains("all=true"))
+            XCTAssertTrue(query.contains("cursor=after_9"))
+        }
+        XCTAssertTrue(calls.last?.url?.path.hasSuffix("/held/8/import") == true)
+    }
+
+    func testPaginationRejectsLoopsAndAccountChanges() async throws {
+        let api = try await fixture(providers, challenge, token, adminUser, head, adminUser, head, listener)
+            .link(name: "TV") { _ in }
+        let first = try await api.heldReview(task: "mine")
+        for _ in 0..<2 {
+            do { _ = try await api.moreHeld(first); XCTFail() } catch is RequestChanged {}
+        }
+        XCTAssertEqual(calls.count, 8)
+    }
+
+    func testChangedOriginalBehindSameDisplayNameBlocksImport() async throws {
+        let api = try await fixture(providers, challenge, token, adminUser, head, adminUser, tail, adminUser, head,
+                                    tail.replacingOccurrences(of: "upload/", with: "new/")).link(name: "TV") { _ in }
+        let first = try await api.heldReview(task: "mine")
+        let all = try await api.moreHeld(first)
+        let entry = try XCTUnwrap(all.entries.last)
+        do { _ = try await api.applyHeld(all, entry: entry, ids: [4], action: .version); XCTFail() }
+        catch is RequestChanged {}
+        XCTAssertTrue(calls.dropFirst(3).allSatisfy { $0.httpMethod == "GET" })
+    }
+
+    func testOptionalAudioAndAdminOwnership() async throws {
+        let wire = heldPage.replacingOccurrences(of: #""id":8"#, with: #""id":8,"user_id":"u","user_name":"River""#)
+            .replacingOccurrences(of: #""id":4"#, with: #""id":4,"sample_rate":44100,"bit_depth":16,"bit_rate":910"#)
+        let api = try await fixture(providers, challenge, token, adminUser, wire, listener, wire, adminUser, heldPage)
+            .link(name: "TV") { _ in }
+        let admin = try await api.heldReview()
+        XCTAssertEqual(admin.entries.first?.ownerName, "River")
+        XCTAssertEqual(admin.entries.first?.files.first { $0.id == 4 }?.detail, "16-bit · 44100 Hz · 910 kbps")
+        let mine = try await api.heldReview()
+        let legacy = try await api.heldReview()
+        XCTAssertEqual(mine.entries.first?.ownerName, "")
+        XCTAssertEqual(legacy.entries.first?.ownerName, "")
+    }
+
     func testHeldEditionRequiresExplicitOverrideAndOnlyRetriesEligibleFiles() async throws {
         let saved = #"{"status":{"album_id":"local","release_mbid":"\#(recordingID)","state":"chosen"}}"#
         let api = try await fixture(providers, challenge, token, adminUser, needsEdition, editionStatus, editionPlan,

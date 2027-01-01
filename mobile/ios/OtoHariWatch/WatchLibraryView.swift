@@ -12,6 +12,24 @@ struct WatchLibraryView: View {
     var body: some View {
         NavigationStack {
             List {
+                if let page = store.library {
+                    WatchBrowseSection(browse: page, send: store.playSelection)
+                }
+                if store.isReachable {
+                    if let message = store.libraryMessage {
+                        Text(message).font(.caption2).foregroundStyle(WatchTheme.muted)
+                    }
+                    if !store.libraryBusy {
+                        Button(action: store.refreshLibrary) {
+                            Label("Refresh library", systemImage: "arrow.clockwise")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(WatchTheme.accent)
+                        }
+                    }
+                } else {
+                    Label("Connect iPhone to browse", systemImage: "iphone.slash")
+                        .font(.caption2).foregroundStyle(WatchTheme.muted)
+                }
                 Section("Quick Launch") {
                     Button {
                         store.setGuestDJ("offlineLocal")
@@ -119,7 +137,7 @@ struct WatchLibraryView: View {
             }
             .scrollContentBackground(.hidden)
             .background(WatchTheme.canvas.ignoresSafeArea())
-            .navigationTitle("Radio & Queue Mix")
+            .navigationTitle("Library")
             #if os(watchOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif

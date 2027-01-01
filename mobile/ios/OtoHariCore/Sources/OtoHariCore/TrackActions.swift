@@ -115,17 +115,53 @@ public extension DroppedNeedle.LibrarySession {
     }
 }
 
-public struct LyricLine: Codable, Sendable {
+public struct LyricLine: Codable, Sendable, Equatable {
     public let text: String
     public let start: Double?
+    // Optional so older downloaded lyric sheets remain decodable.
+    var end: Double?
+    package var words: [LyricPhrase]?
+
+    private static func time(_ value: Any?) -> Double? {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              (0...86400).contains(number.doubleValue) else { return nil }
+        return number.doubleValue
+    }
+
+    // A malformed cue must not replace the original text. DN joins parts
+    // with a space, and each part has its own (possibly overlapping) clock.
+    private static func timedWords(_ line: Row, text: String) -> [LyricPhrase]? {
+        let parts = line.rows("cue_lines")
+        guard !parts.isEmpty else { return nil }
+        var result = [LyricPhrase]()
+        for part in parts {
+            let words = part.rows("words")
+            guard !words.isEmpty else { return nil }
+            if !result.isEmpty { result.append(LyricPhrase(text: " ", start: nil, end: nil)) }
+            var previous = 0.0
+            var content = ""
+            for word in words {
+                guard let chunk = word["text"] as? String,
+                      let start = time(word["start_seconds"]), let end = time(word["end_seconds"]),
+                      start >= previous, end >= start else { return nil }
+                previous = end
+                content.append(chunk)
+                result.append(LyricPhrase(text: chunk, start: start, end: end))
+            }
+            guard content == part.text("text") else { return nil }
+        }
+        return result.map(\.text).joined() == text ? result : nil
+    }
 
     public static func decoded(_ bytes: Data) throws -> [LyricLine] {
         guard let data = try JSONSerialization.jsonObject(with: bytes) as? Row else { throw DNError.invalidResponse }
         let lines = data.rows("lines").compactMap { line -> LyricLine? in
             let text = line.text("text")
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            let start = (line["start_seconds"] as? Double).flatMap { (0...86400).contains($0) ? $0 : nil }
-            return LyricLine(text: text, start: start)
+            let words = timedWords(line, text: text)
+            let start = time(line["start_seconds"]) ?? words?.first?.start
+            let end = time(line["end_seconds"]).flatMap { $0 > (start ?? .infinity) ? $0 : nil }
+            return LyricLine(text: text, start: start, end: end, words: words)
         }
         return lines.isEmpty ? data.text("text").split(whereSeparator: \.isNewline).map {
             LyricLine(text: String($0), start: nil)
@@ -149,7 +185,8 @@ public extension DroppedNeedle.LibrarySession {
         }
         let reply: Reply
         if cache {
-            reply = try await viewed(.lyrics, path, refresh: refresh, fetch: fetch)
+            // Recheck pre-word-timing responses once online, keeping the old offline fallback.
+            reply = try await viewed(.lyrics, path, refresh: refresh, version: 1, fetch: fetch)
         } else { reply = try await fetch() }
         if reply.status == 404 { return [] }
         guard reply.status == 200 else { throw DNError.invalidResponse }

@@ -96,20 +96,11 @@ private func formatBytesCompact(_ bytes: Int64) -> String {
 }
 
 struct PhoneSettingsHeader: View {
-    @Environment(\.listeningColors) private var colors
     let title: String
     let back: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 24) {
-            AppGlyph(name: "symbol").frame(width: 54, height: 34).foregroundStyle(colors.accent)
-            Button(action: back) {
-                HStack(spacing: 6) {
-                    AppGlyph(name: "chevron_left").frame(width: 16, height: 16)
-                    Text(title).font(.body.weight(.semibold))
-                }.foregroundStyle(colors.accent).frame(minHeight: 48).contentShape(Rectangle())
-            }.buttonStyle(.plain)
-        }
+        DirectorySettingsHeader(title: title, back: back) { EmptyView() }
     }
 }
 
@@ -120,19 +111,20 @@ private struct DirectorySettingsHeader<Trailing: View>: View {
     @ViewBuilder let trailing: () -> Trailing
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .center) {
-                AppGlyph(name: "symbol").frame(width: 54, height: 34).foregroundStyle(colors.accent)
-                    .accessibilityElement(children: .ignore).accessibilityLabel("OtoHari")
-                Spacer(minLength: 8)
-                trailing()
-            }
+        HStack(spacing: 12) {
             Button(action: back) {
-                HStack(spacing: 6) {
-                    AppGlyph(name: "chevron_left").frame(width: 16, height: 16)
-                    Text(title).font(.body.weight(.semibold))
-                }.foregroundStyle(colors.accent).frame(minHeight: 48).contentShape(Rectangle())
-            }.buttonStyle(.plain)
+                Label(title, systemImage: "chevron.backward").labelStyle(.titleAndIcon)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(colors.accent)
+                    .padding(.horizontal, 14).padding(.vertical, 6)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .phoneSurface(colors.raised, in: Capsule(), role: .toolbar)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(title))
+            Spacer(minLength: 0)
+            trailing()
         }
     }
 }
@@ -336,11 +328,13 @@ private struct PhoneSettingsDirectoryBody: View {
         }
 
         var audioProcessing: [Row] = []
-        if let r = topic(.equalizer, .equalizer, "sliders_horizontal", detail: prefs.sound.enabled ? "On" : "Off", highlight: prefs.sound.enabled) { audioProcessing.append(r) }
-        if let r = topic(.gain, .gain, "audio_lines", detail: gainValue, highlight: prefs.sound.gain != .off) { audioProcessing.append(r) }
-        if let r = shortcut("Audio DSP & Headroom", "headphones", detail: prefs.sound.dspSettingsSummary,
-                            highlight: prefs.sound.hasDspEnhancements,
-                            keywords: "audio dsp headroom crossfeed mono downmix balance left right stereo preamp replaygain clipping limiter skip silence クロスフェード モノラル バランス プリアンプ 無音スキップ", {
+        let eqActive = prefs.sound.enabled || prefs.sound.parametric != nil
+        if let r = topic(.equalizer, .signalEqualizer, "sliders_horizontal", detail: eqActive ? "On" : "Off", highlight: eqActive) { audioProcessing.append(r) }
+        let replay = prefs.sound.gain != .off
+        if let r = shortcut("Audio processing (DSP)", "headphones",
+                            detail: replay ? "ReplayGain · " + gainValue : prefs.sound.dspSettingsSummary,
+                            highlight: prefs.sound.hasDspEnhancements || replay,
+                            keywords: matches.contains(.gain) ? query : "audio dsp headroom crossfeed mono downmix balance left right stereo preamp replaygain clipping limiter skip silence クロスフェード モノラル バランス プリアンプ 無音スキップ", {
             searching = false
             showAudioDsp = true
         }) { audioProcessing.append(r) }
@@ -447,7 +441,7 @@ private struct PhoneSettingsDirectoryBody: View {
                 ForEach(PhoneNavigation.items(offline: offline)) { item in
                     Button { navigate(item.route) } label: {
                         VStack(spacing: 3) {
-                            AppGlyph(name: item.icon).frame(width: 18, height: 18).foregroundStyle(colors.accent)
+                            PhoneChromeIcon(name: item.icon, side: 19).foregroundStyle(colors.accent)
                             Text(language[item.label]).font(.caption2.weight(.semibold))
                                 .foregroundStyle(colors.text).lineLimit(1).minimumScaleFactor(0.8)
                         }.padding(.vertical, 6).padding(.horizontal, 2).frame(maxWidth: .infinity, minHeight: 54)
@@ -678,20 +672,66 @@ private struct PhoneSettingsDirectoryBody: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var statusBadge: some View {
-        Button {
-            if player.downloads != nil && fixedCategory != .storage { openCategory(.storage) }
-        } label: {
-            HStack(spacing: 6) {
-                Circle().fill(offline ? colors.muted : colors.accent).frame(width: 7, height: 7)
-                Text(offline ? language[.offline] : "Online")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(colors.text)
+    private var statusText: String {
+        if offline { return language[.offline] }
+        switch language {
+        case .en, .de, .it: return "Online"
+        case .fr: return "En ligne"
+        case .es: return "En línea"
+        case .ja: return "オンライン"
+        }
+    }
+
+    private func statusChip(link: Bool) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(offline ? colors.muted : colors.accent).frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+            Text(statusText)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(colors.text)
+            if link {
+                AppGlyph(name: "chevron_right").frame(width: 12, height: 12)
+                    .foregroundStyle(colors.muted).accessibilityHidden(true)
             }
-            .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(colors.raised, in: Capsule())
-            .overlay(Capsule().stroke((offline ? colors.line : colors.accent.opacity(0.45)), lineWidth: 1))
-        }.buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(colors.raised, in: Capsule())
+        .overlay(Capsule().stroke((offline ? colors.line : colors.accent.opacity(0.45)), lineWidth: 1))
+    }
+
+    @ViewBuilder private var statusBadge: some View {
+        if player.downloads != nil && activeCategory != .storage {
+            Button { openCategory(.storage) } label: {
+                statusChip(link: true)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(statusText + " · " + language.settingsLabels.storage))
+            .accessibilityIdentifier("settings-storage-shortcut")
+        } else {
+            statusChip(link: false)
+        }
+    }
+
+    @ViewBuilder private func directoryHeading(_ title: String, showStatus: Bool) -> some View {
+        let heading = Text(title).font(.title.bold()).foregroundStyle(colors.accent)
+            .accessibilityAddTraits(.isHeader)
+        if showStatus {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    heading
+                    Spacer(minLength: 0)
+                    statusBadge
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    heading
+                    statusBadge
+                }
+            }
+        } else {
+            heading
+        }
     }
 
     @ViewBuilder
@@ -750,14 +790,8 @@ private struct PhoneSettingsDirectoryBody: View {
             VStack(alignment: .leading, spacing: 0) {
                 if let current = activeCategory, !(fixedCategory == nil && isSearching) {
                     DirectorySettingsHeader(title: language[.settings], back: closeCategory) { profileAvatar }
-                    HStack(alignment: .center) {
-                        Text(categoryTitle(current, labels: labels))
-                            .font(.title.bold())
-                            .foregroundStyle(colors.accent)
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 8)
-                        if current == .storage { statusBadge }
-                    }.padding(.bottom, 4)
+                    directoryHeading(categoryTitle(current, labels: labels), showStatus: current == .storage)
+                        .padding(.bottom, 4)
                     switch current {
                     case .playback:
                         section(labels.playback, rows: data.audioCore)
@@ -791,12 +825,8 @@ private struct PhoneSettingsDirectoryBody: View {
                 } else {
                     DirectorySettingsHeader(title: language[.back], back: back) { profileAvatar }
                     if !isSearching { navigation }
-                    HStack(alignment: .center) {
-                        Text(language[.settings]).font(.title.bold()).foregroundStyle(colors.accent)
-                            .accessibilityAddTraits(.isHeader)
-                        Spacer(minLength: 8)
-                        statusBadge
-                    }.padding(.bottom, 10)
+                    directoryHeading(language[.settings], showStatus: true)
+                        .padding(.bottom, 10)
                     search.preserveHorizontalScroll()
                     if isSearching {
                         let all: [(String, [Row])] = [

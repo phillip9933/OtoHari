@@ -206,7 +206,8 @@ struct TransferWire: Decodable {
 private struct TransferEnvelope: Decodable {
     let page: Int?
     let pageSize: Int
-    var hasMore: Bool { items.count == pageSize }
+    let hasMore: Bool?
+    var moreAvailable: Bool { !items.isEmpty && (hasMore ?? (items.count == pageSize)) }
     let items: [TransferWire]
     let sourcesPaused: Bool?
     let clientIssues: [Issue]?
@@ -251,7 +252,7 @@ extension DroppedNeedle.LibrarySession {
               let viewer = try await requestViewer() else { throw RequestChanged() }
         let filter = group.map { [URLQueryItem(name: "release_group_mbid", value: $0)] } ?? []
         let response = try await transferRows(page: page, size: 30, filter: filter)
-        let (recent, more) = (response.items, response.hasMore)
+        let (recent, more) = (response.items, response.moreAvailable)
         if let group, recent.contains(where: { $0.releaseGroupMbid?.lowercased() != group }) { throw RequestChanged() }
         var order = [String]()
         var tasks = [String: ServerDownload]()
@@ -266,7 +267,7 @@ extension DroppedNeedle.LibrarySession {
                 var index = 1
                 while true {
                     let batch = try await transferRows(page: index, size: 100, filter: [URLQueryItem(name: "status", value: status)])
-                    let (rows, next) = (batch.items, batch.hasMore)
+                    let (rows, next) = (batch.items, batch.moreAvailable)
                     let before = seen.count
                     for row in rows where row.status == status {
                         guard let task = row.display(viewer) else { continue }
@@ -307,7 +308,7 @@ extension DroppedNeedle.LibrarySession {
         var seen = Set<String>()
         while true {
             let batch = try await transferRows(page: page, size: 100, filter: [URLQueryItem(name: "release_group_mbid", value: group)])
-            let (rows, next) = (batch.items, batch.hasMore)
+            let (rows, next) = (batch.items, batch.moreAvailable)
             let matches = rows.filter { $0.id == id }
             guard matches.count <= 1 else { throw RequestChanged() }
             if let match = matches.first { return match }

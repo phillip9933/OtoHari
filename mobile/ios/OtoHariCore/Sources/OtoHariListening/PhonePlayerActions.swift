@@ -8,7 +8,7 @@ import OtoHariPlayback
 /// Only live controls (seek, speed, etc.) follow the current playback state.
 struct PhonePlayerActions: View {
     enum Destination {
-        case dismiss, close, edit, suggestions, playlist, mix, player, queue
+        case dismiss, close, edit, suggestions, playlist, mix, player, queue, membershipChanged
         case visual(Visualizer)
         case browse(Pin), follow(TrackLink)
     }
@@ -76,25 +76,19 @@ struct PhonePlayerActions: View {
             }
             .padding(.top, 20)
 
-            // Segmented 3-tab switcher
-            HStack(spacing: 4) {
-                ForEach(Tab.allCases, id: \.self) { item in
-                    let active = tab == item
-                    Button { tab = item } label: {
-                        Text(item.label(language))
-                            .font(.subheadline.weight(active ? .bold : .semibold))
-                            .lineLimit(1).minimumScaleFactor(0.85)
-                            .foregroundStyle(active ? colors.onAction : colors.muted)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(active ? colors.action : Color.clear, in: RoundedRectangle(cornerRadius: 10))
-                            .contentShape(RoundedRectangle(cornerRadius: 10))
+            // Let iOS draw the segments. At larger sizes use a menu with full labels.
+            if textSize.isAccessibilitySize {
+                PhoneSettingsChoice(label: language[.guideTrackActions], options: Tab.allCases,
+                                    selection: $tab, name: { $0.label(language) })
+            } else {
+                Picker(language[.guideTrackActions], selection: $tab) {
+                    ForEach(Tab.allCases, id: \.self) { item in
+                        Text(item.label(language)).tag(item)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(active ? .isSelected : [])
                 }
+                .pickerStyle(.segmented)
+                .frame(minHeight: 44)
             }
-            .padding(4)
-            .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 14), role: .control)
 
             // Scrollable tab content
             ScrollViewReader { proxy in
@@ -117,6 +111,7 @@ struct PhonePlayerActions: View {
                     }
                     .padding(.bottom, 16)
                 }
+                .accessibilityIdentifier("player-menu-scroll")
                 // Return to the top without tearing down in-flight rating updates.
                 .onChange(of: tab) { _ in proxy.scrollTo("song-feedback", anchor: .top) }
             }
@@ -198,7 +193,10 @@ struct PhonePlayerActions: View {
             queuePill("Add to queue", icon: "list_end", accessibility: "Add to queue", placement: .end)
         }
         card {
-            if !session.offlineOnly { row("Add to playlist", icon: "plus") { select(.playlist) } }
+            if !session.offlineOnly {
+                row("Add to playlist", icon: "plus") { select(.playlist) }
+                SongMembership(session: session, track: track, expired: expired) { select(.membershipChanged) }.id(track.id)
+            }
             if let store = player.downloads {
                 DownloadControl(store: store, tracks: [track], single: true, browseAction: true)
                     .padding(.horizontal, 12)
@@ -239,14 +237,14 @@ struct PhonePlayerActions: View {
             .accessibilityAddTraits(pinned ? .isSelected : [])
     }
 
-    private var guestDJStatusLine: String {
-        if player.listeningAlong != nil {
-            return "Paused while listening in a Jam."
+    private func mixHint(_ mode: GuestDJMode) -> String {
+        if session.offlineOnly && mode.requiresNetwork {
+            return language[player.guestDJ == mode ? .queueMixLocal : .queueMixConnected]
         }
-        if session.offlineOnly && player.guestDJ.requiresNetwork {
-            return "Offline mode · using downloaded tracks."
+        if mode == .offlineLocal, let downloads = player.downloads, downloads.ready, downloads.songs.isEmpty {
+            return language[.queueMixEmpty]
         }
-        return player.guestDJ.isActive ? player.guestDJ.subtitle : "Add songs between the tracks in your queue."
+        return mode.subtitle(in: language)
     }
 
     private var guestDJCard: some View {
@@ -256,29 +254,21 @@ struct PhonePlayerActions: View {
                     .frame(width: 18, height: 18)
                     .foregroundStyle(player.guestDJ.isActive ? colors.accent : colors.muted)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Queue Mix")
+                    Text(language[.queueMixTitle])
+                        .fixedSize(horizontal: false, vertical: true)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(colors.text)
-                    Text(guestDJStatusLine)
+                    Text(language[player.listeningAlong != nil ? .queueMixJam : .queueMixHint])
                         .font(.caption)
                         .foregroundStyle(colors.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                Text(player.guestDJ.shortLabel)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(player.guestDJ.isActive ? colors.onAction : colors.muted)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(
-                        player.guestDJ.isActive ? colors.action : colors.surface.opacity(0.6),
-                        in: Capsule()
-                    )
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             Divider().overlay(colors.line.opacity(0.5))
-            ForEach(GuestDJMode.allCases) { mode in
+            ForEach(player.availableGuestDJModes) { mode in
                 let selected = player.guestDJ == mode
                 let unavailable = (mode.requiresNetwork && session.offlineOnly) || player.listeningAlong != nil
                 Button {
@@ -289,13 +279,14 @@ struct PhonePlayerActions: View {
                             .frame(width: 18, height: 18)
                             .foregroundStyle(selected ? colors.accent : colors.muted)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(mode.title)
+                            Text(mode.title(in: language))
                                 .font(.subheadline.weight(selected ? .semibold : .regular))
-                                .foregroundStyle(colors.text)
-                            Text(mode.subtitle)
+                                .foregroundStyle(selected ? colors.accent : (unavailable ? colors.muted : colors.text))
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(mixHint(mode))
                                 .font(.caption)
                                 .foregroundStyle(colors.muted)
-                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 8)
                         if selected {
@@ -311,19 +302,20 @@ struct PhonePlayerActions: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(unavailable && !selected)
-                .opacity(unavailable && !selected ? 0.45 : 1)
-                .accessibilityLabel(Text(mode.title))
-                .accessibilityValue(Text(selected ? "Selected" : mode.subtitle))
+                .multilineTextAlignment(.leading)
+                .accessibilityIdentifier("queue-mix-" + mode.rawValue)
+                .accessibilityLabel(Text(mode.title(in: language)))
+                .accessibilityValue(Text(mixHint(mode)))
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
     }
 
     @ViewBuilder private var mixTab: some View {
-        if !browsing || current { guestDJCard }
+        if !browsing || current { guestDJCard.task(id: session.offlineOnly) { await player.checkSoundMixes() } }
         if session.offlineOnly {
             card {
-                Text("Connect to DroppedNeedle to start a radio or sonic mix.")
+                Text(language[.queueMixRadio])
                     .font(.subheadline).foregroundStyle(colors.muted)
                     .padding(14)
             }

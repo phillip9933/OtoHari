@@ -9,6 +9,9 @@ public struct MissingPlaylistReview: Sendable {
     let document: PlaylistDocument
     public let albums: Int
     public let rows: [Entry]
+    public let songs: Int
+    public let checkingSongs: Bool
+    public let songNotice: String?
 
     public struct Entry: Equatable, Sendable, Identifiable {
         public let entry: PlaylistEntry
@@ -38,11 +41,14 @@ public struct PlaylistAsk: Sendable {
     public let row: MissingPlaylistReview.Entry?
     public let song: Bool
     let key = UUID().uuidString
+    public var bulkSongs: Bool { song && row == nil }
+    public var songCount: Int { review.songs }
 
     public init?(_ review: MissingPlaylistReview, row: MissingPlaylistReview.Entry? = nil, song: Bool = false) {
+        guard !review.checkingSongs else { return nil }
         if let row {
             guard review.rows.contains(row), (song ? row.canAskSong : row.canAskAlbum) else { return nil }
-        } else if song || review.albums < 1 { return nil }
+        } else if (song ? review.songs : review.albums) < 1 { return nil }
         self.review = review
         self.row = row
         self.song = song
@@ -53,9 +59,17 @@ private struct PlaylistRequestState: Decodable {
     struct Entry: Decodable { let entryId, state: String }
     let entries: [Entry]
     let requestableAlbums: Int
+    let requestableSongs: Int?
+    struct SongJob: Decodable {
+        let state: String
+        let reason: String?
+        let resolved, total: Int?
+    }
+    let trackRequestJob: SongJob?
 }
 
-private struct MissingAlbumReceipt: Decodable {
+private struct PlaylistReceipt: Decodable {
+    let unresolved: Int?
     let added: Int?
     let requested, inLibrary, alreadyRequested, rejectedBefore, overQuota, overCap: Int
     let needsApproval: Bool
@@ -82,20 +96,43 @@ public extension DroppedNeedle.LibrarySession {
         }
         guard rows.count == states.count, (0...rows.filter(\.canAskAlbum).count).contains(state.requestableAlbums)
         else { throw PlaylistChanged() }
-        return MissingPlaylistReview(owner: sessionScope, document: doc, albums: state.requestableAlbums, rows: rows)
+        // Older DN servers only advertise album batches and individual songs.
+        let songs = state.requestableSongs ?? 0
+        guard (0...rows.filter(\.canAskSong).count).contains(songs) else { throw PlaylistChanged() }
+        var notice: String?
+        if let job = state.trackRequestJob {
+            switch job.state {
+            case "running":
+                guard let total = job.total, let resolved = job.resolved, resolved >= 0, resolved <= total
+                else { throw PlaylistChanged() }
+                notice = "Checked \(resolved) of \(total) songs. Refresh to see progress."
+            case "failed":
+                switch job.reason {
+                case "unavailable": notice = "Couldn’t reach MusicBrainz to check the songs. Try later."
+                case "storage_full": notice = "Not enough storage for the requested songs."
+                case "quota_exceeded": notice = "Your request quota is full."
+                default: notice = "Couldn’t finish checking the songs."
+                }
+            default: throw PlaylistChanged()
+            }
+        }
+        return MissingPlaylistReview(owner: sessionScope, document: doc, albums: state.requestableAlbums, rows: rows,
+                                     songs: songs, checkingSongs: state.trackRequestJob?.state == "running", songNotice: notice)
     }
 
     func requestMissing(_ ask: PlaylistAsk) async throws -> String {
         let before = ask.review
         let id = before.document.pin.key
         guard sessionScope == before.owner, let now = try await reviewPlaylistRequests(id),
-              now.document == before.document, now.albums == before.albums, now.rows == before.rows
+              now.document == before.document, now.albums == before.albums, now.rows == before.rows,
+              !now.checkingSongs, now.songs == before.songs, now.songNotice == before.songNotice
         else { throw PlaylistChanged() }
         var call: URLRequest
         if ask.song, let entry = ask.row?.id {
             call = request("playlists/\(id)/tracks/\(entry)/request-song")
         } else {
-            call = request("playlists/\(id)/request-missing")
+            let route = ask.bulkSongs ? "request-tracks" : "request-missing"
+            call = request("playlists/\(id)/\(route)")
             var body = ["idempotency_key": ask.key]
             body["entry_id"] = ask.row?.id
             call.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -106,12 +143,13 @@ public extension DroppedNeedle.LibrarySession {
         let reply = try await client.fetch(call, 8_388_608)
         switch reply.status {
         case 403: return "DN could not accept the request. Check permissions and storage."
-        case 404, 409: throw PlaylistChanged()
+        case 409 where ask.bulkSongs: return "DN is already checking songs for this playlist. Refresh to see progress."
+        case 400, 404, 409: throw PlaylistChanged()
         case 429: return "Your request quota is full."
         case 202: break
         default: throw DNError.invalidResponse
         }
-        if ask.song {
+        if ask.song && !ask.bulkSongs {
             struct Song: Decodable { let status: String; let place: String? }
             let receipt = try reply.decode(Song.self)
             switch receipt.status {
@@ -121,14 +159,30 @@ public extension DroppedNeedle.LibrarySession {
             default: throw DNError.invalidResponse
             }
         }
-        let result = try reply.decode(MissingAlbumReceipt.self)
+        if ask.bulkSongs {
+            struct Batch: Decodable { let state: String; let total: Int? }
+            let batch = try reply.decode(Batch.self)
+            switch batch.state {
+            case "queued":
+                guard let total = batch.total, total >= 0 else { throw DNError.invalidResponse }
+                return "DN is checking songs (\(total)). Refresh to see progress."
+            case "completed": break
+            default: throw DNError.invalidResponse
+            }
+        }
+        let result = try reply.decode(PlaylistReceipt.self)
         guard result.requested >= 0 else { throw DNError.invalidResponse }
-        var messages = [result.requested == 1 ? "1 album requested" : "\(result.requested) albums requested"]
+        let unit = ask.bulkSongs ? "song" : "album"
+        var messages = [result.requested == 1 ? "1 \(unit) requested" : "\(result.requested) \(unit)s requested"]
+        if ask.bulkSongs {
+            guard let unresolved = result.unresolved, unresolved >= 0 else { throw DNError.invalidResponse }
+            if unresolved > 0 { messages.append("\(unresolved) unmatched") }
+        }
         if let added = result.added, added > 0 { messages.append("\(added) added") }
         if result.requested > 0 && result.needsApproval { messages.append("Awaiting approval") }
         for (count, label) in [(result.inLibrary, "in library"), (result.alreadyRequested, "already requested"),
                                (result.rejectedBefore, "previously rejected"), (result.overQuota, "over quota"),
-                               (result.overCap, "over the 200-album limit")] {
+                               (result.overCap, "over the 200-\(unit) limit")] {
             guard count >= 0 else { throw DNError.invalidResponse }
             if count > 0 { messages.append("\(count) \(label)") }
         }

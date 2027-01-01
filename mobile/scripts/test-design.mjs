@@ -40,6 +40,19 @@ try {
 		for (const theme of await control('#theme option').allTextContents()) {
 			await control('#gallery-theme').selectOption(theme);
 			assert.equal(await control('#theme').inputValue(), theme);
+			for (const mode of ['docked', 'floating', 'compact']) {
+				await control('#dock-mode').selectOption(mode);
+				const dock = control('#dock-example');
+				assert.equal(await dock.locator('nav button:visible').count(), mode === 'compact' ? 1 : 5);
+				assert.ok(await dock.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
+				for (const button of await dock.locator('button:visible').all()) {
+					const { width, height } = await button.boundingBox();
+					assert.ok(width >= 44 && height >= 44);
+				}
+			}
+			await control('#dock-example nav [aria-current]').click();
+			assert.equal(await control('#dock-mode').inputValue(), 'floating');
+			await control('#dock-mode').selectOption('');
 			const problems = await page.evaluate(() => {
 				const issues = [];
 				if (document.documentElement.scrollWidth > innerWidth) issues.push('page overflow');

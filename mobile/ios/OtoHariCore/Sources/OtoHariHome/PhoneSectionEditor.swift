@@ -283,7 +283,7 @@ struct PhoneSectionEditor<Block: Hashable, Extra: View>: View {
                         Text(language[.boardDevice]).font(.subheadline).foregroundStyle(.secondary)
                         if home {
                             Section {
-                                homeList
+                                currentHomeSections
                             } header: {
                                 HStack {
                                     heading(language[.boardCurrent])
@@ -291,6 +291,11 @@ struct PhoneSectionEditor<Block: Hashable, Extra: View>: View {
                                     Button(language[.boardTop]) { proxy.scrollTo("layout-top", anchor: .top) }
                                         .font(.subheadline).frame(minHeight: 44)
                                 }.background(.regularMaterial)
+                            }
+                            Section {
+                                homeChoices
+                            } header: {
+                                homeChoicesHeader { proxy.scrollTo("layout-top", anchor: .top) }
                             }
                         } else {
                             otherLists
@@ -343,13 +348,16 @@ struct PhoneSectionEditor<Block: Hashable, Extra: View>: View {
         }.buttonStyle(.plain).accessibilityLabel(language[.boardCategory]).accessibilityValue(Text(homePanel.label(language)))
     }
 
-    @ViewBuilder private var homeList: some View {
+    @ViewBuilder private var currentHomeSections: some View {
         if builtins.isEmpty && placed.isEmpty && recent?.wrappedValue != true {
             Text(language[.boardEmpty]).foregroundStyle(.secondary)
         } else {
             current(builtins, sections: true)
         }
-        HStack(spacing: 12) {
+    }
+
+    private func homeChoicesHeader(backToTop: @escaping () -> Void) -> some View {
+        HStack(spacing: 6) {
             heading(showPins ? language[.boardPins] : language[.boardAdd])
             Spacer(minLength: 0)
             Button(showPins ? language[.boardAdd] : language[.boardPins]) {
@@ -357,7 +365,15 @@ struct PhoneSectionEditor<Block: Hashable, Extra: View>: View {
                 search = ""
                 showPins.toggle()
             }.buttonStyle(PhoneCommandStyle(primary: false)).frame(minHeight: 44)
+            Button(action: backToTop) {
+                Image(systemName: "chevron.up").frame(width: 44, height: 44)
+            }.accessibilityLabel(Text(language[.boardTop]))
         }
+        .frame(maxWidth: .infinity)
+        .background(.regularMaterial)
+    }
+
+    @ViewBuilder private var homeChoices: some View {
         if showPins {
             extra()
             Button(language[.boardRestore]) { defaults(); showPins = false }

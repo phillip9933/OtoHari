@@ -34,11 +34,11 @@ struct SkinSurface: View {
         Group {
             switch surface {
             case .theme: Color.clear
-            case .graphite: Image("skin_metal", bundle: .module).resizable().overlay(.black.opacity(0.79))
-            case .silver: Image("skin_metal", bundle: .module).resizable()
-            case .walnut: Image("skin_walnut", bundle: .module).resizable()
-            case .leather: Image("skin_leather", bundle: .module).resizable()
-            case .paper: Image("skin_paper", bundle: .module).resizable()
+            case .graphite: FinishImage("skin_metal").overlay(.black.opacity(0.79))
+            case .silver: FinishImage("skin_metal")
+            case .walnut: FinishImage("skin_walnut")
+            case .leather: FinishImage("skin_leather")
+            case .paper: FinishImage("skin_paper")
             case .petrol, .midnight:
                 let palette = surface.palette.map(ListeningColors.init) ?? colors
                 LinearGradient(colors: [palette.surface, palette.canvas], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -58,6 +58,8 @@ struct SkinCard: View {
             case .paper: SkinSurface(surface: .paper)
             case .petrol: SkinSurface(surface: .petrol)
             case .amber: ListeningColors.rgb(0x18130f)
+            case .lcdAmber, .lcdGreen, .lcdCyan, .lcdSilver:
+                ListeningColors.rgb(card.palette?.surface ?? 0x18130f)
             case .frosted:
                 shape.fill(.ultraThinMaterial)
                     .overlay(LinearGradient(colors: [0x263044, 0x3a414e].map(ListeningColors.rgb),
@@ -82,7 +84,7 @@ struct SkinCardPlacement: View {
     init(tiles: [PlayerTile], skin: PlayerSkin?, dx: CGFloat, dy: CGFloat, image: Image?) {
         self.card = skin?.card ?? .none
         self.image = image
-        guard let skin, skin.card != .none else {
+        guard let skin, skin.card != .none, skin.card.display == nil else {
             panels = []
             thumbnail = nil
             return
@@ -97,20 +99,21 @@ struct SkinCardPlacement: View {
             !$0.backdrop && $0.field.skinLayer != .card && frame($0).intersects(rect.insetBy(dx: 0.1, dy: 0.1))
         }
         panels = rect.isNull ? [] : (split ? parts.map(frame) : [rect])
-        if !split, image != nil, skin.media != .original,
+        if !split, image != nil,
            let title = parts.first(where: { $0.field == .title }),
            let artist = parts.first(where: { $0.field == .artist }),
-           title.x == artist.x, title.y + title.h == artist.y,
-           min(title.w, artist.w) >= 18 {
+           title.lcd == nil, artist.lcd == nil, title.heading == nil, artist.heading == nil,
+           title.x == artist.x, title.y + title.h == artist.y, frame(title).minX == rect.minX,
+           CGFloat(min(title.w, artist.w)) * dx >= 220 {
             let block = frame(title).union(frame(artist))
-            let side = min(block.height - 10, block.width * 0.22, 68)
-            thumbnail = side >= 24 ? CGRect(x: block.minX + 8, y: block.midY - side / 2, width: side, height: side) : nil
+            let side = min(block.height - 18, 64)
+            thumbnail = side >= 32 ? CGRect(x: block.minX + 10, y: block.midY - side / 2, width: side, height: side) : nil
         } else { thumbnail = nil }
     }
 
     func inset(for tile: PlayerTile) -> CGFloat {
         guard let thumbnail, tile.field == .title || tile.field == .artist else { return 0 }
-        return thumbnail.width + 8
+        return thumbnail.width + 10
     }
 
     var body: some View {
@@ -124,7 +127,7 @@ struct SkinCardPlacement: View {
             if let thumbnail, let image {
                 image.resizable().scaledToFill()
                     .frame(width: thumbnail.width, height: thumbnail.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
                     .position(x: thumbnail.midX, y: thumbnail.midY)
             }
         }.allowsHitTesting(false).accessibilityHidden(true)
@@ -145,6 +148,7 @@ struct SkinInk: ViewModifier {
 
 /// A shared native face for real transport actions and the editor's inert samples.
 struct SkinButton<Content: View>: View {
+    @Environment(\.deckPlaying) private var playing
     @Environment(\.listeningColors) private var colors
     let skin: PlayerSkin
     let tile: PlayerTile
@@ -165,8 +169,8 @@ struct SkinButton<Content: View>: View {
     }
     @ViewBuilder private var face: some View {
         switch material {
-        case .piano: Image(center ? "skin_orange" : "skin_key", bundle: .module).resizable()
-        case .silver, .gold, .graphite: Image("skin_" + material.rawValue, bundle: .module).resizable()
+        case .piano: hardwareLayer(center ? "skin_orange" : "skin_key").resizable()
+        case .silver, .gold, .graphite: hardwareLayer("skin_" + material.rawValue).resizable()
         case .ivory:
             Circle().fill(LinearGradient(colors: [0xfffbef, 0xebd9b6, 0xd2bb8e].map(ListeningColors.rgb),
                                          startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -182,22 +186,19 @@ struct SkinButton<Content: View>: View {
     var body: some View {
         GeometryReader { area in
             let depth: CGFloat = material == .flat ? 0 : CGFloat(skin.depth)
-            let available = min(area.size.width, area.size.height)
-            let side = max(0, available - depth - 4)
-            let caption = tile.buttonLabel
+            let lamp = center && skin.lamp && material != .flat && material != .glass
+            let width = max(0, area.size.width - 4)
+            let height = max(0, area.size.height - (lamp ? 16 : 6))
+            let side = min(width, height)
             ZStack {
                 face.accessibilityHidden(true)
                     .brightness(pressed ? -0.12 : 0)
                     .shadow(color: Color.black.opacity(0.65), radius: pressed ? 0 : depth * 0.7, y: pressed ? 0 : depth)
-                VStack(spacing: 0) {
-                    content().frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if let caption, side > 44 {
-                        Text(caption).font(.caption2.bold()).lineLimit(1).minimumScaleFactor(0.6).accessibilityHidden(true)
-                    }
-                }.foregroundStyle(ink).padding(side * 0.12)
+                KeyLegend(tile: tile, height: material == .piano ? height : side, content: content)
+                    .foregroundStyle(ink).padding(side * 0.12)
             }
-            .frame(width: side, height: side)
-            .scaleEffect(pressed ? 0.975 : 1)
+            .frame(width: material == .piano ? width : side, height: material == .piano ? height : side)
+            .scaleEffect(pressed ? 0.97 - depth * 0.008 : 1)
             .offset(y: pressed ? depth * 0.75 : 0)
             .overlay {
                 if focused {
@@ -206,9 +207,11 @@ struct SkinButton<Content: View>: View {
                 }
             }
             .overlay(alignment: .bottom) {
-                if center && skin.lamp && material != .flat && material != .glass {
-                    Circle().fill(ListeningColors.rgb(0xffb331))
-                        .frame(width: 5, height: 5).shadow(color: .orange, radius: 3)
+                if lamp {
+                    let lit = playing || pressed
+                    let stops = lit ? [0xffffff, 0xffa114, 0x642100] : [0x584134, 0x281710, 0x120b09]
+                    Circle().fill(RadialGradient(colors: stops.map(ListeningColors.rgb), center: .center, startRadius: 0, endRadius: 3.5))
+                        .frame(width: 7, height: 7).shadow(color: lit ? .orange : .clear, radius: 3)
                         .offset(y: min(6, depth)).accessibilityHidden(true)
                 }
             }

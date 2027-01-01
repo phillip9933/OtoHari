@@ -10,6 +10,8 @@ struct PhonePlaylistImport: View {
     let expired: () -> Void
     let imported: () -> Void
     @State private var choosing = false
+    @State private var spotify = false
+    @State private var queued: SpotifyPlaylistChoice?
     @State private var draft: PlaylistImportFile?
     @State private var name = ""
     @State private var libraryOnly = false
@@ -19,24 +21,45 @@ struct PhonePlaylistImport: View {
 
     private static let types: [UTType] = ["m3u", "m3u8", "csv"].compactMap { UTType(filenameExtension: $0) }
 
+    private var heading: String {
+        if let queued { return queued.operation == .sync ? "Sync queued" : "Import queued" }
+        return report == nil ? "Import playlist" : "Playlist imported"
+    }
+
     var body: some View {
         VStack {
             HStack {
-                Text(report == nil ? "Import playlist" : "Playlist imported")
+                Text(heading)
                     .font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
                 PhoneAlbumButton(label: "Close", icon: "x") { dismiss() }
             }
+            if report == nil && queued == nil && !session.offlineOnly {
+                Picker("Import from", selection: $spotify) {
+                    Text("File").tag(false)
+                    Text("Spotify").tag(true)
+                }.pickerStyle(.segmented).frame(minHeight: 44)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    if let report { summary(report) } else { form }
-                    if let message { Text(message).foregroundStyle(colors.muted) }
+                    if let report {
+                        summary(report)
+                    } else if let queued {
+                        Label(queued.title, systemImage: "checkmark.circle").font(.headline)
+                        Text("DroppedNeedle is processing this playlist. Songs may take a little while to appear.")
+                            .foregroundStyle(colors.muted)
+                    } else if spotify && !session.offlineOnly {
+                        PhoneSpotifyImport(session: session, work: $work, queued: $queued, expired: expired)
+                    } else {
+                        form
+                        if let message { Text(message).foregroundStyle(colors.muted) }
+                    }
                     if work != nil { ProgressView() }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
-            if report != nil {
+            if report != nil || queued != nil {
                 Button("Done") { dismiss() }.listeningPrimary()
-            } else {
+            } else if !spotify || session.offlineOnly {
                 HStack {
                     Button("Cancel") { dismiss() }.listeningSecondary()
                     Spacer()
@@ -63,7 +86,12 @@ struct PhonePlaylistImport: View {
                 message = "Couldn’t open the playlist file."
             }
         }
-        .onDisappear { work?.cancel() }
+        .onDisappear {
+            work?.cancel()
+            // Returning to All playlists can pop the presenting folder. Let the
+            // listener review unmatched file entries or a queued sync first.
+            if report != nil || queued != nil { imported() }
+        }
     }
 
     @ViewBuilder private var form: some View {
@@ -151,7 +179,6 @@ struct PhonePlaylistImport: View {
                 try Task.checkCancellation()
                 report = result
                 self.draft = nil
-                imported()
             } catch DNError.signedOut {
                 if !Task.isCancelled { expired() }
             } catch {

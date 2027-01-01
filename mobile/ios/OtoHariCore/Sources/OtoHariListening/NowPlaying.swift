@@ -30,6 +30,7 @@ private struct LyricArea: PreferenceKey {
 }
 
 struct NowPlaying: View {
+    @Environment(\.landscapeDeck) private var landscapeDeck
     @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var uiColors
     @ObservedObject var player: LibraryPlayer
@@ -51,6 +52,7 @@ struct NowPlaying: View {
     let follow: (Track, TrackLink) -> Void
     let showSettings: () -> Void
     let showSleep: () -> Void
+    let expired: () -> Void
     let playlist: (Track) -> Void
     let soundMix: (Track) -> Void
     let fullVisual: (Visualizer) -> Void
@@ -120,7 +122,7 @@ struct NowPlaying: View {
                 }
             }
             .sheet(isPresented: $showJamPanel) {
-                JamPanel(session: session, player: player, expired: {}, song: nil, library: nil)
+                JamPanel(session: session, player: player, expired: expired, song: nil, library: nil)
             }
     }
 
@@ -288,6 +290,11 @@ struct NowPlaying: View {
                             }
                             .buttonStyle(CalderaStagePillStyle(filled: jamActive, highlighted: jamActive))
                             .accessibilityLabel(Text("Listen Together"))
+                            #if os(tvOS)
+                            TVJamGuestShortcut(session: session, page: player.listeningAlong, expired: expired)
+                                .font(.caption.weight(.semibold))
+                                .buttonStyle(CalderaStagePillStyle())
+                            #endif
                         }
                     }
                 }
@@ -496,12 +503,13 @@ struct NowPlaying: View {
                     .font(.system(size: CGFloat(tile.iconSize ?? (television ? 28 : 20))))
                     .buttonStyle(GridKeyStyle(style: tile.keyStyle(art), finish: tile.buttonFinish, tile: tile,
                                               active: keyActive(tile.field)))
-                    .padding(CGFloat(tile.padding))
+                    .modifier(TileContentFrame(tile: tile))
             }
+            .environment(\.deckPlaying, playing)
             .background {
                 if let backdrop {
                     fireplace(backdrop).ignoresSafeArea(.container)
-                } else if hasCustomBackdrop {
+                } else if hasCustomBackdrop && !(landscapeDeck && (layout.playerSkin?.surface ?? .theme) != .theme) {
                     GridBackdropLayer(
                         treatment: treatment,
                         dim: layout.backdropDim,
@@ -575,6 +583,7 @@ struct NowPlaying: View {
         switch tile.field {
         case .fireplace: fireplace(tile)
         case .clock: PlayerClock(tile: tile, active: phase == .active && !artworkOpen)
+        case .vu: StereoVu(player: player, running: player.rendering && !player.failed && !artworkOpen)
         case .artwork:
             #if os(iOS)
             if let skin = grid?.playerSkin, skin.media != .original, !visual.audioReactive {
@@ -652,7 +661,7 @@ struct NowPlaying: View {
             .focused($splitFocus, equals: tile.field)
             .disabled(!television && !available)
             .opacity(available ? 1 : 0.55)
-        case .trackRadio: control("Track radio", "dot.radiowaves.left.and.right") { soundMix(track) }
+        case .trackRadio: control("Track radio", "dot.radiowaves.left.and.right", tile: tile) { soundMix(track) }
         case .previous: control(language[.previous], "backward.end.fill", tile: tile, player.previous)
         case .next:
             control(language[.next], "forward.end.fill", tile: tile, player.next)
@@ -663,14 +672,14 @@ struct NowPlaying: View {
                 .disabled(player.listeningAlong != nil)
                 .overlay(alignment: .bottom) { if player.repeatMode != 0 { Capsule().fill(.tint).frame(height: 3) } }
         case .shuffle: ShuffleButton(player: player, tile: tile)
-        case .close: control(language[.closePlayer], "chevron.down") { collapse() }
+        case .close: control(language[.closePlayer], "chevron.down", tile: tile) { collapse() }
         case .favorite, .rating:
             PlayerFeedback(player: player, session: session, track: track,
                            field: tile.field == .favorite ? .favorite : .rating, open: showRating, changed: feedbackChanged,
                            style: tile.keyStyle(grid?.item(.artwork)?.artwork), tile: tile)
                 .id(feedbackRevision)
         case .playlist:
-            control("Add to playlist", "text.badge.plus") { playlist(track) }
+            control("Add to playlist", "text.badge.plus", tile: tile) { playlist(track) }
                 .disabled(session.offlineOnly)
         case .quality: SignalShortcut(session: session, player: player, track: track, badge: true)
         case .sleep: control(player.sleepLabel.map { "Sleep · " + $0 } ?? language[.timer], player.sleepLabel == nil ? "moon" : "moon.fill", tile: tile, showSleep)
@@ -686,7 +695,7 @@ struct NowPlaying: View {
                 .overlay(alignment: .bottom) {
                     if inlineLyrics { Capsule().fill(.tint).frame(height: 3) }
                 }
-        case .settings: control("Player settings", "gearshape", showSettings)
+        case .settings: control("Player settings", "gearshape", tile: tile, showSettings)
         case .levels:
             Button {
                 if grid?.item(.artwork) == nil {
@@ -742,25 +751,7 @@ struct NowPlaying: View {
             .background(GeometryReader { proxy in
                 Color.clear.preference(key: LyricArea.self, value: proxy.size)
             })
-            .overlay {
-                if inlineLyrics && expanded && !artworkOpen {
-                    LyricsView(session: session, track: track, player: player, expand: showLyrics,
-                               close: { inlineLyrics = false })
-                        .id(track.id).buttonStyle(.automatic).preserveVerticalScroll()
-                } else {
-                    if onGrid, let skin = grid?.playerSkin, skin.media != .original, !visual.audioReactive {
-                        let limit = television ? 2048 : 1536
-                        let image = (art?.key == track.artworkKey ? art?.image : nil)
-                            ?? player.cachedCurrentArtwork(track.artworkKey, limit: limit).map { UIImage(cgImage: $0) }
-                        SkinMedia(skin: skin, player: player, image: image,
-                                  progress: player.duration > 0 ? player.position / player.duration : 0,
-                                  running: player.rendering && !player.failed && !artworkOpen)
-                            .trackSwipe(player, session: session)
-                    } else {
-                        DeckPlacement { playerCover(onGrid: onGrid, fits: fits, bleed: bleed) }
-                    }
-                }
-            }
+            .overlay { artworkLayer(track, onGrid: onGrid, fits: fits, bleed: bleed) }
             .task(id: track.artworkKey) {
                 let limit = television ? 2048 : 1536
                 if let hit = player.cachedCurrentArtwork(track.artworkKey, limit: limit) {
@@ -777,11 +768,41 @@ struct NowPlaying: View {
             .onDisappear { art = nil }
     }
 
+    @ViewBuilder
+    private func artworkLayer(_ track: Track, onGrid: Bool, fits: Bool, bleed: Bool) -> some View {
+        if inlineLyrics && expanded && !artworkOpen {
+            LyricsView(session: session, track: track, player: player, expand: showLyrics,
+                       close: { inlineLyrics = false })
+                .id(track.id).buttonStyle(.automatic).preserveVerticalScroll()
+        } else if onGrid, let skin = grid?.playerSkin, skin.media != .original, !visual.audioReactive {
+            skinCover(skin, key: track.artworkKey)
+                .trackSwipe(player, session: session)
+        } else {
+            DeckPlacement { playerCover(onGrid: onGrid, fits: fits, bleed: bleed) }
+        }
+    }
+
+    private func coverImage(for key: String) -> UIImage? {
+        if let art, art.key == key { return art.image }
+        return player.cachedCurrentArtwork(key, limit: television ? 2048 : 1536).map { UIImage(cgImage: $0) }
+    }
+
+    private func skinCover(_ skin: PlayerSkin, key: String) -> some View {
+        let action: (() -> Void)?
+        if skin.media == .realistic && !artworkOpen {
+            action = { player.toggle() }
+        } else {
+            action = nil
+        }
+        let progress = player.duration > 0 ? player.position / player.duration : 0
+        return SkinMedia(skin: skin, artwork: grid?.item(.artwork)?.artwork,
+                         player: player, image: coverImage(for: key), progress: progress,
+                         running: player.rendering && !player.failed && !artworkOpen,
+                         armDown: player.playing && !player.failed, toggleArm: action)
+    }
+
     private func playerCover(onGrid: Bool, fits: Bool, bleed: Bool) -> some View {
-        let key = player.current?.artworkKey ?? ""
-        let limit = television ? 2048 : 1536
-        let visibleArt: UIImage? = (art?.key == key ? art?.image : nil)
-            ?? player.cachedCurrentArtwork(key, limit: limit).map { UIImage(cgImage: $0) }
+        let visibleArt = coverImage(for: player.current?.artworkKey ?? "")
         return Group {
             if bleed { Color.clear }
             else { Color.clear.aspectRatio(1, contentMode: .fit) }
@@ -1138,6 +1159,7 @@ struct AlbumThumbnail: View {
     var group: String? = nil
     var reportTrack: Track? = nil
     var memoryOnly = false
+    var sleeve = false
     @Environment(\.portraitScope) private var portraits
     @State private var loaded: (key: String, image: UIImage)?
 
@@ -1145,8 +1167,17 @@ struct AlbumThumbnail: View {
 
     private var pixels: Int { portraitFull || side > 512 ? 1024 : side > 120 ? 512 : 168 }
 
+    private var coverVersion: Int64? {
+        guard artist == nil else { return nil }
+        if let tile { return tile.hasPrefix("album:") ? session.coverVersion(String(tile.dropFirst(6))) : nil }
+        if let reportTrack { return session.coverVersion(reportTrack.albumId) }
+        if currentPlayer != nil, id.hasPrefix("album:") { return session.coverVersion(String(id.dropFirst(6))) }
+        return session.coverVersion(id)
+    }
+
     private var artID: String {
-        let origin = tile.map { "tile:" + $0 } ?? ((artist != nil ? "artist:" : "album:") + id)
+        let version = coverVersion.map { "v\($0):" } ?? ""
+        let origin = version + (tile.map { "tile:" + $0 } ?? ((artist != nil ? "artist:" : "album:") + id))
         let mode = reportTrack != nil ? "report" : cacheOnly != nil ? "saved" : preferredCache != nil ? "preferred" : currentPlayer != nil ? "current" : "library"
         // Scope coalescing to one session and representation. A refresh can replace the same URL.
         let source = "\(session.sessionScope):\(session.offlineOnly):\(mode):\(pixels):\(portraits.sharedCoverRevision):\(origin):\(group ?? "")"
@@ -1161,18 +1192,18 @@ struct AlbumThumbnail: View {
             ?? currentPlayer?.cachedCurrentArtwork(id, limit: pixels).map { UIImage(cgImage: $0) }
         Group {
             if let art = cachedArt {
-                Image(uiImage: art).resizable().aspectRatio(contentMode: portraitFull ? .fit : .fill)
+                Image(uiImage: art).resizable().aspectRatio(contentMode: portraitFull || sleeve ? .fit : .fill)
             }
             else { Image(systemName: artist != nil || tile?.hasPrefix("artist:") == true ? "person.fill" : "opticaldisc").foregroundStyle(.secondary) }
         }
         .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: portraitFull || tile != nil ? 0 : artist != nil ? side / 2 : 8))
+        .clipShape(RoundedRectangle(cornerRadius: portraitFull || sleeve || tile != nil ? 0 : artist != nil ? side / 2 : 8))
         .task(id: artID) {
             // A navigation preview can reuse decoded artwork but must not start requests.
             guard !memoryOnly else { return }
             let key = artID
             if let hit = (pixels <= 512 ? portraits.thumbnails?.cached(key) : nil)
-                ?? currentPlayer?.cachedCurrentArtwork(id, limit: pixels) {
+                ?? (coverVersion == nil || session.offlineOnly ? currentPlayer?.cachedCurrentArtwork(id, limit: pixels) : nil) {
                 loaded = (key, UIImage(cgImage: hit))
                 return
             }
@@ -1201,7 +1232,8 @@ struct AlbumThumbnail: View {
         let data: Data?
         if let key = portraitKey, let custom = await PortraitFiles.shared.read(key) { data = custom }
         else if let reportTrack {
-            if let saved = await preferredCache?.cover(reportTrack) { data = saved }
+            if coverVersion != nil, !session.offlineOnly, let fresh = try? await session.cover(reportTrack) { data = fresh }
+            else if let saved = await preferredCache?.cover(reportTrack) { data = saved }
             else if session.offlineOnly { data = await session.cachedArtwork(reportTrack) }
             else { data = try? await session.cover(reportTrack) }
         }
@@ -1211,6 +1243,12 @@ struct AlbumThumbnail: View {
         }
         else if let tile { data = try? await session.artwork(tile) }
         else if let artist { data = try? await session.artistImage(artist) }
+        else if coverVersion != nil && !session.offlineOnly {
+            let album = currentPlayer != nil && id.hasPrefix("album:") ? String(id.dropFirst(6)) : id
+            if let fresh = try? await session.cover(albumId: album, cache: true, group: group) { data = fresh }
+            else if let currentPlayer { data = await currentPlayer.currentArtwork(id) }
+            else { data = await preferredCache?.cover(id) }
+        }
         else if let currentPlayer { data = await currentPlayer.currentArtwork(id) }
         else if let saved = await preferredCache?.cover(id) { data = saved }
         else { data = try? await session.cover(albumId: id, cache: true, group: group) }

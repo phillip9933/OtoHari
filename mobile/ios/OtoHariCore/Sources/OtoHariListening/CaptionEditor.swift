@@ -7,6 +7,7 @@ import UIKit
 
 struct CaptionEditor: View {
     @Binding var tile: PlayerTile
+    @Environment(\.previewTrack) private var sample
     @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     @State private var limited = false
@@ -50,9 +51,8 @@ struct CaptionEditor: View {
         }
         VStack(alignment: .leading, spacing: 4) {
             Text(language[.captionPreview]).font(.caption).foregroundStyle(colors.muted)
-            Text(tile.caption(title: "Midnight Lines", artist: "Mira", album: "Night Signals",
-                              index: 0, count: 12, position: 84, duration: 222))
-                .foregroundStyle(colors.text).lineLimit(4)
+            Text(sample.caption(tile))
+                .foregroundStyle(colors.text).lineLimit(television ? 4 : 8)
         }.accessibilityElement(children: .combine)
     }
 

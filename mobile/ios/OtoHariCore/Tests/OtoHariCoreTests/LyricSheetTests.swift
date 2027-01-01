@@ -5,6 +5,32 @@ import XCTest
 #endif
 
 final class LyricSheetTests: XCTestCase {
+    func testNativeCuePartsRoundTripWithSeparatorsAndStopAtLineEnd() throws {
+        let lines = try LyricLine.decoded(Data("""
+            {"lines":[{"text":"Hé llo (hi)","start_seconds":1,"end_seconds":2,
+              "cue_lines":[{"agent":0,"text":"Hé llo","words":[
+                {"text":"Hé","start_seconds":1,"end_seconds":1.5},
+                {"text":" ","start_seconds":1.5,"end_seconds":1.5},
+                {"text":"llo","start_seconds":1.5,"end_seconds":2}]},
+                {"agent":1,"text":"(hi)","words":[{"text":"(hi)","start_seconds":2,"end_seconds":2.5}]}]},
+              {"text":"Fallback","start_seconds":4,"end_seconds":5,
+               "cue_lines":[{"text":"Fallback","words":[{"text":"Fallback","start_seconds":4,"end_seconds":3}]}]}]}
+            """.utf8))
+        let cached = try JSONDecoder().decode([LyricLine].self, from: JSONEncoder().encode(lines))
+        let rows = cached.lyricSheet()
+        XCTAssertEqual(rows[0].phrases.map(\.text).joined(), "Hé llo (hi)")
+        XCTAssertTrue(rows[1].phrases.isEmpty)
+        let timeline = LyricTimeline(rows)
+        XCTAssertEqual(timeline.syncLabel, .wordSynced)
+        XCTAssertEqual(timeline.frame(at: 1.5, rate: 1).word, 2)
+        XCTAssertEqual(timeline.frame(at: 2.01, rate: 1).word, 4)
+        XCTAssertNil(timeline.frame(at: 2.5, rate: 1).current)
+        XCTAssertEqual(timeline.frame(at: 4.25, rate: 1).current, 1)
+        XCTAssertNil(timeline.frame(at: 5, rate: 1).current)
+        let old = try JSONDecoder().decode([LyricLine].self, from: Data(#"[{"text":"Original","start":1}]"#.utf8))
+        XCTAssertEqual(old.first?.start, 1)
+    }
+
     func testSyncLabelRequiresRealWordChangesAndFallsBackToSuppliedLineTiming() {
         let line = LyricLine(text: "Alpha beta", start: 1)
         let enhanced = LyricLine(text: "<00:01.00>Alpha <00:01.50>beta<00:01.90>", start: 1)

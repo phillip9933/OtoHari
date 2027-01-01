@@ -200,7 +200,7 @@ struct AudioDspSettingsScreen: View {
 
         VStack(alignment: .leading, spacing: television ? 24 : 14) {
             #if os(iOS)
-            SubpageHeader(title: "Audio DSP & Headroom", eyebrow: language[.settingsTabAudio], backLabel: language[.back], back: { dismiss() }) {
+            SubpageHeader(title: "Audio processing (DSP)", eyebrow: language[.settingsTabAudio], backLabel: language[.back], back: { dismiss() }) {
                 Button("Reset") { player.resetAudioDsp() }
                     .listeningSecondary()
                     .disabled(!sound.hasDspEnhancements)
@@ -227,27 +227,31 @@ struct AudioDspSettingsScreen: View {
                         HStack(spacing: 8) {
                             let activeTint = colors.statusColors(.warning)?.foreground ?? Color.orange
                             Circle()
-                                .fill(summary.active ? activeTint : colors.accent)
+                                .fill(external ? activeTint : colors.accent)
                                 .frame(width: 8, height: 8)
-                            Text(summary.active ? "DSP active" : "Bit-untouched bypass")
+                            Text(external ? "Receiver in control" : summary.active ? "DSP active" : "No effects active")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(colors.text)
                             Spacer(minLength: 8)
-                            Text(summary.headline)
+                            Text(external ? (prefs.equalizer.output?.name ?? "External output") : summary.headline)
                                 .font(.caption)
                                 .foregroundStyle(colors.muted)
                                 .multilineTextAlignment(.trailing)
                                 .lineLimit(2)
                         }
                         if external {
-                            Text("Local audio processing is bypassed while routed to an external AirPlay or receiver output.")
+                            Text("AirPlay or the external receiver controls this output. Local processing is bypassed.")
+                                .font(.footnote)
+                                .foregroundStyle(colors.muted)
+                        } else {
+                            Text("Balance left and right, blend headphone channels or even out song volumes. Use Equalizer to change bass, vocals or treble.")
                                 .font(.footnote)
                                 .foregroundStyle(colors.muted)
                         }
                     }
 
                     sectionPanel {
-                        Text("Spatial & Channel Balance")
+                        Text("Headphones & channel balance")
                             .font(.headline)
                             .foregroundStyle(colors.accent)
 
@@ -261,7 +265,7 @@ struct AudioDspSettingsScreen: View {
                         .disabled(sound.monoDownmix)
                         Text(sound.monoDownmix
                              ? "Crossfeed is automatically bypassed while mono downmix is enabled."
-                             : "Blends a gentle low-passed opposite channel into each ear to reduce headphone fatigue.")
+                             : "Mixes a little of each channel into the other ear. Try this if instruments sound too far apart on headphones.")
                             .font(.footnote)
                             .foregroundStyle(colors.muted)
 
@@ -271,7 +275,7 @@ struct AudioDspSettingsScreen: View {
                             get: { sound.monoDownmix },
                             set: player.setMonoDownmix
                         ))
-                        Text("Sums left and right channels equally ((L + R) / 2).")
+                        Text("Plays the same mix in both ears so you can hear both channels with one earbud.")
                             .font(.footnote)
                             .foregroundStyle(colors.muted)
 
@@ -322,6 +326,7 @@ struct AudioDspSettingsScreen: View {
                                   selection: sound.gain, title: { $0.rawValue }) {
                             player.setReplayGain($0)
                         }
+                        if sound.gain == .track { MissingLoudnessSetting(player: player, prefs: prefs) }
 
                         Divider()
 
@@ -368,7 +373,7 @@ struct AudioDspSettingsScreen: View {
                         #endif
 
                         if sound.gain == .off {
-                            Text("Preamp adjustments apply when ReplayGain is set to Track or Album.")
+                            Text("ReplayGain is off. Choose Track or Album above to hear these volume adjustments.")
                                 .font(.footnote)
                                 .foregroundStyle(colors.muted)
                         }

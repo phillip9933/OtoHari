@@ -2,6 +2,41 @@
 import SwiftUI
 import OtoHariCore
 
+#if os(tvOS)
+/// Only the host can reveal a code. Scope the sheet and its transient state to
+/// that specific Jam, even when another device changes who is hosting.
+struct TVJamGuestShortcut: View {
+    let session: DroppedNeedle.LibrarySession
+    let page: JamPage?
+    let expired: () -> Void
+
+    var body: some View {
+        if let page, let jam = page.jam, session.canManageJamGuests(page) {
+            GuestKey(session: session, page: page, expired: expired).id(jam.id)
+        }
+    }
+
+    private struct GuestKey: View {
+        let session: DroppedNeedle.LibrarySession
+        let page: JamPage
+        let expired: () -> Void
+        @State private var open = false
+        @FocusState private var focused: Bool
+
+        var body: some View {
+            Button { open = true } label: {
+                Label("Show guest QR", systemImage: "qrcode").lineLimit(1)
+            }
+            .focused($focused)
+            .sheet(isPresented: $open, onDismiss: { focused = true }) {
+                JamGuestPanel(session: session, page: page, expired: expired)
+                    .buttonStyle(.automatic)
+            }
+        }
+    }
+}
+#endif
+
 struct JamGuestPanel: View {
     let session: DroppedNeedle.LibrarySession
     let page: JamPage

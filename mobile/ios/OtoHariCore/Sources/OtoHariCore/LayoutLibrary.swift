@@ -22,6 +22,7 @@ public struct LayoutChoice: Identifiable, Sendable {
     public let subtitle: String
     public let removable: Bool
     public var category: LayoutCategory { LayoutCategory(grid) }
+    public var featured: PlayerSkin.Preset? { PlayerSkin.Preset.featured.first { "preset:" + $0.rawValue == id } }
 
     public func label(for target: LayoutTarget) -> String {
         self.target == target ? subtitle : subtitle + " · Scaled from " + self.target.title
@@ -34,23 +35,26 @@ public struct LayoutChoice: Identifiable, Sendable {
             items.append(Self(id: "preset:" + name, name: name, target: target, grid: grid, subtitle: "Built-in", removable: false))
         }
         preset("Starter", .starter(wide: wide))
-        preset("Artwork focus", .starter(wide: wide, focus: true))
-        preset("Dials", .dials(wide: wide))
-        preset("Separate keys", .separateKeys(wide: wide))
-        for deck in MediaPreset.allCases { preset(deck.rawValue, .deck(wide: wide, preset: deck)) }
-        preset("Record player", .record(wide: wide, halo: false))
-        preset("Halo turntable", .record(wide: wide, halo: true))
+        for design in PlayerSkin.Preset.featured { preset(design.rawValue, .template(design, wide: wide)) }
+        // Retirement from the gallery must not invalidate saved copies or imports.
+        for deck in [MediaPreset.recorder, .studio, .clear, .disc] {
+            preset(deck.rawValue, .deck(wide: wide, preset: deck))
+        }
+        preset("Record player", .classicRecord(wide: wide))
+        preset("Halo turntable", .deck(wide: wide, preset: .halo))
         preset("Fireplace", .fireplace(wide: wide))
         return items
     }
 
     public static func local(_ target: LayoutTarget, grids: [LayoutTarget: PlayerGrid], copies: [Self]) -> [Self] {
         var items = [Self]()
-        if let source = target.source(in: grids), let grid = grids[source] {
+        let presets = builtIns(target)
+        if let source = target.source(in: grids), let grid = grids[source],
+           source != target || !presets.contains(where: { $0.grid == grid }) {
             items.append(Self(id: "active", name: "Saved player", target: source, grid: grid, subtitle: "In use", removable: false))
         }
         items += copies.filter { $0.target == target || $0.target == target.fallback }
-        return items + builtIns(target)
+        return items + presets
     }
 
     public static func saved(_ name: String, target: LayoutTarget, grid: PlayerGrid) -> Self? {

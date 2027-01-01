@@ -59,10 +59,15 @@ public enum OtoHariIntentCommand: Codable, Equatable, Sendable {
     case favoriteCurrentTrack(enabled: Bool? = nil)
     case rateCurrentTrack(stars: Int)
     case setSleepTimer(mode: OtoHariIntentSleepMode, minutes: Int? = nil)
+    case setMusicPreset(name: String)
+
+    /// Match the music picker exactly. Flat is a real preset and Off removes
+    /// only the music layer, retaining output EQ and ReplayGain.
+    package static var musicPresets: [String] { ["Off"] + SoundSettings.presets.map(\.name) }
 
     public func normalized() -> OtoHariIntentCommand {
         switch self {
-        case .playPause, .nextTrack, .previousTrack, .startRadioOrGuestDJ, .favoriteCurrentTrack:
+        case .playPause, .nextTrack, .previousTrack, .startRadioOrGuestDJ, .favoriteCurrentTrack, .setMusicPreset:
             return self
         case .playMusic(let query, let kind):
             let trimmed = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(128))
@@ -77,6 +82,8 @@ public enum OtoHariIntentCommand: Codable, Equatable, Sendable {
 
     public var isValid: Bool {
         switch normalized() {
+        case .setMusicPreset(let name):
+            return Self.musicPresets.contains(name)
         case .playMusic(let query, _):
             return !query.isEmpty && query.rangeOfCharacter(from: .controlCharacters) == nil
         case .rateCurrentTrack(let stars):
@@ -188,6 +195,8 @@ public final class OtoHariIntentBridge {
     public func enqueue(_ command: OtoHariIntentCommand) {
         let normalized = command.normalized()
         guard normalized.isValid else { return }
+        // A preference change must never be deferred to a later sign-in.
+        if case .setMusicPreset = normalized { return }
         pendingCommand = normalized
     }
 
@@ -222,7 +231,7 @@ public final class OtoHariIntentBridge {
                 }
             }
         }
-        pendingCommand = normalized
+        enqueue(normalized)
         return OtoHariIntentOutcome(succeeded: false, message: "Open OtoHari to connect your library.")
     }
 }
@@ -259,6 +268,19 @@ extension LibraryPlayer: OtoHariIntentExecutor {
             return await performIntentRate(stars: stars)
         case .setSleepTimer(let mode, let minutes):
             return performIntentSleepTimer(mode: mode, minutes: minutes)
+        case .setMusicPreset(let name):
+            guard command.isValid else {
+                return OtoHariIntentOutcome(succeeded: false, message: "Choose a built-in music preset or Off.")
+            }
+            guard !Task.isCancelled, preferences.hasListener, OtoHariIntentBridge.shared.currentExecutor === self else {
+                return OtoHariIntentOutcome(succeeded: false, message: "Open OtoHari to connect your library.")
+            }
+            let target = name == "Off" ? nil : name
+            if preferences.equalizer.music != target { setMusicPreset(target) }
+            let message = usesExternalAudio
+                ? "Music preset saved for local playback. \(name)."
+                : (target == nil ? "Music preset turned off." : "Music preset set to \(name).")
+            return OtoHariIntentOutcome(succeeded: true, message: message)
         }
     }
 

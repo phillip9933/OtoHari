@@ -7,10 +7,12 @@ struct PlaybackGain {
     private var audible = false
     private(set) var factor = 1.0
     private(set) var held = false
+    private(set) var inferredForRetry: Double?
 
     mutating func select(_ requested: ReplayGain) {
         guard requested != mode else { return }
         mode = requested
+        inferredForRetry = nil
         held = false
         if mode == .off { factor = 1 }
     }
@@ -30,6 +32,14 @@ struct PlaybackGain {
         guard held, mode != .off else { return nil }
         var copy = self
         copy.audible = false
+        return copy
+    }
+
+    /// An estimated gain already includes the correct preamp and peak ceiling.
+    /// Preserve the audible scale exactly when a seek or recovery reopens the item.
+    func forRetry(inferredScale: Double?) -> Self? {
+        guard var copy = forRetry else { return nil }
+        if let inferredScale, mode == .track { copy.inferredForRetry = inferredScale }
         return copy
     }
 

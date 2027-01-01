@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Queue Mix choices. The raw values remain stable for existing queues, Shortcuts and watch commands.
 public enum GuestDJMode: String, CaseIterable, Codable, Identifiable, Sendable {
@@ -8,30 +11,59 @@ public enum GuestDJMode: String, CaseIterable, Codable, Identifiable, Sendable {
     case deepCuts
     case artistMix
     case offlineLocal
+    case bridge
+    case freeze
+    case scout
 
-    public var id: String { rawValue }
+    public var serverOnly: Bool { self == .bridge || self == .freeze || self == .scout }
 
-    public var title: String {
+    public var serverMode: String? {
         switch self {
-        case .off: return "Off"
-        case .twofer: return "Artist Pairs"
-        case .stretch: return "Similar Sounds"
-        case .deepCuts: return "Overlooked Tracks"
-        case .artistMix: return "Related Artists"
-        case .offlineLocal: return "Offline Picks"
+        case .deepCuts: return "deep_cut"
+        case .artistMix: return "lineage"
+        case .bridge, .freeze, .scout: return rawValue
+        default: return nil
         }
     }
 
-    public var shortLabel: String { title }
+    public func allowsBoundary(_ current: Track, next: Track?, shuffled: Bool = false) -> Bool {
+        if let next, current.continuesAlbum(next, shuffled: shuffled) { return false }
+        guard serverMode != nil else { return true }
+        guard let next, !current.albumId.isEmpty, !next.albumId.isEmpty else { return self != .bridge }
+        return current.albumId != next.albumId
+    }
 
-    public var subtitle: String {
+    public var id: String { rawValue }
+
+    public var title: String { title(in: .en) }
+    public var shortLabel: String { title }
+    public var subtitle: String { subtitle(in: .en) }
+
+    public func title(in language: AppLanguage) -> String {
         switch self {
-        case .off: return "Play your queue without adding songs."
-        case .twofer: return "Add another song by the same artist."
-        case .stretch: return "Add one or two songs with a similar sound."
-        case .deepCuts: return "Add a less-played or unrated song from this artist or genre."
-        case .artistMix: return "Add a song by this artist or a related artist."
-        case .offlineLocal: return "Add a song from your downloads or cache."
+        case .off: return language[.queueMixOff]
+        case .twofer: return language[.queueMixPairs]
+        case .stretch: return language[.queueMixSounds]
+        case .deepCuts: return language[.queueMixRare]
+        case .artistMix: return language[.queueMixRelated]
+        case .offlineLocal: return language[.queueMixDownloads]
+        case .bridge: return language[.queueMixBridge]
+        case .freeze: return language[.queueMixFreeze]
+        case .scout: return language[.queueMixScout]
+        }
+    }
+
+    public func subtitle(in language: AppLanguage) -> String {
+        switch self {
+        case .off: return language[.queueMixOffHint]
+        case .twofer: return language[.queueMixPairsHint]
+        case .stretch: return language[.queueMixSoundsHint]
+        case .deepCuts: return language[.queueMixRareHint]
+        case .artistMix: return language[.queueMixRelatedHint]
+        case .offlineLocal: return language[.queueMixDownloadsHint]
+        case .bridge: return language[.queueMixBridgeHint]
+        case .freeze: return language[.queueMixFreezeHint]
+        case .scout: return language[.queueMixScoutHint]
         }
     }
 
@@ -43,11 +75,52 @@ public enum GuestDJMode: String, CaseIterable, Codable, Identifiable, Sendable {
         case .deepCuts: return "disc_3"
         case .artistMix: return "users_round"
         case .offlineLocal: return "hard_drive"
+        case .bridge: return "list_music"
+        case .freeze: return "pin"
+        case .scout: return "radio"
         }
     }
 
     public var isActive: Bool { self != .off }
     public var requiresNetwork: Bool { self != .off && self != .offlineLocal }
+}
+
+/// Capture before reading candidates and compare again before inserting. A seek can
+/// revisit the same song, and a queue edit need not change the playing occurrence.
+package struct GuestDJBoundary: Equatable, Sendable {
+    let mode: GuestDJMode
+    let queueID, occurrence: UUID
+    let index, repeatMode: Int
+    let current: String
+    let next: String?
+    let shuffled: Bool
+    package let offlineOnly: Bool
+
+    package init?(mode: GuestDJMode, queueID: UUID, occurrence: UUID, queue: [Track],
+                  index: Int, order: UpcomingOrder, injected: Set<String>, repeatMode: Int,
+                  canPageForward: Bool, offlineOnly: Bool) {
+        guard mode.isActive, repeatMode != 1, queue.count < QueueSnapshot.restoreLimit,
+              order.allowsMix(after: index, size: queue.count) else { return nil }
+        let song = queue[index]
+        let following = queue.indices.contains(index + 1) ? queue[index + 1] : nil
+        guard !injected.contains(song.id), following != nil || !canPageForward else { return nil }
+        if let following, injected.contains(following.id) || following.id == song.id ||
+            song.continuesAlbum(following, shuffled: order.shuffled) { return nil }
+        self.mode = mode
+        self.queueID = queueID
+        self.occurrence = occurrence
+        self.index = index
+        self.repeatMode = repeatMode
+        current = song.id
+        next = following?.id
+        shuffled = order.shuffled
+        self.offlineOnly = offlineOnly
+    }
+
+    // Pages and edits can add the same recording under a different file ID.
+    package func available(_ planned: [Track], in queue: [Track]) -> [Track] {
+        Array(QueueSuggestions(planned).available(in: queue).prefix(max(0, QueueSnapshot.restoreLimit - queue.count)))
+    }
 }
 
 /// Candidate tracks and metadata supplied to `GuestDJPlanner`.
@@ -166,7 +239,7 @@ public enum GuestDJPlanner: Sendable {
         }
 
         switch context.mode {
-        case .off, .offlineLocal:
+        case .off, .offlineLocal, .bridge, .freeze, .scout:
             return []
 
         case .twofer:
@@ -240,7 +313,7 @@ public enum GuestDJPlanner: Sendable {
     ) -> [Track] {
         guard !localTracks.isEmpty else { return [] }
         switch mode {
-        case .off:
+        case .off, .bridge, .freeze, .scout:
             return []
         case .twofer:
             if let next = upcoming.first, sameArtist(next, current) { return [] }
@@ -352,6 +425,56 @@ public enum GuestDJPlanner: Sendable {
 }
 
 public extension DroppedNeedle.LibrarySession {
+    /// Nil permits legacy ranking. A successful empty selection honors DN's private skips.
+    func guestDJServerPicks(mode: GuestDJMode, current: Track, next: Track?, anchor: String?,
+                            excluded: [String]) async throws -> [Track]? {
+        guard let wire = mode.serverMode else { return nil }
+        guard !offlineOnly, mode.allowsBoundary(current, next: next), validID(current.id) else { return [] }
+        let scout = mode == .scout
+        guard !scout || libraryAccess?.restricted == false else { return [] }
+        let limit = mode == .bridge ? 3 : 1
+        var seen = Set<String>()
+        let excludes = Array(excluded.filter { seen.insert($0).inserted }.prefix(200))
+        var body: Row = ["mode": wire, "current_track_id": current.id, "view": scout ? "server" : "mine",
+                         "include_previews": false, "limit": limit, "exclude_track_ids": excludes]
+        if mode == .freeze {
+            guard validID(anchor ?? current.id) else { return [] }
+            body["anchor_track_id"] = anchor ?? current.id
+        }
+        if mode == .bridge {
+            guard let next, validID(next.id) else { return [] }
+            body["next_track_id"] = next.id
+        }
+        var call = request("sound/dj/picks")
+        call.httpMethod = "POST"
+        call.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        call.httpBody = try JSONSerialization.data(withJSONObject: body)
+        try Task.checkCancellation()
+        let reply = try await client.fetch(call, 8_388_608)
+        try Task.checkCancellation()
+        if reply.status == 404 || reply.status == 405 { return nil }
+        guard reply.status == 200, !offlineOnly,
+              let result = try JSONSerialization.jsonObject(with: reply.data) as? Row,
+              result.text("mode") == wire else { return [] }
+        seen.insert(current.id)
+        if let next { seen.insert(next.id) }
+        if let anchor { seen.insert(anchor) }
+        var picks = [Track]()
+        for pick in result.rows("picks") {
+            let row = pick.row("track")
+            if scout {
+                guard pick.text("kind") == "server_track", row.text("place") == "on_server",
+                      libraryAccess?.restricted == false else { continue }
+            } else {
+                guard pick.text("kind") == "local", row.text("place") == "yours" else { continue }
+            }
+            guard let track = playableSoundTrack(row), seen.insert(track.id).inserted else { continue }
+            picks.append(track)
+            if picks.count == limit { break }
+        }
+        return picks
+    }
+
     /// Resolves candidate tracks for an online Guest DJ mode using existing DN endpoints.
     /// Returns empty candidates with zero network calls when offline or `.offlineLocal`.
     func guestDJCandidates(for current: Track, mode: GuestDJMode) async throws -> GuestDJCandidates {
@@ -363,7 +486,7 @@ public extension DroppedNeedle.LibrarySession {
         let artistPin: Pin? = artistID.flatMap { validID($0) ? Pin(.artist, $0, current.artistName, radioID: current.seed?.artist) : nil }
 
         switch mode {
-        case .off, .offlineLocal:
+        case .off, .offlineLocal, .bridge, .freeze, .scout:
             return GuestDJCandidates()
 
         case .twofer:

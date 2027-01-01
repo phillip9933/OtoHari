@@ -63,6 +63,13 @@ final class PhoneSelection: ObservableObject {
         range.end()
     }
 
+    func holdPlaylist(_ picks: [Pick], at index: Int) {
+        // The scroll view can already be tracking a range. Never toggle its first row twice.
+        guard !busy, !isSelecting, picks.indices.contains(index), picks[index].pin.selectableCollection else { return }
+        begin(MusicRows(picks: picks), at: index)
+        range.end()
+    }
+
     fileprivate func begin(_ rows: MusicRows, at index: Int) {
         guard !busy, (0..<rows.count).contains(index) else { return }
         if let old = self.rows, old.local != rows.local || old.picks.isEmpty != rows.picks.isEmpty || old.count > rows.count ||
@@ -338,7 +345,12 @@ struct PhoneSelectionScope: ViewModifier {
     let add: ([Track]) -> Void
     @ObservedObject var model: PhoneSelection
     var removal: PlaylistRemoval? = nil
+    var compactSelection = false
     var manageDownloads = false
+    var libraryChanged: (() -> Void)? = nil
+    var filePlaylists: (([Pin]) -> Void)? = nil
+    @Environment(\.scrollingDockInset) private var dockInset
+    @State private var reviewedAlbums = [Pin]()
     @State private var removingCopies: SavedCopyBatch?
     private struct PendingRemoval {
         let document: PlaylistDocument
@@ -348,10 +360,20 @@ struct PhoneSelectionScope: ViewModifier {
 
     func body(content: Content) -> some View {
         content.environment(\.musicSelection, model)
+            // End the scroll viewport above the selection bar while it is present.
+            .environment(\.scrollingDockInset, model.isSelecting ? 0 : dockInset)
             .safeAreaInset(edge: .bottom, spacing: 4) {
                 if let rows = model.rows { bar(rows) }
             }
-            .onChange(of: route) { _ in model.close(); removing = nil; removingCopies = nil }
+            .sheet(isPresented: Binding(
+                get: { !reviewedAlbums.isEmpty }, set: { if !$0 { reviewedAlbums = [] } }
+            )) {
+                AlbumBatchReview(session: session, pins: reviewedAlbums, expired: expired) { refresh in
+                    reviewedAlbums = []
+                    if refresh { model.close(); libraryChanged?() }
+                }
+            }
+            .onChange(of: route) { _ in model.close(); removing = nil; removingCopies = nil; reviewedAlbums = [] }
             .onChange(of: model.isSelecting) { active in if !active { removingCopies = nil } }
             .modalDialog("Remove from playlist?", isPresented: Binding(
                 get: { removing != nil }, set: { if !$0 { removing = nil } }
@@ -400,7 +422,7 @@ struct PhoneSelectionScope: ViewModifier {
 
     private func bar(_ rows: MusicRows) -> some View {
         PhoneSelectionBar(count: model.range.order.count, busy: model.busy, notice: model.notice,
-            cancel: { model.close() },
+            cancel: { model.close() }, compact: compactSelection,
             all: {
                 model.notice = ""
                 model.range.selectLoaded(rows.count)
@@ -417,6 +439,21 @@ struct PhoneSelectionScope: ViewModifier {
                 Button(role: .destructive) { removingCopies = copies } label: { Label("Remove selected", systemImage: "trash") }
             }
             if !session.offlineOnly && !rows.local {
+                if let filePlaylists, !model.range.order.isEmpty,
+                   model.range.order.allSatisfy({ rows.picks.indices.contains($0) }) {
+                    let pins = model.range.order.map { rows.picks[$0].pin }
+                    let supported = pins.allSatisfy { $0.kind == .playlist }
+                    Button { model.close(); filePlaylists(pins) } label: {
+                        Label(supported ? "Move to folder" : "Folders require regular playlists", systemImage: "folder")
+                    }.disabled(!supported || model.busy)
+                }
+                if libraryChanged != nil, session.libraryAccess != nil, !model.range.order.isEmpty,
+                   model.range.order.allSatisfy({ rows.picks.indices.contains($0) && rows.picks[$0].pin.kind == .album }) {
+                    let selection = model.range.order.map { rows.picks[$0].pin }
+                    Button { reviewedAlbums = selection } label: {
+                        Label("Edit my library", systemImage: "books.vertical")
+                    }
+                }
                 Button { perform(.playlist, rows) } label: { Label("Add to playlist", systemImage: "music.note.list") }
                 if player.downloads != nil {
                     Button { perform(.save, rows) } label: { Label("Save offline", systemImage: "arrow.down.circle") }
@@ -487,6 +524,7 @@ struct PhoneSelectionBar<Tools: View>: View {
     let busy: Bool
     let notice: String
     let cancel: (() -> Void)?
+    var compact = false
     let all, clear, play, shuffle, next, upNext, queue: () -> Void
     @ViewBuilder let tools: () -> Tools
     @Environment(\.listeningColors) private var colors
@@ -501,23 +539,32 @@ struct PhoneSelectionBar<Tools: View>: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button(action: all) {
                     ViewThatFits(in: .horizontal) {
-                        Text("Select loaded").fixedSize()
+                        if !compact { Text("Select loaded").fixedSize() }
                         AppGlyph(name: "list_checks").frame(width: 20, height: 20)
                     }.frame(minWidth: 44, minHeight: 44)
                 }.accessibilityLabel("Select loaded").disabled(busy)
-                Button("Clear", action: clear).frame(minWidth: 44, minHeight: 44).disabled(busy || count == 0)
+                if compact {
+                    batchActions
+                } else {
+                    Button("Clear", action: clear).frame(minWidth: 44, minHeight: 44).disabled(busy || count == 0)
+                }
             }.padding(.leading, cancel == nil ? 12 : 0).padding(.trailing, 10).foregroundStyle(colors.accent)
-            if busy {
-                ProgressView("Preparing selected music…").frame(minHeight: 44)
-            } else {
-                commands.disabled(count == 0)
-                    .opacity(count == 0 ? 0.45 : 1)
-            }
+            if !compact { batchActions }
             if !notice.isEmpty { Text(notice).padding(.top, 6) }
         }.font(.footnote.weight(.medium)).buttonStyle(.plain)
             .foregroundStyle(colors.text).padding(.bottom, 8)
             .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(colors.line))
+    }
+
+    @ViewBuilder private var batchActions: some View {
+        if busy {
+            if compact { ProgressView().accessibilityLabel("Preparing selected music…") }
+            else { ProgressView("Preparing selected music…").frame(minHeight: 44) }
+        } else {
+            commands.disabled(count == 0)
+                .opacity(count == 0 ? 0.45 : 1)
+        }
     }
 
     private var commands: some View {
@@ -534,10 +581,17 @@ struct PhoneSelectionBar<Tools: View>: View {
                     .phoneSurface(colors.action, in: Capsule(), role: .action)
                     .contentShape(Capsule())
             }.accessibilityLabel("Play")
-            PhoneAlbumButton(label: "Shuffle", icon: "shuffle", raised: false) { shuffle() }
-            PhoneAlbumButton(label: "Play next", icon: "list_start", raised: false) { next() }
+            if !compact {
+                PhoneAlbumButton(label: "Shuffle", icon: "shuffle", raised: false) { shuffle() }
+                PhoneAlbumButton(label: "Play next", icon: "list_start", raised: false) { next() }
+            }
             Menu {
                 Section("\(count) selected") {
+                    if compact {
+                        Button("Clear", action: clear)
+                        Button(action: shuffle) { Label("Shuffle", systemImage: "shuffle") }
+                        Button(action: next) { Label("Play next", systemImage: "text.insert") }
+                    }
                     Button { upNext() } label: { Label("Add to Up Next", systemImage: "text.line.first.and.arrowtriangle.forward") }
                     Button { queue() } label: { Label("Add to queue", systemImage: "text.append") }
                     tools()

@@ -71,6 +71,7 @@ private struct TrackFacts: View {
     @State private var checking = true
     @State private var plays: Int64?
     @State private var canCurate = false
+    @State private var sharedRemoval: SharedRemoval?
     @State private var confirmRemove = false
     @State private var removing = false
     @State private var removedReceipt: RemovalReceipt?
@@ -152,7 +153,7 @@ private struct TrackFacts: View {
                 HStack(spacing: 10) {
                     AppGlyph(name: "users_round").frame(width: television ? 24 : 18, height: television ? 24 : 18)
                         .foregroundStyle(colors.accent)
-                    Text("Credits & liner notes")
+                    Text(language[.songCredits])
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(colors.text)
                     Spacer(minLength: 0)
@@ -201,7 +202,7 @@ private struct TrackFacts: View {
                     }
                 } else {
                     Button(removing ? "Removing…" : "Remove file from DN library…", role: .destructive) {
-                        confirmRemove = true
+                        sharedRemoval = nil; confirmRemove = true
                     }
                     #if os(iOS)
                     .listeningSecondary()
@@ -216,25 +217,30 @@ private struct TrackFacts: View {
             guard !television, !session.offlineOnly else { return }
             canCurate = (try? await session.libraryPermissions().canCurate) == true
         }
-        .alert("Remove file from DN library?", isPresented: $confirmRemove) {
+        .alert(sharedRemoval == nil ? "Remove file from DN library?" : "Remove from other people’s libraries?", isPresented: $confirmRemove) {
             Button("Cancel", role: .cancel) {}
-            Button("Move to recycle bin", role: .destructive) {
+            Button(sharedRemoval == nil ? "Move to recycle bin" : "Remove for everyone", role: .destructive) {
+                let confirmation = sharedRemoval
+                sharedRemoval = nil
                 guard !removing else { return }
                 removing = true
                 removalMessage = ""
                 Task {
                     defer { removing = false }
                     do {
-                        let receipt = try await session.removeLibraryTrack(track)
+                        let receipt = try await session.removeLibraryTrack(track, confirmation: confirmation)
                         removedReceipt = receipt
                         removalMessage = receipt.message
+                    } catch let conflict as SharedRemoval {
+                        if conflict.canConfirm { sharedRemoval = conflict; confirmRemove = true }
+                        else { removalMessage = "Other listeners have this song. Only an administrator can remove it." }
                     } catch {
                         removalMessage = "Couldn’t remove file (it may have changed on DroppedNeedle). Reopen to check."
                     }
                 }
             }
         } message: {
-            Text("Moves “\(track.title)” (\(info.codec ?? track.format ?? "audio")) to DroppedNeedle’s recycle bin for everyone on this server. This is separate from offline downloads on this device, and you can put the file back right after or from DroppedNeedle.")
+            Text((sharedRemoval == nil ? "" : "Other listeners have this music. Removing it also takes it out of their libraries. ") + "Moves “\(track.title)” (\(info.codec ?? track.format ?? "audio")) to DroppedNeedle’s recycle bin for everyone on this server. This is separate from offline downloads on this device, and you can put the file back right after or from DroppedNeedle.")
         }
         .task(id: track.id) {
             plays = try? await session.serverPlays(track)
@@ -478,12 +484,14 @@ private struct SignalDetails: View {
     let track: Track
     var dismiss: (() -> Void)? = nil
     @State private var source: (text: String, fidelity: SignalFidelity)?
+    @State private var analysis: TrackAnalysis?
     @State private var selectedStage: SignalStage?
     @State private var showAudioDsp = false
     @State private var pendingOpenAudioDsp = false
 
     var body: some View {
-        let sourceText = source?.text ?? language[.signalChecking]
+        let details = analysis?.summary(language) ?? ""
+        let sourceText = (source?.text ?? language[.signalChecking]) + (details.isEmpty ? "" : "\n" + details)
         let sourceLossless = source?.fidelity.isLossless == true
         let sourceHiRes = source?.fidelity == .hiRes
         let sourceTone: SignalTone = sourceLossless ? .lossless : .standard
@@ -568,7 +576,7 @@ private struct SignalDetails: View {
                     SignalStageNode(title: language[.signalProcessing], tone: processingTone, badge: processingBadge, last: false,
                                     onTap: { selectedStage = .processing }) {
                         Text(language[.speed] + " · " + speedLabel(player.speed)).font(.subheadline).foregroundStyle(colors.muted)
-                        Text(language[.signalEqualizer] + " · " + (sound.enabled ? language[.signalEnabled] : language[.signalDisabled])).font(.subheadline).foregroundStyle(colors.muted)
+                        Text(language[.signalEqualizer] + " · " + (sound.parametric != nil ? language[.peakTitle] : sound.hasActiveEqualizer ? language[.signalEnabled] : language[.signalDisabled])).font(.subheadline).foregroundStyle(colors.muted)
                         Text(language[.signalGain] + " · " + language.signalValue(sound.gain.rawValue)).font(.subheadline).foregroundStyle(colors.muted)
                         if let extraStages = dspSummary?.activeStages.filter({ $0.id != "speed" && $0.id != "equalizer" && $0.id != "gain" }) {
                             ForEach(extraStages, id: \.id) { stage in
@@ -637,6 +645,7 @@ private struct SignalDetails: View {
         .task(id: track.id) {
             if track.id == player.current?.id { player.refreshOutput() }
             source = nil
+            analysis = nil
             let report = try? await session.trackReport(track)
             guard !Task.isCancelled else { return }
             if let report, !report.audio.isEmpty {
@@ -647,6 +656,9 @@ private struct SignalDetails: View {
                 let text = metadata.audio.isEmpty ? language[.appUnavailable] : metadata.audio + " · " + language[.signalMetadata]
                 source = (text, metadata.fidelity)
             }
+            guard !session.offlineOnly else { return }
+            let measurements = try? await session.audioAnalysis(track.id)
+            if !Task.isCancelled { analysis = measurements }
         }
         .onChange(of: track.id) { _ in selectedStage = nil }
         .sheet(item: $selectedStage, onDismiss: {
@@ -870,7 +882,7 @@ private struct SignalStageDetailSheet: View {
                         case .processing:
                             detailRow(language[.speed], speedLabel(speed))
                             if let sound {
-                                detailRow(language[.signalEqualizer], sound.enabled ? language[.signalEnabled] : language[.signalDisabled])
+                                detailRow(language[.signalEqualizer], sound.parametric != nil ? language[.peakTitle] : sound.hasActiveEqualizer ? language[.signalEnabled] : language[.signalDisabled])
                                 detailRow(language[.signalGain], language.signalValue(sound.gain.rawValue))
                                 if let stages = dspSummary?.stages {
                                     ForEach(stages.filter { $0.id != "speed" && $0.id != "equalizer" && $0.id != "gain" }, id: \.id) { stage in
@@ -880,7 +892,7 @@ private struct SignalStageDetailSheet: View {
                             }
                             detailRow("Status", dspActive ? "Active DSP" : "Bit-untouched bypass")
                             if let openAudioDsp {
-                                Button("Audio DSP & Headroom") { openAudioDsp() }
+                                Button("Audio processing (DSP)") { openAudioDsp() }
                                     .listeningSecondary()
                                     .frame(maxWidth: .infinity)
                                     .padding(.top, 8)

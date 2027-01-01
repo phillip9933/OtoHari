@@ -203,7 +203,32 @@ package final class ServerRouteController: @unchecked Sendable {
     private var health: LANHealth = .unknown
     private var _lastError: String?
     private var observers: [UUID: @Sendable (ServerRouteState) -> Void] = [:]
-    private var inFlightProbe: Task<ServerRouteProbeResult, Never>?
+    private var inFlightProbe: (id: UUID, task: Task<ServerRouteProbeResult, Never>)?
+    private var connectionTests = [UUID: Task<ServerRouteProbeResult, Never>]()
+    private var disabled = false
+    private var routeGeneration: UInt64 = 0
+
+    // Call under lock and cancel the returned tasks after unlocking. Cancellation alone
+    // cannot keep an already completed request from recording health for a different LAN.
+    private func invalidateProbesLocked() -> [Task<ServerRouteProbeResult, Never>] {
+        routeGeneration &+= 1
+        var tasks = Array(connectionTests.values)
+        if let inFlightProbe { tasks.append(inFlightProbe.task) }
+        inFlightProbe = nil
+        return tasks
+    }
+
+    var offlineOnly: Bool {
+        get { lock.withLock { disabled } }
+        set {
+            let pending = lock.withLock { () -> [Task<ServerRouteProbeResult, Never>] in
+                disabled = newValue
+                guard disabled else { return [] }
+                return invalidateProbesLocked()
+            }
+            for task in pending { task.cancel() }
+        }
+    }
     #if canImport(Network)
     private var monitor: NWPathMonitor?
     #endif
@@ -283,6 +308,7 @@ package final class ServerRouteController: @unchecked Sendable {
         }
 
         lock.lock()
+        var pending = [Task<ServerRouteProbeResult, Never>]()
         let oldConfig = _config
         _config = clean
         _lanURL = parsedLAN
@@ -291,41 +317,34 @@ package final class ServerRouteController: @unchecked Sendable {
             oldConfig.bypassProxyOnLAN != clean.bypassProxyOnLAN || oldConfig.allowLocalHTTP != clean.allowLocalHTTP {
             health = .unknown
             _lastError = nil
-            inFlightProbe?.cancel()
-            inFlightProbe = nil
+            pending = invalidateProbesLocked()
         }
         let shouldMonitor = liveEvents && parsedLAN != nil
         let snapshot = buildStateLocked(currentTime: now())
         let list = Array(observers.values)
         lock.unlock()
 
+        for task in pending { task.cancel() }
         updatePathMonitor(active: shouldMonitor)
         for handler in list { handler(snapshot) }
     }
 
     package func updateNetwork(_ network: ServerRouteNetwork) {
-        var shouldWarmProbe = false
         lock.lock()
         guard _network != network else { lock.unlock(); return }
-        let wasEligible = isNetworkEligibleForLANLocked(_network)
         _network = network
-        let nowEligible = isNetworkEligibleForLANLocked(network)
-        if !nowEligible {
-            _lastError = nil
-            inFlightProbe?.cancel()
-            inFlightProbe = nil
-        } else if !wasEligible {
-            health = .unknown
-            _lastError = nil
-            shouldWarmProbe = liveEvents && _lanURL != nil && _config.mode == .auto
-        }
+        let pending = invalidateProbesLocked()
+        health = .unknown
+        _lastError = nil
+        let shouldWarmProbe = liveEvents && !disabled && _config.mode == .auto && isNetworkEligibleForLANLocked(network)
         let snapshot = buildStateLocked(currentTime: now())
         let list = Array(observers.values)
         lock.unlock()
 
+        for task in pending { task.cancel() }
         for handler in list { handler(snapshot) }
         if shouldWarmProbe {
-            Task { _ = await self.probeLANIfNeeded() }
+            Task { await self.probeLANIfNeeded() }
         }
     }
 
@@ -355,105 +374,119 @@ package final class ServerRouteController: @unchecked Sendable {
     func execute(
         _ request: URLRequest,
         limit: Int,
-        originalFetch: @escaping (URLRequest, Int) async throws -> Reply,
-        schemaProbe: Bool = false
+        schemaProbe: Bool = false,
+        logout: Bool = false
     ) async throws -> Reply {
+        // Logout remains an explicit user action even offline. Never warm the route for it offline.
+        func dispatch(_ call: URLRequest) async throws -> Reply {
+            try Task.checkCancellation()
+            if offlineOnly && !logout { throw URLError(.notConnectedToInternet) }
+            return try await fetch(call, limit)
+        }
         guard targetsServer(request.url) else {
-            return try await originalFetch(request, limit)
+            return try await dispatch(request)
         }
 
-        lock.lock()
-        let snapshotConfig = _config
-        let targetLAN = _lanURL
-        let activeLANProxy = lanProxy
-        let eligible = isNetworkEligibleForLANLocked(_network)
-        let currentHealth = health
-        let currentTime = now()
-        lock.unlock()
+        let (snapshotConfig, targetLAN, activeLANProxy, eligible) = lock.withLock {
+            (_config, _lanURL, lanProxy, isNetworkEligibleForLANLocked(_network))
+        }
 
         guard let targetLAN else {
             let call = Self.prepareRequest(request, for: .wan, remoteURL: remoteURL, lanURL: nil,
                                            config: snapshotConfig, remoteProxy: remoteProxy, lanProxy: nil, schemaProbe: schemaProbe)
-            return try await originalFetch(call, limit)
+            return try await dispatch(call)
         }
 
         switch snapshotConfig.mode {
         case .wan:
             let call = Self.prepareRequest(request, for: .wan, remoteURL: remoteURL, lanURL: targetLAN,
                                            config: snapshotConfig, remoteProxy: remoteProxy, lanProxy: activeLANProxy, schemaProbe: schemaProbe)
-            return try await originalFetch(call, limit)
+            return try await dispatch(call)
         case .lan:
             let call = Self.prepareRequest(request, for: .lan, remoteURL: remoteURL, lanURL: targetLAN,
                                            config: snapshotConfig, remoteProxy: remoteProxy, lanProxy: activeLANProxy, schemaProbe: schemaProbe)
-            return try await originalFetch(call, limit)
+            return try await dispatch(call)
         case .auto:
             guard eligible else {
                 let call = Self.prepareRequest(request, for: .wan, remoteURL: remoteURL, lanURL: targetLAN,
                                                config: snapshotConfig, remoteProxy: remoteProxy, lanProxy: activeLANProxy, schemaProbe: schemaProbe)
-                return try await originalFetch(call, limit)
+                return try await dispatch(call)
             }
 
-            let needsProbe: Bool
-            switch currentHealth {
-            case .unknown: needsProbe = true
-            case .unreachable(let until): needsProbe = currentTime >= until
-            case .reachable: needsProbe = false
+            await probeLANIfNeeded()
+            let (active, latestConfig, latestLAN, latestLANProxy, generation) = lock.withLock {
+                (resolvedRouteKindLocked(currentTime: now()), _config, _lanURL, lanProxy, routeGeneration)
             }
-
-            if needsProbe {
-                _ = await probeLANIfNeeded()
-            }
-
-            lock.lock()
-            let active = resolvedRouteKindLocked(currentTime: now())
-            let latestConfig = _config
-            let latestLAN = _lanURL
-            let latestLANProxy = lanProxy
-            lock.unlock()
 
             guard active == .lan else {
                 let call = Self.prepareRequest(request, for: .wan, remoteURL: remoteURL, lanURL: latestLAN,
                                                config: latestConfig, remoteProxy: remoteProxy, lanProxy: latestLANProxy, schemaProbe: schemaProbe)
-                return try await originalFetch(call, limit)
+                return try await dispatch(call)
             }
 
             let lanCall = Self.prepareRequest(request, for: .lan, remoteURL: remoteURL, lanURL: latestLAN,
                                               config: latestConfig, remoteProxy: remoteProxy, lanProxy: latestLANProxy, schemaProbe: schemaProbe)
+            let safeToReplay = lanCall.httpMethod == "GET" || lanCall.httpMethod == "HEAD"
+            let reply: Reply?
             do {
-                let reply = try await originalFetch(lanCall, limit)
-                if (502...504).contains(reply.status) {
-                    markLANUnreachable(error: "HTTP \(reply.status)")
-                    let wanCall = Self.prepareRequest(request, for: .wan, remoteURL: remoteURL, lanURL: latestLAN,
-                                                      config: latestConfig, remoteProxy: remoteProxy, lanProxy: latestLANProxy, schemaProbe: schemaProbe)
-                    return try await originalFetch(wanCall, limit)
-                }
-                return reply
+                reply = try await dispatch(lanCall)
             } catch {
-                if error is DNError || error is CancellationError { throw error }
-                guard Self.shouldFailoverToWAN(error: error, request: lanCall) else { throw error }
-                markLANUnreachable(error: error.localizedDescription)
-                let wanCall = Self.prepareRequest(request, for: .wan, remoteURL: remoteURL, lanURL: latestLAN,
-                                                  config: latestConfig, remoteProxy: remoteProxy, lanProxy: latestLANProxy, schemaProbe: schemaProbe)
-                return try await originalFetch(wanCall, limit)
+                try Task.checkCancellation()
+                guard !offlineOnly, let transport = error as? URLError,
+                      Self.routeFailure(transport) else { throw error }
+                recordLANHealth(generation: generation, error: error.localizedDescription)
+                guard safeToReplay || Self.failedBeforeSending(transport) else { throw error }
+                reply = nil
             }
+            if let reply {
+                guard (502...504).contains(reply.status) else { return reply }
+                recordLANHealth(generation: generation, error: "HTTP \(reply.status)")
+                // A gateway failure can follow a committed write, including playback/stop.
+                guard safeToReplay else { return reply }
+            }
+            // A failed WAN fallback must never enter the LAN catch and issue a third request.
+            let wanCall = Self.prepareRequest(request, for: .wan, remoteURL: remoteURL, lanURL: latestLAN,
+                                              config: latestConfig, remoteProxy: remoteProxy, lanProxy: latestLANProxy, schemaProbe: schemaProbe)
+            return try await dispatch(wanCall)
         }
     }
 
     @discardableResult
     package func testConnection() async -> ServerRouteProbeResult {
-        lock.lock()
-        let snapshotConfig = _config
-        let targetLAN = _lanURL
-        let eligible = isNetworkEligibleForLANLocked(_network)
-        lock.unlock()
+        // Explicit tests can include a LAN probe and a WAN fallback. Stop both on offline mode.
+        let id = UUID()
+        let test = lock.withLock { () -> Task<ServerRouteProbeResult, Never>? in
+            guard !disabled, !Task.isCancelled else { return nil }
+            let generation = routeGeneration
+            let task = Task { await self.testRoutes(generation: generation) }
+            connectionTests[id] = task
+            return task
+        }
+        guard let test else {
+            let snapshot = state
+            return ServerRouteProbeResult(route: snapshot.activeRoute, url: snapshot.activeURL, reachable: false,
+                                          statusCode: nil, errorMessage: offlineOnly ? "Offline mode is enabled." : nil)
+        }
+        defer { lock.withLock { connectionTests[id] = nil } }
+        return await withTaskCancellationHandler {
+            await test.value
+        } onCancel: {
+            test.cancel()
+        }
+    }
+
+    private func testRoutes(generation: UInt64) async -> ServerRouteProbeResult {
+        let (snapshotConfig, targetLAN, eligible) = lock.withLock {
+            (_config, _lanURL, isNetworkEligibleForLANLocked(_network))
+        }
 
         if let targetLAN, snapshotConfig.mode == .lan || (snapshotConfig.mode == .auto && eligible) {
-            let lanResult = await runProbe(route: .lan, baseURL: targetLAN)
+            let lanResult = await runProbe(route: .lan, baseURL: targetLAN, generation: generation)
             if lanResult.reachable {
                 return lanResult
             }
             if snapshotConfig.mode == .auto {
-                let wanResult = await runProbe(route: .wan, baseURL: remoteURL)
+                let wanResult = await runProbe(route: .wan, baseURL: remoteURL, generation: generation)
                 if wanResult.reachable {
                     return ServerRouteProbeResult(
                         route: .wan,
@@ -467,44 +500,37 @@ package final class ServerRouteController: @unchecked Sendable {
             return lanResult
         }
 
-        return await runProbe(route: .wan, baseURL: remoteURL)
+        return await runProbe(route: .wan, baseURL: remoteURL, generation: generation)
     }
 
-    private func probeLANIfNeeded() async -> ServerRouteProbeResult {
-        lock.lock()
-        guard let targetLAN = _lanURL else {
-            lock.unlock()
-            return ServerRouteProbeResult(route: .wan, url: remoteURL, reachable: false, statusCode: nil, errorMessage: nil)
-        }
-        if let existing = inFlightProbe {
-            lock.unlock()
-            return await existing.value
-        }
-        let task = Task<ServerRouteProbeResult, Never> { [weak self] in
-            guard let self else {
-                return ServerRouteProbeResult(route: .wan, url: targetLAN, reachable: false, statusCode: nil, errorMessage: nil)
+    private func probeLANIfNeeded() async {
+        let task = lock.withLock { () -> Task<ServerRouteProbeResult, Never>? in
+            guard !disabled, !Task.isCancelled, _config.mode == .auto, isNetworkEligibleForLANLocked(_network),
+                  let targetLAN = _lanURL else { return nil }
+            if let existing = inFlightProbe { return existing.task }
+            // A foreground request may have finished before the warm task got a chance to start.
+            switch health {
+            case .reachable: return nil
+            case .unreachable(let until) where now() < until: return nil
+            default: break
             }
-            let result = await self.runProbe(route: .lan, baseURL: targetLAN)
-            self.clearInFlightProbe()
-            return result
+            let id = UUID()
+            let generation = routeGeneration
+            let created = Task {
+                let result = await self.runProbe(route: .lan, baseURL: targetLAN, generation: generation)
+                self.lock.withLock {
+                    if self.inFlightProbe?.id == id { self.inFlightProbe = nil }
+                }
+                return result
+            }
+            inFlightProbe = (id, created)
+            return created
         }
-        inFlightProbe = task
-        lock.unlock()
-        return await task.value
+        if let task { _ = await task.value }
     }
 
-    private func clearInFlightProbe() {
-        lock.lock()
-        inFlightProbe = nil
-        lock.unlock()
-    }
-
-    private func runProbe(route: ServerRouteKind, baseURL: URL) async -> ServerRouteProbeResult {
-        lock.lock()
-        let snapshotConfig = _config
-        let targetLAN = _lanURL
-        let activeLANProxy = lanProxy
-        lock.unlock()
+    private func runProbe(route: ServerRouteKind, baseURL: URL, generation: UInt64) async -> ServerRouteProbeResult {
+        let (snapshotConfig, targetLAN, activeLANProxy) = lock.withLock { (_config, _lanURL, lanProxy) }
 
         let probeURL = baseURL.appendingPathComponent("api/v3/version")
         var head = URLRequest(url: probeURL, cachePolicy: .reloadIgnoringLocalCacheData)
@@ -514,25 +540,36 @@ package final class ServerRouteController: @unchecked Sendable {
         head = Self.prepareRequest(head, for: route, remoteURL: remoteURL, lanURL: targetLAN,
                                    config: snapshotConfig, remoteProxy: remoteProxy, lanProxy: activeLANProxy)
 
+        func check() throws {
+            try Task.checkCancellation()
+            guard lock.withLock({ !disabled && routeGeneration == generation }) else { throw CancellationError() }
+        }
         do {
+            try check()
             var reply = try await fetch(head, 4096)
+            try check()
             if reply.status == 405 {
                 var get = head
                 get.httpMethod = "GET"
                 reply = try await fetch(get, 4096)
+                try check()
             }
             if (200..<300).contains(reply.status) {
                 if route == .lan {
-                    markLANReachable()
+                    recordLANHealth(generation: generation)
                 }
                 return ServerRouteProbeResult(route: route, url: baseURL, reachable: true, statusCode: reply.status, errorMessage: nil)
             }
             let message = "HTTP \(reply.status)"
             if route == .lan {
-                markLANUnreachable(error: message)
+                recordLANHealth(generation: generation, error: message)
             }
             return ServerRouteProbeResult(route: route, url: baseURL, reachable: false, statusCode: reply.status, errorMessage: message)
         } catch {
+            if Task.isCancelled || error is CancellationError || offlineOnly {
+                return ServerRouteProbeResult(route: route, url: baseURL, reachable: false, statusCode: nil,
+                                              errorMessage: offlineOnly ? "Offline mode is enabled." : nil)
+            }
             let message: String
             if case DNError.signedOut = error {
                 message = "Authentication rejected on \(route.rawValue)."
@@ -540,25 +577,16 @@ package final class ServerRouteController: @unchecked Sendable {
                 message = error.localizedDescription
             }
             if route == .lan {
-                markLANUnreachable(error: message)
+                recordLANHealth(generation: generation, error: message)
             }
             return ServerRouteProbeResult(route: route, url: baseURL, reachable: false, statusCode: nil, errorMessage: message)
         }
     }
 
-    private func markLANReachable() {
+    private func recordLANHealth(generation: UInt64, error: String? = nil) {
         lock.lock()
-        health = .reachable
-        _lastError = nil
-        let snapshot = buildStateLocked(currentTime: now())
-        let list = Array(observers.values)
-        lock.unlock()
-        for handler in list { handler(snapshot) }
-    }
-
-    private func markLANUnreachable(error: String) {
-        lock.lock()
-        health = .unreachable(until: now() + cooldownSeconds)
+        guard generation == routeGeneration, !disabled else { lock.unlock(); return }
+        health = error == nil ? .reachable : .unreachable(until: now() + cooldownSeconds)
         _lastError = error
         let snapshot = buildStateLocked(currentTime: now())
         let list = Array(observers.values)
@@ -702,19 +730,20 @@ package final class ServerRouteController: @unchecked Sendable {
         return out
     }
 
-    private static func shouldFailoverToWAN(error: Error, request: URLRequest) -> Bool {
-        guard let urlError = error as? URLError else { return false }
-        let isPlaybackStop = request.url?.path.hasSuffix("/api/v3/playback/stop") == true
-        switch urlError.code {
-        case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet,
-             .internationalRoamingOff, .callIsActive, .dataNotAllowed:
-            return true
-        case .timedOut, .networkConnectionLost, .secureConnectionFailed, .serverCertificateUntrusted,
+    private static func failedBeforeSending(_ error: URLError) -> Bool {
+        switch error.code {
+        case .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed: return true
+        default: return false
+        }
+    }
+
+    private static func routeFailure(_ error: URLError) -> Bool {
+        switch error.code {
+        case .notConnectedToInternet, .internationalRoamingOff, .callIsActive, .dataNotAllowed,
+             .timedOut, .networkConnectionLost, .secureConnectionFailed, .serverCertificateUntrusted,
              .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid:
-            // Preserve DroppedNeedle's invariant: never retry an ambiguous playback/stop.
-            return !isPlaybackStop
-        default:
-            return false
+            return true
+        default: return failedBeforeSending(error)
         }
     }
 

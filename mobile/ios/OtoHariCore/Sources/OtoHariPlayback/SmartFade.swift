@@ -283,6 +283,7 @@ struct SmartFade {
     struct Edge {
         let levels, peaks: [Double]
         let duration: Double
+        var pulse: [Double] = []
 
         var valid: Bool {
             (0.8...3600).contains(duration) && !levels.isEmpty && levels.count == peaks.count
@@ -392,6 +393,7 @@ struct SmartFade {
     let tailSilence, headStart, overlap: Int
     let fadeIn, fadeOut: Int
     let rhythmic: Bool
+    private(set) var downbeat = false
     let tailSoft, headSoft: Int
     let tailBody, headBody: Double
     let tailReference, headReference: Reference
@@ -419,7 +421,9 @@ struct SmartFade {
         headReference = incoming
 
         if a.soft == 0, b.soft == 0, a.silence == 0, b.silence == 0 {
-            let aligned = Self.rhythmicOverlap(tail, head, limit: limit)
+            let bar = BarAlignment.overlap(tail.pulse, head.pulse, cap: limit)
+            downbeat = bar > 0
+            let aligned = bar > 0 ? bar : Self.rhythmicOverlap(tail, head, limit: limit)
             guard aligned > 0 else { return nil }
             overlap = aligned
             fadeIn = aligned
@@ -484,7 +488,8 @@ struct SmartFade {
             : ""
         if rhythmic {
             kind = .beatMatch
-            criteria = "No soft edges or silence detected (0 ms tail, 0 ms head), and rhythmic pulses aligned within the \(SmartFadeSummary.formatMs(limit)) cap for a \(overlap) ms beat-matched crossfade."
+            criteria = downbeat ? "Aligned the first beat of each bar across at least four matching beats. Playback speed stays the same." :
+                "No soft edges or silence detected (0 ms tail, 0 ms head), and rhythmic pulses aligned within the \(SmartFadeSummary.formatMs(limit)) cap for a \(overlap) ms beat-matched crossfade."
         } else if overlap <= 50 && (tailSilence + headStart) >= 200 {
             kind = .silenceTrim
             criteria = "Soft edges were under 400 ms (\(tailSoft) ms outro, \(headSoft) ms intro), while measured dead air totaled \(tailSilence + headStart) ms (\(tailSilence) ms tail + \(headStart) ms head ≥ 200 ms). Trimming silence with a \(overlap) ms micro-splice."

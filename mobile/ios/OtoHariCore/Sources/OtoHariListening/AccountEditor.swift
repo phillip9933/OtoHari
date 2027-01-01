@@ -17,15 +17,19 @@ struct AccountEditor: View {
     @State private var picking: Int?
     @State private var artists = [String: String]()
 
+    @State private var measurements = false
+    @State private var soundEnabled: Bool?
+    private var checkSound: Bool { tracks && !session.offlineOnly }
+    private var soundTags: Bool { checkSound && soundEnabled == true }
+    private var needsSound: Bool { rules.usesSoundTags && !soundTags }
+    private var needsMeasurements: Bool { rules.usesMeasurements && !measurements }
+    private var canApply: Bool { rules.valid && !needsSound && !needsMeasurements }
     private var playlist: Bool { destination == nil }
     private var tracks: Bool { playlist || destination == .tracks || destination == .favorites }
     // Beta 2 introduced the library profile and extended rules together.
     private var extended: Bool { session.libraryAccess != nil || rules.extended }
     private var fields: [RuleField] {
-        RuleField.allCases.filter {
-            if !extended && $0.extended { return false }
-            return destination == .favorites ? $0 != .favorite : tracks || [.rating, .favorite].contains($0) || (destination == .albums && $0.albumField)
-        }
+        RuleField.allCases.filter { $0.available(destination, extendedRules: extended, soundTags: soundTags, measurements: measurements) }
     }
     private var named: Bool {
         let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -74,6 +78,24 @@ struct AccountEditor: View {
     }
 
     var body: some View {
+        content.task(id: checkSound ? session.sessionScope : nil) {
+            measurements = false
+            soundEnabled = nil
+            guard checkSound else { return }
+            do {
+                let status = try await session.soundStatus()
+                guard !Task.isCancelled else { return }
+                measurements = true
+                soundEnabled = status.enabled
+            } catch {
+                guard !Task.isCancelled else { return }
+                if case DNError.signedOut = error { expired(); return }
+                soundEnabled = false
+            }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         if preview {
             SmartPreview(account: rules, session: session, rules: SmartRules(), expired: expired) { preview = false }
         } else if let index = picking, editing.rules.indices.contains(index) {
@@ -95,17 +117,25 @@ struct AccountEditor: View {
                         .font(.title3.bold()).foregroundStyle(colors.text).lineLimit(1).accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 0)
                     if !playlist {
-                        Button("Apply", action: save).listeningPrimary().disabled(!rules.valid)
+                        Button("Apply", action: save).listeningPrimary().disabled(!canApply)
                     }
                 }
                 #else
                 HStack {
                     Button("Cancel", action: close)
                     Spacer()
-                    if playlist && rules.valid { Button("Preview tracks") { preview = true } }
-                    if named && rules.valid { Button(playlist ? "Save to DN" : "Apply", action: save) }
+                    if playlist && canApply { Button("Preview tracks") { preview = true } }
+                    if named && canApply { Button(playlist ? "Save to DN" : "Apply", action: save) }
                 }
                 #endif
+                if needsMeasurements && !needsSound {
+                    Text(checkSound && soundEnabled == nil ? "Checking audio measurements…" :
+                        "Audio measurement rules and sorting require a connection to DN 3.6 or later.").foregroundStyle(.secondary)
+                }
+                if needsSound {
+                    Text(checkSound && soundEnabled == nil ? "Checking sound analysis…" :
+                            "Sound tags need a connection to DN with sound analysis enabled.").foregroundStyle(.secondary)
+                }
                 ScrollView {
                     VStack(alignment: .leading, spacing: television ? 36 : 14) {
                         if destination == .favorites { Text("Only favorite tracks").foregroundStyle(.secondary) }
@@ -136,11 +166,11 @@ struct AccountEditor: View {
                 if playlist {
                     Divider().background(colors.line)
                     HStack(spacing: 10) {
-                        if rules.valid {
+                        if canApply {
                             Button("Preview tracks") { preview = true }.frame(maxWidth: .infinity).listeningSecondary()
                         }
                         Button("Save to DN", action: save).frame(maxWidth: .infinity).listeningPrimary()
-                            .disabled(!(named && rules.valid))
+                            .disabled(!(named && canApply))
                     }
                 }
                 #endif
@@ -185,12 +215,12 @@ struct AccountEditor: View {
         }
     }
 
-    private func number(_ title: String, _ value: String, _ edit: @escaping (String) -> Void) -> some View {
+    private func number(_ title: String, _ value: String, signed: Bool = false, _ edit: @escaping (String) -> Void) -> some View {
         TextField(title, text: Binding(get: { value }, set: { text in
-            if text.count <= 7 && text.allSatisfy({ $0 >= "0" && $0 <= "9" }) { edit(text) }
+            if text.count <= 7 && text.dropFirst(signed && text.first == "-" ? 1 : 0).allSatisfy({ $0 >= "0" && $0 <= "9" }) { edit(text) }
         })).listeningInput()
         #if os(iOS)
-        .keyboardType(.numberPad)
+        .keyboardType(signed ? .numbersAndPunctuation : .numberPad)
         #endif
     }
 
@@ -200,14 +230,18 @@ struct AccountEditor: View {
     private enum RuleChoice: Equatable {
         case field(Int, RuleField)
         case comparison(Int, String)
+        case soundTag(Int, SoundTag)
     }
     @State private var menuChoice: RuleChoice?
 
     private func applyChoice(_ choice: RuleChoice) {
         switch choice {
         case let .field(index, field):
-            guard editing.rules.indices.contains(index), editing.rules[index].field != field else { return }
+            guard fields.contains(field), editing.rules.indices.contains(index), editing.rules[index].field != field else { return }
             changeGroup { $0.rules[index] = field.rule() }
+        case let .soundTag(index, tag):
+            guard soundTags, editing.rules.indices.contains(index), editing.rules[index].field == .soundTag else { return }
+            changeGroup { $0.rules[index].value = tag.rawValue }
         case let .comparison(index, op):
             guard editing.rules.indices.contains(index) else { return }
             let rule = editing.rules[index]
@@ -300,6 +334,20 @@ struct AccountEditor: View {
         case .artist, .albumArtist, .genre:
             let label = rule.field.artistID ? artists[rule.value] ?? names[rule.value] ?? rule.value : rule.value
             Button(label.isEmpty ? "Choose " + rule.field.label.lowercased() : label) { picking = i }.listeningSecondary()
+        case .soundTag:
+            if soundTags, let tag = SoundTag(rawValue: rule.value) {
+                #if os(iOS)
+                PhoneSettingsChoice(label: "Rule \(i + 1) sound tag", options: SoundTag.allCases,
+                                    selection: Binding(get: { tag }, set: { menuChoice = .soundTag(i, $0) }),
+                                    name: { $0.label })
+                #else
+                choices(SoundTag.allCases.map(\.label), SoundTag.allCases.firstIndex(of: tag)) { index in
+                    changeGroup { $0.rules[i].value = SoundTag.allCases[index].rawValue }
+                }
+                #endif
+            } else {
+                Text(SoundTag(rawValue: rule.value)?.label ?? rule.value).foregroundStyle(.secondary)
+            }
         case .rating:
             #if os(iOS)
             ratingStars(i, rule)
@@ -310,10 +358,18 @@ struct AccountEditor: View {
             #endif
         default:
             let plays = rule.op == "at_least" ? "Plays · 1–1,000,000" : "Plays · 0–1,000,000"
-            let title = rule.field == .year ? "Year · 1800–2100" : rule.field.days ? "Days · 1–36,500" :
-                rule.field == .duration ? "Seconds · up to 86,400" : plays
-            number(title, rule.value) { text in changeGroup { $0.rules[i].value = text } }
-            if rule.op == "between" { number("Through", rule.end) { text in changeGroup { $0.rules[i].end = text } } }
+            let title = switch rule.field {
+            case .dynamicRange: "Dynamic range · 0–60"
+            case .loudnessRange: "Loudness range · 0–100 LU"
+            case .truePeak: "True peak · −60 to 12 dBTP"
+            case .peakRatio: "Peak-to-loudness ratio · 0–60 dB"
+            case .year: "Year · 1800–2100"
+            case .last, .added: "Days · 1–36,500"
+            case .duration: "Seconds · up to 86,400"
+            default: plays
+            }
+            number(title, rule.value, signed: rule.field == .truePeak) { text in changeGroup { $0.rules[i].value = text } }
+            if rule.op == "between" { number("Through", rule.end, signed: rule.field == .truePeak) { text in changeGroup { $0.rules[i].end = text } } }
             if rule.field == .last && rule.op == "not_in_last" { Text("Includes never played tracks.").font(.caption).foregroundStyle(.secondary) }
         }
     }
@@ -324,7 +380,7 @@ struct AccountEditor: View {
             change { $0.sort = AccountRules.sorts[i]; $0.playlistOrder = nil }
         }
         if playlist && extended {
-            let extra = PlaylistOrder.allCases
+            let extra = PlaylistOrder.allCases.filter { measurements || $0 != .dynamicRange }
             choices(extra.map(\.label), rules.playlistOrder.flatMap { extra.firstIndex(of: $0) }) { index in
                 change { $0.sort = .title; $0.playlistOrder = extra[index] }
             }

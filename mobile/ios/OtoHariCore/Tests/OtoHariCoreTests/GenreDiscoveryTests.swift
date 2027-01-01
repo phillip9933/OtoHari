@@ -61,7 +61,7 @@ final class GenreDiscoveryClientTests: ClientFixture {
 
     func testGenreOwnershipAndPopularPaging() async throws {
         let response = """
-        {"genre":"R&B / Soul","library":{"albums":[{"title":"Local","local_id":"L","in_library":true}],
+        {"genre":"R&B / Soul","genre_artwork":{"albums":[{"album_id":"L"},{"album_id":"L"},{"album_id":"https://invalid/unsafe"},{"album_id":"two"},{"album_id":"three"},{"album_id":"four"},{"album_id":"five"}]},"library":{"albums":[{"title":"Local","local_id":"L","in_library":true}],
          "artists":[{"name":"Band","in_library":true,"local_id":"A"}]},
          "popular":{"albums":[{"title":"New","artist_name":"Singer","in_library":false,"local_id":"bad","release_date":"1998"}],
          "artists":[{"name":"Popular artist","musicbrainz_id":"11111111-1111-4111-8111-111111111111"}],
@@ -71,6 +71,7 @@ final class GenreDiscoveryClientTests: ClientFixture {
         let session = try await fixture(providers, challenge, token, response, next).link(name: "TV") { _ in }
         let pin = try XCTUnwrap(genreGuide(" R&B / Soul ")?.genre)
         let first = try await session.genrePage(pin)
+        XCTAssertEqual(first.genreCovers, ["album:L", "album:two", "album:three", "album:four"])
         XCTAssertEqual(first.items.map(\.title), ["Local", "Band", "New", "Popular artist"])
         XCTAssertEqual(first.heading(at: 0), "In your library")
         XCTAssertEqual(first.heading(at: 2), "Popular")

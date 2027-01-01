@@ -29,6 +29,9 @@ public enum SongLink {
         guard let id = path.last, let first = path.first else { return nil }
         func query(_ name: String) -> String? { url.queryItems?.first { $0.name == name }?.value }
         switch host {
+        case "spotify.link":
+            guard valid(id, "[a-zA-Z0-9]{1,40}"), url.percentEncodedPath == "/" + id else { return nil }
+            return "https://spotify.link/" + id
         case "open.spotify.com":
             guard valid(id, spotify), path.count == 2 || (path.count == 3 && first.hasPrefix("intl-")),
                   path[path.count - 2] == "track" else { return nil }

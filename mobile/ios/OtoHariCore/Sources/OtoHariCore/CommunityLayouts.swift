@@ -64,7 +64,7 @@ private struct GalleryAsset: Sendable {
                 layouts[device] = item
             }
             guard let chosen = layouts[profile] == nil ? profile.fallback : profile, let item = layouts[chosen],
-                  [3, 5].contains(item.formatVersion), (1...65536).contains(item.bytes) else { return nil }
+                  [3, 5, 6].contains(item.formatVersion), (1...65536).contains(item.bytes) else { return nil }
             target = chosen
             asset = item
         } else {

@@ -27,12 +27,12 @@ struct TrackCreditsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 20 : 14) {
             #if os(iOS)
-            SubpageHeader(title: "Credits & liner notes",
+            SubpageHeader(title: language[.songCredits],
                           eyebrow: track.albumTitle.isEmpty ? nil : track.albumTitle,
                           backLabel: language[.close], back: { dismiss() })
             #else
             HStack {
-                Text("Credits & liner notes")
+                Text(language[.songCredits])
                     .font(.title3.bold())
                     .foregroundStyle(colors.text)
                     .accessibilityAddTraits(.isHeader)
@@ -74,7 +74,7 @@ struct TrackCreditsSheet: View {
                     if loading && payload.isEmpty {
                         HStack(spacing: 10) {
                             ProgressView()
-                            Text("Loading credits…")
+                            Text(language[.creditsLoading])
                                 .font(.subheadline)
                                 .foregroundStyle(colors.muted)
                         }
@@ -154,7 +154,7 @@ struct TrackCreditsSheet: View {
     @ViewBuilder
     private var bookletsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Digital booklets")
+            Text(language[.creditsBooklets])
                 .font(.headline)
                 .foregroundStyle(colors.accent)
                 .accessibilityAddTraits(.isHeader)
@@ -233,7 +233,7 @@ struct TrackCreditsSheet: View {
     @ViewBuilder
     private func linerNotesSection(_ notes: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Liner notes")
+            Text(language[.creditsNotes])
                 .font(.headline)
                 .foregroundStyle(colors.accent)
                 .accessibilityAddTraits(.isHeader)
@@ -254,7 +254,7 @@ struct TrackCreditsSheet: View {
     @ViewBuilder
     private var creditsSection: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Credits")
+            Text(language[.creditsPeople])
                 .font(.headline)
                 .foregroundStyle(colors.accent)
                 .accessibilityAddTraits(.isHeader)
@@ -332,30 +332,30 @@ struct TrackCreditsSheet: View {
         let info = TrackReport(track, stored: stored)
         if info.artist != nil || info.album != nil || info.albumArtist != nil || info.year != nil || info.genre != nil {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Track attribution")
+                Text(language[.songMetadata])
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(colors.muted)
                     .textCase(.uppercase)
 
                 VStack(spacing: 0) {
                     if let artist = info.artist {
-                        fallbackFactRow("Artist", artist)
+                        fallbackFactRow(language[.miniArtist], artist)
                     }
                     if let albumArtist = info.albumArtist, albumArtist != info.artist {
                         Divider().overlay(colors.line)
-                        fallbackFactRow("Album artist", albumArtist)
+                        fallbackFactRow(language[.songAlbumArtist], albumArtist)
                     }
                     if let album = info.album {
                         Divider().overlay(colors.line)
-                        fallbackFactRow("Album", album)
+                        fallbackFactRow(language[.miniAlbum], album)
                     }
                     if let year = info.year {
                         Divider().overlay(colors.line)
-                        fallbackFactRow("Year", String(year))
+                        fallbackFactRow(language[.songYear], String(year))
                     }
                     if let genre = info.genre {
                         Divider().overlay(colors.line)
-                        fallbackFactRow("Genre", genre)
+                        fallbackFactRow(language[.pinGenre], genre)
                     }
                 }
                 .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
@@ -363,21 +363,9 @@ struct TrackCreditsSheet: View {
         }
 
         VStack(alignment: .leading, spacing: 8) {
-            Text(session.offlineOnly
-                 ? "Extended credits and digital booklets aren’t cached on this device."
-                 : loadError
-                 ? "Couldn’t load extended credits from your server."
-                 : "No extended credits or liner notes yet.")
+            Text(language[session.offlineOnly ? .creditsOffline : loadError ? .creditsError : .creditsEmpty])
                 .font(.subheadline.weight(.medium))
                 .foregroundStyle(colors.text)
-
-            Text(session.offlineOnly
-                 ? "Connect to your DroppedNeedle server to load track credits or open digital PDF booklets for offline viewing."
-                 : loadError
-                 ? "Check your server connection and try again."
-                 : "When your DroppedNeedle server advertises performer credits, liner notes, or album PDF booklets, they’ll appear here.")
-                .font(.caption)
-                .foregroundStyle(colors.muted)
 
             if loadError && !session.offlineOnly {
                 Button(language[.retry]) { retry += 1 }
@@ -428,7 +416,7 @@ private struct ContributorDetailSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: television ? 20 : 14) {
             #if os(iOS)
-            SubpageHeader(title: contributor.name, eyebrow: "Credits",
+            SubpageHeader(title: contributor.name, eyebrow: language[.creditsPeople],
                           backLabel: language[.close], back: { dismiss() })
             #else
             HStack {

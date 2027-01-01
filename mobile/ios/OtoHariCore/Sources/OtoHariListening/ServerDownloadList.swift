@@ -5,6 +5,7 @@ import OtoHariPlayback
 
 struct ServerDownloadList: View {
     @Environment(\.listeningColors) private var uiColors
+    @Environment(\.appLanguage) private var language
     @Environment(\.scenePhase) private var scene
     let session: DroppedNeedle.LibrarySession
     let player: LibraryPlayer
@@ -72,14 +73,14 @@ struct ServerDownloadList: View {
     #if os(iOS)
     private var heldFilesLink: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("These downloads go to your DN library. Find songs saved on this device in Library → Downloads.")
+            Text(language[.dnDownloadLocation])
                 .font(.subheadline).foregroundStyle(.secondary)
             Button { held = "" } label: {
                 HStack(spacing: 12) {
                     AppGlyph(name: "list_checks").frame(width: 24, height: 24).foregroundStyle(uiColors.accent)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Review held files").font(.headline)
-                        Text("Check files DN couldn’t import automatically.").foregroundStyle(.secondary).font(.footnote)
+                        Text(language[.reviewHeldFiles]).font(.headline)
+                        Text(language[.heldFilesHint]).foregroundStyle(.secondary).font(.footnote)
                     }.frame(maxWidth: .infinity, alignment: .leading).multilineTextAlignment(.leading)
                     AppGlyph(name: "chevron_right").frame(width: 20, height: 20).foregroundStyle(.secondary)
                 }.padding(14).phoneSurface(uiColors.phoneRaised, in: RoundedRectangle(cornerRadius: 14), role: .control)
@@ -87,6 +88,23 @@ struct ServerDownloadList: View {
         }
     }
     #endif
+
+    @ViewBuilder
+    private func taskStack<Rows: View>(@ViewBuilder rows: () -> Rows) -> some View {
+        #if os(iOS)
+        // Pagination stays mounted even when the last task is offscreen.
+        VStack(alignment: .leading, spacing: 10) {
+            LazyVStack(alignment: .leading, spacing: 10, content: rows)
+            if query.page > 1 || result?.hasMore == true {
+                let label = language[.downloadPageNumber].replacingOccurrences(of: "{n}", with: String(query.page))
+                RequestPages(label: label, previous: query.page > 1, next: result?.hasMore == true,
+                             identifier: "dn-download", move: move)
+            }
+        }.padding(4)
+        #else
+        LazyVStack(alignment: .leading, spacing: 26, content: rows).padding(30)
+        #endif
+    }
 
     private var list: some View {
         VStack(alignment: .leading, spacing: television ? 24 : 14) {
@@ -96,24 +114,23 @@ struct ServerDownloadList: View {
             } else { downloadHeader }
             #else
             downloadHeader
+            if group == nil { Button(language[.reviewHeldFiles]) { held = "" } }
+            if let notice { Text(notice).font(.caption) }
+            if failed { Text(language[.serverDownloadsFailed]).foregroundStyle(.secondary) }
             #endif
-            #if os(tvOS)
-            if group == nil { Button("Review held files") { held = "" } }
-            #endif
-            if let notice {
-                #if os(iOS)
-                Text(notice).font(.subheadline).foregroundStyle(uiColors.accent)
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .phoneSurface(uiColors.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
-                #else
-                Text(notice).font(.caption)
-                #endif
-            }
-            if failed { Text("Couldn’t refresh DN downloads. Check your connection or server version.").foregroundStyle(.secondary) }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: television ? 26 : 10) {
+            BrowseScrollView {
+                taskStack {
                     #if os(iOS)
+                    if let notice {
+                        Text(notice).font(.subheadline).foregroundStyle(uiColors.accent)
+                            .padding(.horizontal, 14).padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .phoneSurface(uiColors.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                    }
+                    if failed {
+                        Text(language[.serverDownloadsFailed]).foregroundStyle(.secondary)
+                        Button(language[.retry]) { query.revision += 1 }.listeningSecondary()
+                    }
                     if group == nil { heldFilesLink }
                     #endif
                     if let result {
@@ -122,8 +139,8 @@ struct ServerDownloadList: View {
                             WebDetail(url: session.downloadSourcesPage(result), label: "Check download sources in DN")
                         }
                         if result.items.isEmpty {
-                            if group != nil && query.page == 1 { Text("No DN downloads for this album.").foregroundStyle(.secondary) }
-                            else { Text(query.page == 1 ? "No DN downloads yet." : "No downloads on this page.").foregroundStyle(.secondary) }
+                            if group != nil && query.page == 1 { Text(language[.dnAlbumDownloadsEmpty]).foregroundStyle(.secondary) }
+                            else { Text(query.page == 1 ? language[.dnDownloadsEmpty] : language[.downloadPageEmpty]).foregroundStyle(.secondary) }
                         }
                         ForEach(TransferStage.allCases, id: \.self) { stage in
                             let rows = result.items.filter { $0.stage == stage }
@@ -149,32 +166,25 @@ struct ServerDownloadList: View {
                             }
                         }
                     } else if !failed { ProgressView() }
-                }.padding(television ? 30 : 4)
+                }
             }.id(query.page)
             #if os(iOS)
+            .accessibilityIdentifier("dn-download-scroll")
             .refreshable {
                 notice = nil
                 query.revision += 1
             }
             #endif
+            #if os(tvOS)
             Spacer(minLength: 0)
             if query.page > 1 || result?.hasMore == true {
-                #if os(iOS)
-                HStack {
-                    Button("Previous") { move(-1) }.listeningSecondary().disabled(query.page <= 1)
-                    Spacer()
-                    Text("Page \(query.page)").font(.subheadline).foregroundStyle(uiColors.muted)
-                    Spacer()
-                    Button("Next") { move(1) }.listeningSecondary().disabled(result?.hasMore != true)
-                }
-                #else
                 HStack {
                     if query.page > 1 { Button("Previous") { move(-1) } }
                     Text("Page \(query.page)")
                     if result?.hasMore == true { Button("Next") { move(1) } }
                 }
-                #endif
             }
+            #endif
         }
         #if os(tvOS)
         .onExitCommand(perform: close)
@@ -214,7 +224,7 @@ struct ServerDownloadList: View {
                 Text("Retry \(date.formatted(date: .abbreviated, time: .shortened))")
                     .font(.caption).foregroundStyle(uiColors.muted)
             }
-            if row.held { Button("Review held files") { held = row.id }.listeningSecondary() }
+            if row.held { Button(language[.reviewHeldFiles]) { held = row.id }.listeningSecondary() }
             if let review {
                 Button(manual == nil ? "Review matches" : "Review manual search") { reviewing = (row, review) }
                     .listeningPrimary()
@@ -240,7 +250,7 @@ struct ServerDownloadList: View {
             if !row.files.isEmpty { Text(row.files).foregroundStyle(.secondary) }
             if !row.reason.isEmpty { Text(row.reason) }
             if let date = row.retryAt { Text("Retry \(date.formatted(date: .abbreviated, time: .shortened))").foregroundStyle(.secondary) }
-            if row.held { Button("Review held files") { held = row.id } }
+            if row.held { Button(language[.reviewHeldFiles]) { held = row.id } }
             if let review {
                 Button(manual == nil ? "Review matches" : "Review manual search") { reviewing = (row, review) }
             }

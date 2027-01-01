@@ -48,7 +48,7 @@ private struct DeckPaint: View {
                 .init(color: .white.opacity(0.12), location: 0.82),
                 .init(color: .black.opacity(0.32), location: 1)
             ], startPoint: .top, endPoint: .bottom)
-        }.mask(Image(asset, bundle: .module).resizable())
+        }.mask(hardwareLayer(asset).resizable())
     }
 }
 
@@ -91,6 +91,7 @@ extension EnvironmentValues {
 
 @MainActor
 struct MediaDeck: ViewModifier {
+    @Environment(\.previewTrack) private var sample
     @Environment(\.showsDeckKeys) private var showKeys
     let player: LibraryPlayer?
     let mode: Visualizer
@@ -109,7 +110,7 @@ struct MediaDeck: ViewModifier {
     private var portable: Bool { mode.cassette && (layout?.vertical ?? (mode == .portable)) }
     private var plate: some View {
         let asset = mode.rawValue.replacingOccurrences(of: ".", with: "_")
-        let image = Image(asset, bundle: .module).resizable()
+        let image = FinishImage(asset)
         return image.overlay {
             let light = mode == .portable || mode == .portableCD
             let housing = asset + "_housing"
@@ -174,8 +175,8 @@ struct MediaDeck: ViewModifier {
                             .foregroundStyle(ListeningColors.rgb(0xfff4d7))
                             .frame(width: d, height: d).background(ListeningColors.rgb(0x221f1e))
                     } else {
-                        DiscPrint(title: player?.current?.title ?? "Midnight Lines",
-                                  artist: player?.current?.artistName ?? "Mira", diameter: d)
+                        DiscPrint(title: player?.current?.title ?? sample.track.title,
+                                  artist: player?.current?.artistName ?? sample.track.artist, diameter: d)
                     }
                 }
             }
@@ -186,8 +187,8 @@ struct MediaDeck: ViewModifier {
         GeometryReader { geometry in
             let side = min(geometry.size.width, geometry.size.height)
             VStack(alignment: .leading, spacing: side * 0.014) {
-                Text(player?.current?.title ?? "Midnight Lines").font(.system(size: side * 0.046, weight: .bold))
-                Text(player?.current?.artistName ?? "Mira").font(.system(size: side * 0.038))
+                Text(player?.current?.title ?? sample.track.title).font(.system(size: side * 0.046, weight: .bold))
+                Text(player?.current?.artistName ?? sample.track.artist).font(.system(size: side * 0.038))
             }
             .lineLimit(1).foregroundStyle(Color(red: 0.14, green: 0.12, blue: 0.1))
             .frame(width: side * 0.508, alignment: .leading)
@@ -196,8 +197,8 @@ struct MediaDeck: ViewModifier {
                 let scale = min(size.width, size.height) / 1000
                 context.scaleBy(x: scale, y: scale)
                 let wind = TapeWind(progress)
-                let hub = context.resolve(Image("tape_hub", bundle: .module))
-                let pack = context.resolve(Image("tape_wind", bundle: .module))
+                let hub = context.resolve(hardwareLayer("tape_hub"))
+                let pack = context.resolve(hardwareLayer("tape_wind"))
                 let fixedContext = context
                 func reel(_ x: CGFloat, _ radius: Double, _ angle: Double) {
                     var reel = fixedContext

@@ -1,6 +1,35 @@
 import Foundation
 import CoreFoundation
 
+func soundBool(_ value: Any?) -> Bool {
+    guard let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() else { return false }
+    return number.boolValue
+}
+
+public struct SoundStatus: Sendable {
+    public let enabled: Bool
+    public let indexing: Bool
+    public let analysed: Int
+    public let mapped: Int
+}
+
+public extension DroppedNeedle.LibrarySession {
+    func soundStatus() async throws -> SoundStatus {
+        guard !offlineOnly else { throw DNError.denied }
+        let row = try await read("sound/status")
+        return SoundStatus(enabled: soundBool(row["enabled"]), indexing: soundBool(row["is_indexing"]),
+                           analysed: requestCount(row["analysed_count"]) ?? 0, mapped: requestCount(row["albums_mapped"]) ?? 0)
+    }
+}
+
+// New Sound endpoints must assert access. Only the older bench may omit the fields.
+func playableSoundTrack(_ row: Row) -> Track? {
+    guard soundBool(row["playable"]), row.local("album_id") != nil,
+          ["yours", "on_server"].contains(row.text("place")), !row.text("title").isEmpty else { return nil }
+    return benchTrack(row)
+}
+
+
 public enum SoundUnavailable: String, Error {
     case noData = "DN has no sound analysis for this track yet."
     case disabled = "Sound analysis is off in DroppedNeedle."
@@ -29,11 +58,17 @@ public struct SoundMatch: Sendable {
 }
 
 func benchTrack(_ row: Row) -> Track? {
+    if row["playable"] != nil && !soundBool(row["playable"]) { return nil }
+    if row["place"] != nil && !["yours", "on_server"].contains(row.text("place")) { return nil }
     guard let id = row.local("track_id") else { return nil }
     return Track(id: id, title: row.text("title"), artistName: row.text("artist_name"),
                  albumId: row.local("album_id") ?? "", albumTitle: row.text("album_title"),
                  loudness: Loudness(row, library: true), seed: RadioSeed(row), durationSeconds: row.trackLength,
-                 year: row.releaseYear, format: row.sourceFormat, sourceAudio: SourceAudio(row))
+                 trackNumber: requestCount(row["track_number"]).flatMap { $0 > 0 ? $0 : nil },
+                 discNumber: requestCount(row["disc_number"]).flatMap { $0 > 0 ? $0 : nil },
+                 artistId: row.local("artist_id"),
+                 year: row.releaseYear, format: row.sourceFormat, sourceAudio: SourceAudio(row),
+                 membership: AlbumPlace(rawValue: row.text("place")))
 }
 
 func soundSeed(_ document: Row) -> Track? {

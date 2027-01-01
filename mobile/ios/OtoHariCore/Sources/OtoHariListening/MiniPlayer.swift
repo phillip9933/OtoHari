@@ -8,6 +8,10 @@ struct MiniPlayer: View {
     @Environment(\.listeningColors) private var uiColors
     #if os(iOS)
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.minimizedDock) private var dock
+    private var compact: Bool { dock?.wrappedValue == true }
+    #else
+    private var compact: Bool { false }
     #endif
     let session: DroppedNeedle.LibrarySession
     @ObservedObject var player: LibraryPlayer
@@ -29,18 +33,18 @@ struct MiniPlayer: View {
                 layout.secondary.display(artist: track.artistName, album: track.albumTitle)
             }
             let floating = television || prefs.interfaceAppearance.floating
-            let radius: CGFloat = television ? 16 : (floating ? CGFloat(prefs.theme.style?.corners ?? 12) : 0)
+            let radius: CGFloat = television ? 16 : (floating ? (compact ? 26 : 30) : 0)
             VStack(spacing: 4) {
                 HStack(spacing: television ? 32 : 0) {
                     Button(action: expand) {
-                        HStack(spacing: television ? 20 : 12) {
+                        HStack(spacing: television ? 20 : (compact ? 8 : 12)) {
                             if layout.artwork {
-                                AlbumThumbnail(session: session, id: track.artworkKey, side: television ? 84 : (floating ? 46 : 40),
+                                AlbumThumbnail(session: session, id: track.artworkKey, side: television ? 84 : (compact ? 32 : (floating ? 44 : 40)),
                                                currentPlayer: player)
                             }
                             VStack(alignment: .leading, spacing: floating ? 2 : 1) {
-                                Text(track.title).font(television ? .headline : (floating ? .callout.bold() : .subheadline.bold()))
-                                if !subtitle.isEmpty {
+                                Text(track.title).font(television ? .headline : (floating && !compact ? .callout.bold() : .subheadline.bold()))
+                                if !subtitle.isEmpty && (!compact || player.reconnecting || player.stationStatus?.phase == .loading) {
                                     if television { Text(subtitle).font(.caption).foregroundStyle(.secondary) }
                                     else { Text(subtitle).font(floating ? .footnote : .caption) }
                                 }
@@ -56,15 +60,13 @@ struct MiniPlayer: View {
                     .accessibilityIdentifier("mini-player-track")
                     .accessibilityValue(Text(player.elapsed))
                     .accessibilityHint("Expand player")
-                    shortcut(layout.before)
+                    if !compact || layout.after == .none { shortcut(layout.before) }
                     if player.radioStatus == .finding { key(language[.stopAutoplay], "stop.fill", player.toggle) }
                     else if player.failed && (television || !player.reconnecting) { key(language[.retry], "arrow.clockwise", player.toggle) }
                     else if player.playing || (!television && player.reconnecting) { key(language[.pause], "pause.fill", player.toggle) }
                     else { key(language[.play], "play.fill", player.toggle) }
                     shortcut(layout.after)
-                }.padding(television ? EdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20)
-                                     : (floating ? EdgeInsets(top: 7, leading: 10, bottom: 7, trailing: 5)
-                                                 : EdgeInsets(top: 3, leading: 12, bottom: 3, trailing: 6)))
+                }.padding(insets(floating: floating))
                     .playerSwipe(.mini) { _ in expand() }.trackSwipe(player, session: session)
                 if television && layout.progress {
                     ProgressView(value: player.progress).progressViewStyle(.linear).tint(uiColors.accent)
@@ -83,7 +85,8 @@ struct MiniPlayer: View {
                     }
                     .frame(height: 2)
                     .clipShape(RoundedRectangle(cornerRadius: floating ? 1 : 0))
-                    .padding(.horizontal, floating ? 9 : 0)
+                    .padding(.horizontal, radius)
+                    .padding(.bottom, floating ? 3 : 0)
                     .allowsHitTesting(false)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Track progress")
@@ -99,16 +102,23 @@ struct MiniPlayer: View {
                 }
             }
             #endif
-            .phoneSurface(television ? uiColors.surface : uiColors.raised, in: RoundedRectangle(cornerRadius: radius), role: .dock)
+            .phoneSurface(television ? uiColors.surface : uiColors.raised, in: RoundedRectangle(cornerRadius: radius, style: television ? .circular : .continuous), role: .dock)
             #if os(tvOS)
             .onChange(of: quickQueue) { showing in
                 if !showing { queueFocused = true }
             }
             #else
-            .clipShape(RoundedRectangle(cornerRadius: radius)).preserveHorizontalScroll()
-            .shadow(color: floating ? .black.opacity(0.16) : .clear, radius: 6, y: 3)
+            .preserveHorizontalScroll()
+            .modifier(PhoneDockShadow(floating: floating))
             #endif
         }
+    }
+
+    private func insets(floating: Bool) -> EdgeInsets {
+        if television { return EdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20) }
+        if compact { return EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 8) }
+        if floating { return EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 8) }
+        return EdgeInsets(top: 3, leading: 12, bottom: 3, trailing: 6)
     }
 
     @ViewBuilder private func shortcut(_ button: MiniButton) -> some View {
@@ -127,28 +137,10 @@ struct MiniPlayer: View {
             #if os(tvOS)
             Image(systemName: icon).frame(width: 58, height: 44).contentShape(Rectangle())
             #else
-            miniIcon(icon).frame(width: 44, height: 44).contentShape(Rectangle())
+            Image(systemName: icon).font(.system(size: compact ? 18 : 20, weight: .semibold))
+                .frame(width: 44, height: 44).contentShape(Rectangle())
             #endif
         }.accessibilityLabel(Text(label))
     }
-
-    #if os(iOS)
-    @ViewBuilder private func miniIcon(_ symbol: String) -> some View {
-        switch symbol {
-        case "play.fill": glyph("play")
-        case "pause.fill": glyph("pause")
-        case "forward.end.fill": glyph("skip_forward")
-        case "backward.end.fill": glyph("skip_back")
-        case "music.note.list": glyph("list_music")
-        case "arrow.clockwise": glyph("refresh_cw")
-        default: Image(systemName: symbol)
-        }
-    }
-
-    private func glyph(_ name: String) -> some View {
-        AppGlyph(name: name)
-            .frame(width: 24, height: 24)
-    }
-    #endif
 }
 #endif

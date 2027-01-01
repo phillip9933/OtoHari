@@ -15,14 +15,44 @@ struct LibraryContent<Content: View>: View {
 }
 
 #if os(iOS)
-struct PhoneDockStack<Controls: View>: View {
+struct PhoneDockStack<NowPlaying: View, Navigation: View>: View {
     @Environment(\.phoneAppearance) private var appearance
-    @ViewBuilder let controls: Controls
+    @Environment(\.minimizedDock) private var dock
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.appLanguage) private var language
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let active: PhoneNavigation.Item?
+    @ViewBuilder let nowPlaying: NowPlaying
+    @ViewBuilder let navigation: Navigation
 
     var body: some View {
-        VStack(spacing: appearance.floating ? 5 : 0) {
-            controls
+        let compact = dock?.wrappedValue == true && active != nil
+        let duration = appearance.motion.duration
+        let layout = compact ? AnyLayout(HStackLayout(spacing: 6))
+                             : AnyLayout(VStackLayout(spacing: appearance.floating ? 6 : 0))
+        layout {
+            if compact, let active {
+                Button {
+                    dock?.wrappedValue = false
+                } label: {
+                    PhoneChromeIcon(name: active.icon, side: 21)
+                        .symbolVariant(.fill)
+                        .foregroundStyle(colors.accent)
+                        .frame(width: 52, height: 52)
+                        .phoneSurface(colors.raised, in: Circle(), role: .toolbar)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(language[.showNavigationBar]))
+                .accessibilityValue(Text(language[active.label]))
+                .accessibilityIdentifier("phone-dock-expand")
+                .transition(.opacity)
+            }
+            nowPlaying
+            if !compact { navigation.transition(.opacity) }
         }
+        .modifier(PhoneDockMaterialGroup())
+        .animation(reduceMotion || duration == 0 ? nil : .easeInOut(duration: duration), value: compact)
     }
 }
 #endif
@@ -127,7 +157,9 @@ struct Library: View {
     @AppStorage("albumStars") var showRatings = false
     @State var albumState = AlbumDetails()
     @State var ratingRevision = 0
-    var phoneArtist: Bool { !television && detail?.kind == .artist && source.artistSection == .songs }
+    // Every artist section needs the fixed navigation bar. Only Songs has the full overview and its own Play and Pin actions.
+    var phoneArtistPin: Pin? { !television && detail?.kind == .artist ? detail : nil }
+    var phoneArtist: Bool { phoneArtistPin != nil && source.artistSection == .songs }
     @State var artistSongsRequest = 0
     var album: AlbumDetails { albumState.owner == detail?.id ? albumState : AlbumDetails() }
     var albumPin: Pin? { detail?.kind == .album ? detail : nil }
@@ -335,7 +367,10 @@ struct Library: View {
     var phonePlaylistDetail: Bool { !television && detail?.hasCoverEditor == true }
     #if os(iOS)
     @State var searchDisplayOverrides = [String: ShelfDisplay]()
+    @Environment(\.needleStyle) var needleStyle
     @State var playlistDisplay = PhonePlaylistDisplay()
+    @State var playlistFolderPanel: PlaylistFolderPanel?
+    @State var openingFolder: PlaylistFolderScope?
     @State var importingPlaylist = false
     @State var creatingPlaylist = false
     @StateObject var inlineCatalog = InlineCatalogModel()
@@ -472,6 +507,18 @@ struct Library: View {
         libraryContent
             .task(id: phase) { await observeLibrary() }
             #if os(iOS)
+            .task(id: phase) { await refreshVisibleFolder() }
+            .task(id: model.storageKey) { playlistDisplay.loadFolderPins(for: model.storageKey) }
+            .task(id: openingFolder) { await loadFolderView() }
+            .onChange(of: phonePlaylists) { if !$0 { openingFolder = nil } }
+            // A folder push can replace the entire grid, even when the two folders
+            // have the same visible playlists. End the old selection on this stable view.
+            .onChange(of: playlistDisplay.scope) { _ in
+                if phonePlaylists && phoneSelection.isSelecting { phoneSelection.close() }
+            }
+            .onChange(of: canOrganizePlaylists) { enabled in
+                if !enabled { openingFolder = nil; playlistDisplay.replaceFolders(nil); playlistFolderPanel = nil }
+            }
             .onChange(of: player.preferences.interfaceAppearance.tabs) { _ in visits.removeAll() }
             .onReceive(fileSearchObserver) { _ in fileSearchTick &+= 1 }
             .withLayoutFilterForm(model)
@@ -528,6 +575,8 @@ struct Library: View {
                 libraryRoutes(automaticLayout: automaticLayout, split: split, metrics: metrics)
             }
             #if os(iOS)
+            .environment(\.phoneDockSafeBottom, geometry.size.height > geometry.size.width && !metrics.isTabletLayout
+                         ? geometry.safeAreaInsets.bottom : 0)
             .padding(screenInset)
             #else
             .padding(immersivePlayer(activeLayout) ? 0 : screenInset)
@@ -545,8 +594,6 @@ struct Library: View {
                 else { Text("DN may contact the music provider to identify this song.\n\n" + link) }
             }
             #if os(iOS)
-            .phoneRouteMotion(activeRootTab)
-            .modifier(PhoneSlideLayers(route: phoneRoute, preview: swipePreview))
             .sheet(isPresented: $expanded) {
                 phoneExpandedPlayerSheet(automaticLayout: automaticLayout, activeLayout: activeLayout)
             }
@@ -615,10 +662,20 @@ struct Library: View {
             .sheet(item: $smartTarget) { pin in
                 smartEditor(pin) { smartTarget = nil }.editorSheet()
             }
+            .sheet(item: $playlistFolderPanel) { panel in folderSheet(panel) }
+            // The toolbar moves into the scroll view in short windows. Keep its
+            // import sheet mounted across keyboard and orientation changes.
+            .sheet(isPresented: $importingPlaylist) {
+                PhonePlaylistImport(session: session, expired: forget) {
+                    playlistDisplay.choose(.all)
+                    playlistEdited(true)
+                }
+            }
             .sheet(isPresented: $creatingPlaylist) {
                 PhoneCreatePlaylist(session: session, model: model, player: player, expired: forget) {
                     creatingPlaylist = false
                     if phonePlaylists {
+                        playlistDisplay.choose(.all)
                         playlistDisplay.shelf = nil
                         playlistDisplay.searching = false
                         search = ""
@@ -663,22 +720,16 @@ struct Library: View {
         return libraryLookups.modalDialog(count == 1 ? "1 loaded track" : "\(count) loaded tracks", isPresented: presented, presenting: batch) { selectionMenu in
             let songs = selectionMenu.songs
             #if os(iOS)
-            Button("Select tracks") { phoneSelection.activate(songs, local: tab == .downloads && detail == nil) }
+            phoneLoadedTrackActions(songs)
             #else
             Button("Select tracks") { selection = TrackSelection(songs) }
-            #endif
-            #if os(tvOS)
             if let origin = selectionMenu.queue {
                 televisionPlacements(language) { placement in
                     queueChanged = !player.enqueueQuick(origin: origin, tracks: songs, placement: placement)
                 }
             }
-            #else
-            Button("Play next") { player.enqueue(songs, placement: .next, session: session) }
-            Button("Add to Up Next") { player.enqueue(songs, placement: .upNext, session: session) }
-            Button("Add to queue") { player.enqueue(songs, placement: .end, session: session) }
-            #endif
             if !session.offlineOnly { Button("Add to playlist") { playlistTool = .add(songs) } }
+            #endif
             Button("Cancel", role: .cancel) {}
         }
         #if os(tvOS)
@@ -1211,6 +1262,12 @@ struct Library: View {
         if phoneSearch && !localBrowse {
             searchReturn = SongLink.present(search) || SongLink.present(source.query) ? nil : (source, search)
         }
+        #if os(iOS)
+        if pin == nil && (fromDock || section != .playlists) {
+            playlistDisplay.choose(.all)
+            playlistDisplay.folderAnchors.removeAll()
+        }
+        #endif
         let openingSearch = !television && !localBrowse && section == .all && pin == nil
         let resume = openingSearch ? searchReturn : nil
         if pin == nil { searchCategory = resume?.source.destination }
@@ -1323,24 +1380,25 @@ struct Library: View {
         if !session.offlineOnly && tab != .downloads && !editing { refresh(reset: true) }
     }
 
-    @MainActor private func reconcileLibrary(_ refresh: Bool) async {
+    @MainActor private func reconcileLibrary(libraryEvent: Bool = false) async {
         do {
             let latest = try await session.refreshAccess()
             guard !Task.isCancelled else { return }
-            let different = access != latest
+            guard libraryEvent || access != latest else { return }
             access = latest
-            if different || refresh { libraryChanged() }
+            libraryChanged()
         } catch DNError.signedOut { forget() }
         catch { /* Keep the last online account while reconnecting. */ }
     }
 
     @MainActor private func observeLibrary() async {
         guard phase == .active, !session.offlineOnly else { return }
-        await reconcileLibrary(membershipRevision > 0)
+        // A prior local revision says nothing about changes while away. Keep the visible rows and scroll position.
+        await reconcileLibrary()
         while access != nil && !Task.isCancelled && !session.offlineOnly {
-            try? await session.readJamEvents(library: true) { await reconcileLibrary(true) }
+            try? await session.readJamEvents(library: true) { await reconcileLibrary(libraryEvent: true) }
             do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
-            await reconcileLibrary(false)
+            await reconcileLibrary()
         }
     }
 
@@ -1475,6 +1533,14 @@ struct Library: View {
             }
             if discover { soundSeed = result.soundSeed; guides = result.guides; progress = result.progress }
             recentPlays = result.recentPlays
+            #if os(iOS) && canImport(WatchConnectivity)
+            if let recent = result.recentPlays {
+                PhoneWatchSessionBridge.shared.updateLibrary(player, albums: recent.albumNeighbors)
+            }
+            if phonePlaylists && next == nil {
+                PhoneWatchSessionBridge.shared.updateLibrary(player, playlists: result.picks.prefix(64).map(\.pin))
+            }
+            #endif
             if next == nil { listenBrainzCounts = result.listenBrainzCounts }
             if next == nil { serverPlays = result.serverPlays }
             else { serverPlays.merge(result.serverPlays) { old, _ in old } }

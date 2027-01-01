@@ -47,6 +47,13 @@ public struct UpcomingOrder: Equatable, Codable, Sendable {
 
     public func picked(_ position: Int) -> Bool { ranks.indices.contains(position) && ranks[position] == -1 }
 
+    // Pending picks can be noncontiguous. A manually moved next song is fixed too.
+    func allowsMix(after current: Int, size: Int) -> Bool {
+        guard ranks.indices.contains(current), count == size,
+              !ranks.indices.contains(current + 1) || ranks[current + 1] != 0 else { return false }
+        return insertion(current: current, placement: .upNext) == current + 1
+    }
+
     public enum Group: Sendable { case picks, original }
 
     /// Only label transitions after the playing occurrence, including noncontiguous picks.

@@ -1,7 +1,53 @@
+import OtoHariCore
+
+extension LibraryBlock {
+    static func browsePage(for destination: Destination) -> LibraryBlock? {
+        if destination == .added { return .added }
+        return LibraryPages.categories.first { $0.destination == destination }
+    }
+
+    // Recently added has its own route and order, but shares the Albums view preferences.
+    var categoryDisplayPage: LibraryBlock { self == .added ? .albums : self }
+
+    // Offline shelves share the Tracks navigation route. Resolve the display
+    // separately so that Back and playback keep using the original shelf key.
+    func savedCategoryPage(shelfKey: String? = nil, filters: [FilteredSection] = []) -> LibraryBlock? {
+        guard let shelfKey else {
+            return LibraryPages.categories.contains(categoryDisplayPage) ? categoryDisplayPage : nil
+        }
+        switch HomeShelf(rawValue: shelfKey) {
+        case .added, .libraryAlbums, .played: return .albums
+        case .libraryArtists: return .artists
+        default:
+            guard let section = filters.first(where: { $0.key == shelfKey }), section.kind != .songs else { return nil }
+            return LibraryBlock.browsePage(for: section.destination)
+        }
+    }
+}
+
+extension BrowseSource {
+    var phoneCategoryPage: LibraryBlock? {
+        detail == nil ? LibraryBlock.browsePage(for: destination) : nil
+    }
+
+    // Saved sections own the query and ordering, even when their results use
+    // the same album, artist or song tiles as a regular Library page.
+    var fixedCategoryOrder: Bool { section != nil || destination == .added }
+}
+
+extension AdaptiveLayoutMetrics {
+    // A short window can lose the whole list to two tool rows, selection and the dock.
+    // Keep the category title and search input fixed when moving tools into the list.
+    var compactLibraryWindow: Bool { !television && height < 500 }
+
+    func scrollsLibraryTools(accessibilityText: Bool) -> Bool {
+        compactLibraryWindow || (!television && accessibilityText)
+    }
+}
+
 #if os(tvOS) || os(iOS)
 import SwiftUI
 import Combine
-import OtoHariCore
 import OtoHariHome
 import OtoHariPlayback
 
@@ -22,7 +68,42 @@ struct LoadingPlaylistRow: View {
 }
 
 extension Library {
-    var filters: some View {
+    var showsBrowseFilters: Bool {
+        guard recap == nil, !requests, fileSearch == nil else { return false }
+        if source.fixedCategoryOrder { return phoneLibraryPage != nil }
+        return source.searchable && (television || tab != .downloads || detail != nil)
+    }
+
+    func scrollsBrowseFilters(_ metrics: AdaptiveLayoutMetrics) -> Bool {
+        #if os(iOS)
+        return phoneLibraryPage != nil && metrics.scrollsLibraryTools(accessibilityText: searchTextSize.isAccessibilitySize)
+        #else
+        return false
+        #endif
+    }
+
+    #if os(iOS)
+    @ViewBuilder func categorySearchField(_ metrics: AdaptiveLayoutMetrics) -> some View {
+        // Keep the field mounted while typing switches results to hints and back.
+        if (phonePlaylists && (playlistDisplay.searching || !source.query.isEmpty)) ||
+            (phoneCategory && !source.fixedCategoryOrder && categorySearching) {
+            librarySearchField.font(.subheadline)
+                .padding(.bottom, phoneCategory && !scrollsBrowseFilters(metrics) ? 14 : 0)
+        }
+    }
+    #endif
+
+    @ViewBuilder var filters: some View {
+        #if os(iOS)
+        if let page = phoneLibraryPage, source.fixedCategoryOrder {
+            categoryCommands(page).font(.subheadline)
+        } else { browseControls }
+        #else
+        browseControls
+        #endif
+    }
+
+    private var browseControls: some View {
         VStack {
             #if os(iOS)
             if phoneSearch { LibraryContent { self.searchHeader } }
@@ -81,14 +162,12 @@ extension Library {
                              toggleGrid: { model.togglePageGrid(.playlists) }, picks: picks,
                              importFile: session.offlineOnly ? nil : { importingPlaylist = true },
                              create: { creatingPlaylist = true },
+                             folders: canOrganizePlaylists ? { toggleFolderView() } : nil, loadingFolders: openingFolder != nil,
                              hasQuery: !source.query.isEmpty, clear: {
             search = ""
             if !source.query.isEmpty { submitSearch() }
         }, options: playlistOptions)
-        .sheet(isPresented: $importingPlaylist) {
-            PhonePlaylistImport(session: session, expired: forget) { playlistEdited(true) }
-        }
-        if playlistDisplay.searching || !source.query.isEmpty { librarySearchField }
+        playlistBreadcrumbs
     }
 
     #endif
@@ -125,9 +204,7 @@ extension Library {
         if tab == .artists && !phoneSearch && !phoneCategory {
             ArtistScopeChoices(scope: source.artistScope) { filterArtists($0) }
         }
-        if !phoneSearch && !phonePlaylists && (!phoneCategory || categorySearching) {
-            librarySearchField.padding(.bottom, phoneLibraryPage == nil ? 0 : 14)
-        }
+        if !phoneSearch && !phonePlaylists && !phoneCategory { librarySearchField }
     }
 
     @ViewBuilder private var sortActions: some View {
@@ -292,7 +369,7 @@ extension Library {
 
     #if os(iOS)
     private var alphabetEnabled: Bool {
-        phoneCategory && AlphabetJump.enabled(source.librarySort, count: picks.count + tracks.count)
+        phoneCategory && !source.fixedCategoryOrder && AlphabetJump.enabled(source.librarySort, count: picks.count + tracks.count)
     }
     #endif
 
@@ -310,6 +387,12 @@ extension Library {
                 if anchor.hasPrefix("item:") { restored = nil }
             }
             #if os(iOS)
+            .task(id: playlistDisplay.scope) {
+                guard phonePlaylists, restored == nil,
+                      let key = playlistDisplay.folderAnchors[playlistDisplay.scope] else { return }
+                await Task.yield()
+                if !Task.isCancelled { proxy.scrollTo("item:rows:Playlists:" + key, anchor: .top) }
+            }
             .overlay(alignment: .trailing) {
                 if alphabetEnabled {
                     AlphabetRail(selection: phoneSelection, sort: source.librarySort, picks: picks, tracks: tracks,
@@ -379,8 +462,13 @@ extension Library {
     }
 
     private func resultRows(metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
-        ScrollView {
+        BrowseScrollView {
             LazyVStack(spacing: television ? 24 : 14) {
+                #if os(iOS)
+                if showsBrowseFilters && scrollsBrowseFilters(metrics) {
+                    LibraryContent { self.filters }
+                }
+                #endif
                 LibraryContent { self.resultIntro }
                 LibraryContent { self.resultFilters }
                 LibraryContent { self.resultCommands }
@@ -416,7 +504,13 @@ extension Library {
         .coordinateSpace(name: "library-viewport")
         .onPreferenceChange(LibraryRowPreference.self) { viewport.row = $0 }
         #endif
-        .id(detail?.id ?? tab.rawValue + source.query)
+        .id(resultIdentity)
+    }
+
+    private var resultIdentity: String {
+        // See all can be several screens down the overview. Start the new list at its own header.
+        if let artist = phoneArtistPin { return artist.id + ":" + source.artistSection.rawValue }
+        return detail?.id ?? tab.rawValue + source.query
     }
 
     private var genreSuggestion: DiscoverGuide? {
@@ -432,7 +526,7 @@ extension Library {
             Button(language[.pinBackHome], action: leaveSection)
             if let shelf = source.historyShelf { heading(model.layout.title(shelf, language)) }
         }
-        if tab == .added && detail == nil {
+        if tab == .added && detail == nil && phoneLibraryPage == nil {
             if !source.returnHome { Button(language[.pinBackLibrary]) { go(.collection) } }
             Text(language[.savedAdded]).font(.headline).foregroundStyle(.tint)
         }
@@ -449,14 +543,14 @@ extension Library {
 
     @ViewBuilder private var resultFilters: some View {
         #if os(iOS)
-        if phoneTrackFilters && quickFilters {
+        if phoneTrackFilters && !source.fixedCategoryOrder && quickFilters {
             PhoneTrackFilters(rules: source.rules, favoritesPage: tab == .favorites, apply: { updated in
                 filterArtists(source.artistScope, rules: updated, clearOrder: true)
             }, edit: { filtering = true }, saveSmart: saveFilteredRules,
                 addTracks: addFilteredSongs).id("track-filters")
         }
         #endif
-        if let section = source.section {
+        if television, let section = source.section {
             HStack {
                 Button(source.returnHome ? language[.pinBackHome] : language[.pinBackLibrary], action: leaveSection)
                 Text(section.name).font(.headline).foregroundStyle(.tint)
@@ -464,7 +558,7 @@ extension Library {
             if let store = player.downloads, let collection = DownloadCollection(section) {
                 CollectionAction(store: store, source: collection) { downloadDraft = $0 }
             }
-        } else if !phoneSearch && canSaveFilter && (television || !source.filterable) {
+        } else if source.section == nil && !phoneSearch && canSaveFilter && (television || !source.filterable) {
             Button("Save filters as section") { sectionDraft = FilteredSection(fromSource: source) }
         }
     }
@@ -558,6 +652,9 @@ extension Library {
             Text(language[.mixDailyEmpty]).foregroundStyle(.secondary)
             Button(language[.mixRefresh]) { refresh(reset: true) }
         }
+        else if source.section != nil && !television && tracks.isEmpty && picks.isEmpty && next == nil {
+            Text(language[.searchNoMatch]).foregroundStyle(.secondary)
+        }
         else if phoneLibraryPage == .favorites && tracks.isEmpty && next == nil {
             emptyFavorites
         }
@@ -605,6 +702,9 @@ extension Library {
             }
             #endif
             AlbumFooter(notes: album.notes, tracks: tracks)
+            if let pin = albumPin, !session.offlineOnly, player.downloads?.online != false {
+                SimilarAlbumsByEar(session: session, id: pin.key, place: album.profile?.place, expired: forget) { go(tab, $0) }
+            }
         }
         #if os(iOS)
         if inlineCatalogEnabled {
@@ -669,48 +769,33 @@ extension Library {
     }
 
     var phoneLibraryPage: LibraryBlock? {
-        guard !television, !phoneSearch, detail == nil, source.section == nil else { return nil }
-        return LibraryPages.categories.first { $0.destination == tab }
+        guard !television, !phoneSearch else { return nil }
+        return source.phoneCategoryPage
     }
 
     #if os(iOS)
-    func categoryHeader(_ page: LibraryBlock) -> some View {
-        HStack(spacing: 6) {
+    func categoryHeader(_ page: LibraryBlock, route: BrowseSource) -> some View {
+        let title = route.section?.name ?? language[page.heading]
+        return HStack(spacing: 6) {
             PhoneAlbumButton(label: language[.back], icon: "chevron_left", raised: false) {
-                if source.returnHome { leaveSection() } else { go(.collection) }
+                if route.section != nil || route.returnHome { leaveSection() } else { go(.collection) }
             }
-            Menu {
-                ForEach(Destination.library.filter { $0 != tab }, id: \.self) { destination in
-                    let block = LibraryBlock.allCases.first { $0.destination == destination }
-                    Button(block.map { language[$0.heading] } ?? language[.savedAll]) { go(destination) }
-                }
-                if player.downloads != nil {
-                    Button(language[.downloads]) { go(.downloads) }
-                    Button(language[.searchDownloads]) { openFiles(search) }
-                }
-                Button(language[.discoverYear]) { recap = 0 }
-                Button(language[.playQueue]) { quickQueue = true }
-            } label: {
-                HStack(spacing: 6) {
-                    AppGlyph(name: page.directoryGlyph).frame(width: 20, height: 20)
-                    Text(language[page.heading]).font(.title2.bold()).foregroundStyle(uiColors.accent).lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Image(systemName: "chevron.down").font(.caption)
-                }.frame(minHeight: 44)
-            }.buttonStyle(.plain).accessibilityHint(language[.sortCategory]).accessibilityAddTraits(.isHeader)
+            AppGlyph(name: page.directoryGlyph).frame(width: 20, height: 20)
+            Text(title).font(.title2.bold()).foregroundStyle(uiColors.accent).lineLimit(2)
+                .needleHeading(title).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
         }
     }
 
     private func categoryCommands(_ page: LibraryBlock) -> some View {
         let rows = tracks
-        return PhoneCategoryCommands(session: session, player: player, layout: model.layout, title: language[page.heading],
+        return PhoneCategoryCommands(session: session, player: player, layout: model.layout, title: source.section?.name ?? language[page.heading],
             picks: picks, tracks: rows, next: more, expired: forget, cancelShuffle: { shuffling = nil }) {
                 shuffleButton(rows, query: more == nil ? nil : source, albumStyle: true)
             } filter: {
-                categoryFilter(page)
+                if !source.fixedCategoryOrder { categoryFilter(page) }
             } options: {
-                categoryOptions(page, rows: rows)
+                categoryOptions(page.categoryDisplayPage, rows: rows)
             }
             .id(selectionRoute)
     }
@@ -760,19 +845,23 @@ extension Library {
 
     @ViewBuilder private func categoryOptions(_ page: LibraryBlock, rows: [Track]) -> some View {
         let display = model.library.pages[page]
+        if let section = source.section, let store = player.downloads, let collection = DownloadCollection(section) {
+            CollectionAction(store: store, source: collection, browseAction: true) { downloadDraft = $0 }
+        }
         if !rows.isEmpty {
             Button("Add to Up Next") { shuffling = nil; player.enqueue(rows, placement: .upNext, session: session) }
             if !session.offlineOnly { Button("Add to playlist") { playlistTool = .add(rows) } }
             Button("Select tracks") { phoneSelection.activate(rows) }
         }
-        if model.canEdit && page != .genres {
+        if model.canEdit {
             Divider()
-            Button { model.togglePageGrid(page) } label: {
-                Label(display.grid ? "List view" : "Grid view", systemImage: display.grid ? "list.bullet" : "square.grid.2x2")
+            if page != .genres {
+                Button { model.togglePageGrid(page) } label: {
+                    Label(display.grid ? "List view" : "Grid view", systemImage: display.grid ? "list.bullet" : "square.grid.2x2")
+                }
+                if display.grid { gridColumnPicker(page) }
             }
-            if display.grid { gridColumnPicker(page) }
-            Toggle("Compact rows", isOn: Binding(get: { display.density == .compact },
-                set: { model.setPageCompact(page, compact: $0) }))
+            compactRowsOption(page)
         }
         if let draft = source.devicePlaylist {
             Button("Save as smart playlist") { smartInitial = draft; smart = true }
@@ -823,9 +912,9 @@ extension Library {
                         }.pickerStyle(.menu)
                     }
                 }
-                Toggle("Compact rows", isOn: Binding(get: { display.density == .compact }, set: { compact in
+                LibraryMenuCheck(title: language[.boardCompact], isOn: display.density == .compact) { compact in
                     updateSearchDisplay { $0.density = compact ? .compact : .normal }
-                }))
+                }
             }
         }
         if let page = searchPage {
@@ -867,7 +956,15 @@ extension Library {
             Divider()
         }
         if tab == .playlists { Button("New playlist") { creatingPlaylist = true } }
-        if !tracks.isEmpty { Toggle("Song actions", isOn: $searchSongActions) }
+        if !tracks.isEmpty {
+            LibraryMenuCheck(title: language[.searchSongActions], isOn: searchSongActions) { searchSongActions = $0 }
+        }
+    }
+
+    func compactRowsOption(_ page: LibraryBlock) -> some View {
+        LibraryMenuCheck(title: language[.boardCompact], isOn: model.library.pages[page].density == .compact) {
+            model.setPageCompact(page, compact: $0)
+        }
     }
 
     func gridColumnPicker(_ page: LibraryBlock) -> some View {
@@ -897,11 +994,11 @@ extension Library {
     #if os(iOS)
     func phoneLibraryPicks(_ page: LibraryBlock, metrics: AdaptiveLayoutMetrics, split: Bool) -> some View {
         let rows = picks
-        let display = adaptiveDisplay(phoneSearch ? searchResultDisplay : model.library.pages[page],
+        let display = adaptiveDisplay(phoneSearch ? searchResultDisplay : model.library.pages[page.categoryDisplayPage],
                                       metrics: metrics, split: split)
         return PhoneLibraryPicks(session: session, model: model,
                           display: display, picks: rows,
-                          remember: player.downloads != nil, open: { index in
+                          downloads: player.downloads, open: { index in
             let pick = rows[index]
             choose(rows, at: index, shelf: "item:rows:" + pick.shelf, neighbors: rows.filter { $0.shelf == pick.shelf })
         })

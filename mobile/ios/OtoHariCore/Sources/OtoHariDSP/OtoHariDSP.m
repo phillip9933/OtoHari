@@ -47,7 +47,9 @@ typedef struct {
     double levels[DNBandCount], gain;
     double crossfeedCutoffHz, crossfeedDirect, crossfeedFeed;
     double leftGain, rightGain;
-    DNBand bands[DNBandCount];
+    DNBand bands[DNBandCount], peakBands[DNBandCount];
+    DNPeaks peaks;
+    double trim;
     DNCrossfeed crossfeed;
     bool usable, filter, stereoProcess, monoDownmix, preventClipping;
     CFTypeRef meterOwner;
@@ -73,12 +75,18 @@ static void tapPrepare(MTAudioProcessingTapRef tap, CMItemCount frames, const Au
     if (state->usable && state->analyzer) DNPrepareSpectrum(state->analyzer, (unsigned)desc->mSampleRate);
     if (state->usable) {
         DNPrepareBands(state->bands, state->levels, desc->mSampleRate);
+        state->trim = DNPreparePeaks(state->peakBands, &state->peaks, desc->mSampleRate);
         DNPrepareCrossfeed(&state->crossfeed,
                            state->monoDownmix ? 0.0 : state->crossfeedCutoffHz,
                            state->crossfeedDirect,
                            state->crossfeedFeed,
                            desc->mSampleRate);
     }
+}
+static inline float DNProcess(DNProcessor *state, int channel, double sample, double gain, bool limit) {
+    double value = DNCascade(state->bands, channel, sample);
+    if (state->peaks.count) value = DNCascade(state->peakBands, channel, value);
+    return DNLimitSample(value * state->trim * gain, limit);
 }
 static void tapUnprepare(MTAudioProcessingTapRef tap) {}
 static void measureSpectrum(DNProcessor *state, AudioBufferList *buffers, size_t frames) {
@@ -121,6 +129,8 @@ static void tapProcess(MTAudioProcessingTapRef tap, CMItemCount requested, MTAud
         state->crossfeed.zL = 0.0;
         state->crossfeed.zR = 0.0;
         for (int i = 0; i < DNBandCount; ++i) {
+            memset(state->peakBands[i].z1, 0, sizeof(state->peakBands[i].z1));
+            memset(state->peakBands[i].z2, 0, sizeof(state->peakBands[i].z2));
             memset(state->bands[i].z1, 0, sizeof(state->bands[i].z1));
             memset(state->bands[i].z2, 0, sizeof(state->bands[i].z2));
         }
@@ -163,12 +173,12 @@ static void tapProcess(MTAudioProcessingTapRef tap, CMItemCount requested, MTAud
                 double l = leftPtr[f * leftStride];
                 double r = rightPtr[f * rightStride];
                 DNProcessStereoSamples(&state->crossfeed, state->monoDownmix, state->leftGain, state->rightGain, &l, &r);
-                leftPtr[f * leftStride] = DNFilterSampleLimited(state->bands, 0, l, state->gain, state->preventClipping);
-                rightPtr[f * rightStride] = DNFilterSampleLimited(state->bands, 1, r, state->gain, state->preventClipping);
+                leftPtr[f * leftStride] = DNProcess(state, 0, l, state->gain, state->preventClipping);
+                rightPtr[f * rightStride] = DNProcess(state, 1, r, state->gain, state->preventClipping);
                 for (UInt32 ch = 2; ch < totalChannels; ++ch) {
                     const UInt32 stride = channelStride[ch];
                     float *ptr = channelData[ch];
-                    ptr[f * stride] = DNFilterSampleLimited(state->bands, (int)ch, ptr[f * stride], state->gain, state->preventClipping);
+                    ptr[f * stride] = DNProcess(state, (int)ch, ptr[f * stride], state->gain, state->preventClipping);
                 }
             }
         } else {
@@ -176,7 +186,7 @@ static void tapProcess(MTAudioProcessingTapRef tap, CMItemCount requested, MTAud
                 for (UInt32 ch = 0; ch < totalChannels; ++ch) {
                     const UInt32 stride = channelStride[ch];
                     float *ptr = channelData[ch];
-                    ptr[f * stride] = DNFilterSampleLimited(state->bands, (int)ch, ptr[f * stride], state->gain, state->preventClipping);
+                    ptr[f * stride] = DNProcess(state, (int)ch, ptr[f * stride], state->gain, state->preventClipping);
                 }
             }
         }
@@ -189,7 +199,7 @@ static void tapProcess(MTAudioProcessingTapRef tap, CMItemCount requested, MTAud
 }
 
 AVAudioMix *DNProcessingMix(AVAssetTrack *track, NSArray<NSNumber *> *levels, double gain, DNLevelMeter *meter) {
-    return DNProcessingMixDSP(track, levels, gain, 0.0, 1.0, 0.0, NO, 0.0, YES, meter);
+    return DNProcessingMixDSP(track, levels, gain, 0.0, 1.0, 0.0, NO, 0.0, YES, @[], 0.0, meter);
 }
 
 AVAudioMix *DNProcessingMixDSP(AVAssetTrack *track,
@@ -201,7 +211,10 @@ AVAudioMix *DNProcessingMixDSP(AVAssetTrack *track,
                                BOOL monoDownmix,
                                double balance,
                                BOOL preventClipping,
+                               NSArray<NSNumber *> *peaks,
+                               double peakPreamp,
                                DNLevelMeter *meter) {
+    if (peaks.count > DNBandCount * 3 || peaks.count % 3 || !isfinite(peakPreamp) || fabs(peakPreamp) > 12) return nil;
     if (levels.count != DNBandCount || !isfinite(gain) || gain < 0) return nil;
     if (!isfinite(crossfeedCutoffHz) || !isfinite(crossfeedDirect) || !isfinite(crossfeedFeed) || !isfinite(balance)) return nil;
     DNProcessor *state = calloc(1, sizeof(DNProcessor));
@@ -219,7 +232,14 @@ AVAudioMix *DNProcessingMixDSP(AVAssetTrack *track,
     bool hasCrossfeed = !state->monoDownmix && crossfeedCutoffHz > 0.0 && crossfeedFeed > 0.0;
     bool hasBalance = state->leftGain < 0.9999 || state->rightGain < 0.9999;
     state->stereoProcess = state->monoDownmix || hasCrossfeed || hasBalance;
-    state->filter = (gain != 1.0) || state->stereoProcess;
+    state->peaks.count = (unsigned)(peaks.count / 3);
+    state->peaks.preamp = peakPreamp;
+    for (unsigned i = 0; i < state->peaks.count; ++i) {
+        state->peaks.hz[i] = peaks[3*i].doubleValue;
+        state->peaks.db[i] = peaks[3*i+1].doubleValue;
+        state->peaks.q[i] = peaks[3*i+2].doubleValue;
+    }
+    state->filter = (gain != 1.0) || state->stereoProcess || peaks.count != 0 || peakPreamp != 0;
     for (int i = 0; i < DNBandCount; ++i) {
         state->levels[i] = levels[i].doubleValue;
         if (!isfinite(state->levels[i])) { free(state); return nil; }

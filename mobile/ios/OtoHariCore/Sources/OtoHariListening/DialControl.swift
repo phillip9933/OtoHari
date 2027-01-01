@@ -26,12 +26,19 @@ extension PlayerTile {
 }
 
 struct DialFace: View {
+    @Environment(\.classicWalnut) private var classicWalnut
     @Environment(\.listeningColors) private var colors
     let tile: PlayerTile
     let fraction: Double
     let caption: String
 
     var body: some View {
+        if classicWalnut != nil && tile.field == .volume && tile.knobStyle == nil && tile.controlColors(colors) == nil {
+            ClassicVolume(tile: tile, fraction: fraction, caption: caption)
+        } else { standard }
+    }
+
+    private var standard: some View {
         GeometryReader { area in
             let available = min(area.size.width, area.size.height)
             let d = tile.appearance.iconMode == "fill" ? available : min(CGFloat(tile.diameter), available)

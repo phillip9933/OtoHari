@@ -568,6 +568,7 @@ public final class PhoneWatchSessionBridge: NSObject, WatchCommandExecutor {
     public static let shared = PhoneWatchSessionBridge()
 
     private let dispatcher = WatchCommandDispatcher()
+    private let library = WatchLibrary()
     private weak var player: LibraryPlayer?
     private var attachObserverID: UUID?
     private var feedbackObserverID: UUID?
@@ -630,6 +631,7 @@ public final class PhoneWatchSessionBridge: NSObject, WatchCommandExecutor {
 
     private func bind(player next: LibraryPlayer?) {
         guard player !== next else { return }
+        if let player { library.detach(player) }
         playerCancellables.removeAll()
         player = next
         activeTrackID = nil
@@ -677,6 +679,18 @@ public final class PhoneWatchSessionBridge: NSObject, WatchCommandExecutor {
         loadFeedback(for: next.current)
         schedulePush(force: true)
     }
+
+    package func attachLibrary(_ owner: LibraryPlayer, session: DroppedNeedle.LibrarySession,
+                               layout: @escaping @MainActor () -> HomeLayout?) {
+        guard owner === player else { return }
+        library.attach(owner, session: session, layout: layout)
+    }
+
+    package func updateLibrary(_ player: LibraryPlayer, albums: [Pin]? = nil, playlists: [Pin]? = nil) {
+        library.update(player, albums: albums, playlists: playlists)
+    }
+
+    package func detachLibrary(_ player: LibraryPlayer) { library.detach(player) }
 
     private func loadFeedback(for track: Track?) {
         feedbackTask?.cancel()
@@ -880,6 +894,7 @@ public final class PhoneWatchSessionBridge: NSObject, WatchCommandExecutor {
         case .deepCuts: return .deepCuts
         case .artistMix: return .artistMix
         case .offlineLocal: return .offlineLocal
+        case .bridge, .freeze, .scout: return nil
         }
     }
 
@@ -938,22 +953,27 @@ extension PhoneWatchSessionBridge: WCSessionDelegate {
         }
     }
 
-    nonisolated public func sessionDidBecomeInactive(_ session: WCSession) {}
+    nonisolated public func sessionDidBecomeInactive(_ session: WCSession) {
+        Task { @MainActor [weak self] in self?.library.invalidate() }
+    }
 
     nonisolated public func sessionDidDeactivate(_ session: WCSession) {
         session.activate()
     }
 
     nonisolated public func sessionReachabilityDidChange(_ session: WCSession) {
-        guard session.isReachable else { return }
+        let reachable = session.isReachable
         Task { @MainActor [weak self] in
+            guard reachable else { self?.library.invalidate(); return }
             self?.pushSnapshot(force: true)
         }
     }
 
     nonisolated public func sessionWatchStateDidChange(_ session: WCSession) {
-        guard session.isPaired, session.isWatchAppInstalled else { return }
+        let installed = session.isPaired && session.isWatchAppInstalled
         Task { @MainActor [weak self] in
+            self?.library.invalidate()
+            guard installed else { return }
             self?.pushSnapshot(force: true)
         }
     }
@@ -971,6 +991,14 @@ extension PhoneWatchSessionBridge: WCSessionDelegate {
         replyHandler: @escaping ([String: Any]) -> Void
     ) {
         let box = ReplyBox(replyHandler)
+        if let operation = message["browse"] as? String {
+            let selection = message["selection"] as? Data
+            Task { @MainActor [weak self] in
+                let result = await self?.library.respond(operation, command: selection)
+                box.handler(result ?? [:])
+            }
+            return
+        }
         guard let command = WatchPayloadCodec.decodeCommand(from: message) else {
             box.handler(WatchPayloadCodec.encodeOutcome(WatchCommandOutcome(succeeded: false, message: "Malformed watch command.")))
             return

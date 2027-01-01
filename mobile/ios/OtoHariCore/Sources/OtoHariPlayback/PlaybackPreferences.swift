@@ -9,11 +9,33 @@ public final class PlaybackPreferences: ObservableObject {
     @Published public private(set) var wifi = StreamQuality()
     @Published public private(set) var cellular = StreamQuality()
     @Published public private(set) var bufferOnCellular = false
+    @Published public private(set) var measureMissingLoudness = false
+    let localLoudness = LocalLoudness.Cache()
+
+    func setMeasureMissingLoudness(_ enabled: Bool) {
+        guard let owner, enabled != measureMissingLoudness else { return }
+        measureMissingLoudness = enabled
+        defaults.set(enabled, forKey: owner + ".localLoudness")
+        if !enabled { localLoudness.clear() }
+    }
     @Published public private(set) var equalizer = Equalization()
     @Published public private(set) var dsp = SoundSettings()
     private let defaults: UserDefaults
     private let curves: EqualizerStore
-    package var sound: SoundSettings { equalizer.effective.withDsp(from: dsp) }
+    @Published public private(set) var parametric: ParametricEQ?
+    @Published public private(set) var parametricEnabled = false
+    package var sound: SoundSettings {
+        var value = equalizer.effective.withDsp(from: dsp)
+        value.parametric = equalizer.headphone?.profile ?? (parametricEnabled ? parametric : nil)
+        return value
+    }
+    func profile(_ value: ParametricEQ?, enabled: Bool) {
+        guard let owner else { return }
+        parametric = value
+        parametricEnabled = value != nil && enabled
+        defaults.set(value?.exportAPO(), forKey: owner + ".peakEQ")
+        defaults.set(parametricEnabled, forKey: owner + ".peakOn")
+    }
     public var dspSettings: SoundSettings { sound }
     @Published public private(set) var fades = FadeProfile()
 
@@ -85,9 +107,28 @@ public final class PlaybackPreferences: ObservableObject {
         curves.setPreset(equalizer.music, for: owner)
     }
 
+    private func correction(_ device: OutputDevice) -> HeadphoneEQ? {
+        device.external ? nil : curves.correction(device.key, owner: owner)
+    }
+
+    func setCorrection(_ device: OutputDevice, _ value: HeadphoneEQ?) -> Bool {
+        guard let owner, equalizer.correct(device, using: value) else { return false }
+        curves.setCorrection(value, id: device.key, owner: owner)
+        return true
+    }
+
+    package func outputProfiles() -> [OutputProfile] { curves.profiles(equalizer, owner: owner) }
+
+    func saveOutput(_ row: OutputProfile) {
+        var state = equalizer
+        curves.save(row, owner: owner, state: &state)
+        if equalizer != state { equalizer = state }
+    }
+
     func output(_ next: OutputDevice?) {
         guard next != equalizer.output else { return }
-        equalizer.route(next, saved: curves.saved(next))
+        let saved = next.flatMap(correction)
+        equalizer.route(next, saved: curves.saved(next), correction: saved)
     }
 
     func assign(_ output: OutputDevice, enabled: Bool) {
@@ -124,7 +165,7 @@ public final class PlaybackPreferences: ObservableObject {
     public func setSilenceMinMs(_ ms: Int) { updateDsp { $0.silenceMinMs = ms } }
     public func resetDsp() { updateDsp { $0 = SoundSettings() } }
 
-    private static let interfaceKey = "interface.appearance"
+    private static let interfaceKey = InterfaceAppearance.preferenceKey
     @Published public private(set) var interfaceAppearance = InterfaceAppearance(UserDefaults.standard.string(forKey: PlaybackPreferences.interfaceKey))
     public var needsInterfaceImport: Bool { UserDefaults.standard.object(forKey: Self.interfaceKey) == nil }
 
@@ -316,6 +357,12 @@ public final class PlaybackPreferences: ObservableObject {
     public func connect(_ key: String) {
         guard owner == nil else { return }
         owner = key
+        if let route = equalizer.output, let saved = correction(route) {
+            _ = equalizer.correct(route, using: saved)
+        }
+        measureMissingLoudness = defaults.bool(forKey: key + ".localLoudness")
+        parametric = defaults.string(forKey: key + ".peakEQ").flatMap { try? ParametricEQ.importAPO($0) }
+        parametricEnabled = parametric != nil && defaults.bool(forKey: key + ".peakOn")
         artworkScope = ArtworkScope(rawValue: UserDefaults.standard.string(forKey: key + ".artworkColors") ?? "") ?? .off
         followsTheme = UserDefaults.standard.bool(forKey: key + ".followTheme")
         theme = resolvedTheme(key)

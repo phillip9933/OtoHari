@@ -1,5 +1,6 @@
 #if canImport(AVFoundation)
 import AVFoundation
+import AudioToolbox
 
 /// Reads PCM from dedicated scan assets, including local offline copies.
 final class EdgeReader {
@@ -196,56 +197,62 @@ final class EdgeReader {
     }
 
     /// Use a separate reader instance from Smart Fade. Measuring the bar must never cancel a transition.
-    @MainActor func waveform(_ asset: AVAsset, duration: Double,
-                             onProgress: (@Sendable ([Float]) -> Void)? = nil) async -> [Float] {
-        stop()
-        let job = Job(timeLimit: 30)
+    @MainActor func waveform(_ asset: AVAsset, duration: Double, capture: LocalLoudness.Cache.Capture? = nil,
+                             prefetch: Bool = false, onProgress: (@Sendable ([Float]) -> Void)? = nil) async -> [Float] {
+        if prefetch {
+            guard active == nil else { return [] }
+        } else { stop() }
+        let job = Job(timeLimit: prefetch ? 20 : 30)
         active = job
         defer { if active === job { active = nil } }
-        return await withTaskCancellationHandler {
+        let file = capture?.file
+        let result: ([Float], LocalLoudness.Measurement?) = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 // Run on the concurrent queue so a cancelled/slow prior track can never
                 // serialize or stall subsequent forward/backward track scans.
-                let work = DispatchWorkItem(qos: .userInitiated, flags: .enforceQoS) {
+                let work = DispatchWorkItem(qos: prefetch ? .utility : .userInitiated, flags: .enforceQoS) {
                     guard !job.cancelled, job.use(asset), var samples = TrackPeaks(duration: duration, report: onProgress),
                           let track = asset.tracks(withMediaType: .audio).first, !job.cancelled else {
-                        continuation.resume(returning: [])
+                        continuation.resume(returning: ([], nil))
                         return
                     }
-                    let done = try? self.scanBuffer(asset, track, job, range: nil) { pcm, rate, channels, offset in
+                    let recording = file.flatMap { Self.recording(asset, track, file: $0) }
+                    let done = try? self.scanBuffer(asset, track, job, range: nil, recording: recording) { pcm, rate, channels, offset in
                         samples.add(pcm, rate: rate, channels: channels, offset: offset)
                     }
-                    continuation.resume(returning: done == true && !job.cancelled ? samples.finish() : [])
+                    let complete = done == true && !job.cancelled
+                    continuation.resume(returning: (complete ? samples.finish() : [], recording?.finish(complete: complete)))
                 }
-                parallel.async(execute: work)
+                (prefetch ? worker : parallel).async(execute: work)
             }
         } onCancel: { job.cancel() }
+        if !Task.isCancelled, !job.cancelled, !result.0.isEmpty { capture?.finish(result.1) }
+        return result.0
     }
 
     /// Low-priority background scan for next-track waveform lookahead. Yields if active is busy.
-    @MainActor func prefetchWaveform(_ asset: AVAsset, duration: Double) async -> [Float] {
-        guard active == nil else { return [] }
-        let job = Job(timeLimit: 20)
-        active = job
-        defer { if active === job { active = nil } }
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                worker.async {
-                    guard !job.cancelled, job.use(asset), var samples = TrackPeaks(duration: duration),
-                          let track = asset.tracks(withMediaType: .audio).first, !job.cancelled else {
-                        continuation.resume(returning: [])
-                        return
-                    }
-                    let done = try? self.scanBuffer(asset, track, job, range: nil) { pcm, rate, channels, offset in
-                        samples.add(pcm, rate: rate, channels: channels, offset: offset)
-                    }
-                    continuation.resume(returning: done == true && !job.cancelled ? samples.finish() : [])
-                }
-            }
-        } onCancel: { job.cancel() }
+    @MainActor func prefetchWaveform(_ asset: AVAsset, duration: Double,
+                                     capture: LocalLoudness.Cache.Capture? = nil) async -> [Float] {
+        await waveform(asset, duration: duration, capture: capture, prefetch: true)
+    }
+
+    private static func recording(_ asset: AVAsset, _ track: AVAssetTrack, file: URL) -> LocalLoudness.Recording? {
+        guard file.isFileURL, (asset as? AVURLAsset)?.url == file,
+              let descriptions = track.formatDescriptions as? [CMAudioFormatDescription],
+              descriptions.count == 1, let format = descriptions.first,
+              let source = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
+              source.mFormatID == kAudioFormatFLAC || source.mFormatID == kAudioFormatLinearPCM else { return nil }
+        // No rounded duration, codec priming, edit offset or library estimate.
+        let range = track.timeRange
+        guard range.start.isNumeric, range.start.value == 0, range.start.epoch == 0,
+              range.duration.isNumeric, range.duration.epoch == 0, !range.duration.flags.contains(.hasBeenRounded),
+              track.naturalTimeScale == range.duration.timescale else { return nil }
+        return LocalLoudness.Recording(duration: range.duration.value, timescale: range.duration.timescale,
+                                       rate: source.mSampleRate, channels: Int(source.mChannelsPerFrame))
     }
 
     private func scanBuffer(_ asset: AVAsset, _ track: AVAssetTrack, _ job: Job, range: CMTimeRange?,
+                            recording: LocalLoudness.Recording? = nil,
                             sampleBuffer: (UnsafeBufferPointer<Int16>, Double, Int, Double) -> Bool) throws -> Bool {
         guard !job.cancelled else { return false }
         let reader = try AVAssetReader(asset: asset)
@@ -271,9 +278,19 @@ final class EdgeReader {
                 guard let sample = output.copyNextSampleBuffer() else { return false }
                 guard let format = CMSampleBufferGetFormatDescription(sample),
                       let stream = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
-                      let block = CMSampleBufferGetDataBuffer(sample) else { return true }
-                let offset = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                      let block = CMSampleBufferGetDataBuffer(sample) else { recording?.reject(); return true }
+                let timestamp = CMSampleBufferGetPresentationTimeStamp(sample)
+                let offset = timestamp.seconds
                 let rate = stream.mSampleRate, channels = Int(stream.mChannelsPerFrame)
+                func consume(_ pcm: UnsafeBufferPointer<Int16>) -> Bool {
+                    if let recording {
+                        if timestamp.isNumeric && timestamp.epoch == 0 && !timestamp.flags.contains(.hasBeenRounded) {
+                            recording.add(pcm, rate: rate, channels: channels, timestamp: timestamp.value,
+                                          timescale: timestamp.timescale, frames: CMSampleBufferGetNumSamples(sample))
+                        } else { recording.reject() }
+                    }
+                    return sampleBuffer(pcm, rate, channels, offset)
+                }
                 let size = CMBlockBufferGetDataLength(block)
                 guard offset.isFinite, abs(offset) <= 3601, (8000...192000).contains(rate),
                       (1...8).contains(channels), size >= 2, size % (2 * channels) == 0, size <= 4 * 1024 * 1024,
@@ -296,7 +313,7 @@ final class EdgeReader {
                    Int(bitPattern: bytes).isMultiple(of: MemoryLayout<Int16>.alignment) {
                     let ok = withExtendedLifetime(block) {
                         UnsafeRawBufferPointer(start: bytes, count: size).withMemoryRebound(to: Int16.self) {
-                            sampleBuffer($0, rate, channels, offset)
+                            consume($0)
                         }
                     }
                     if !ok { reader.cancelReading() }
@@ -311,7 +328,7 @@ final class EdgeReader {
                     let status = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: size, destination: base)
                     guard status == noErr else { return false }
                     let slice = UnsafeBufferPointer(start: base, count: sampleCount)
-                    return sampleBuffer(slice, rate, channels, offset)
+                    return consume(slice)
                 }
                 guard ok else {
                     reader.cancelReading()

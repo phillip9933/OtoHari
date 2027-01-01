@@ -383,7 +383,23 @@ class FixtureTests(unittest.TestCase):
                 scoped = read("library/albums?limit=40&q=First")
                 self.assertEqual([row["id"] for row in scoped["items"]], ["record01"])
                 self.assertEqual(read("library/albums?limit=40&q=unknown")["items"], [])
-                self.assertEqual(len(read("library/albums?limit=40")["items"]), 40)
+                first = read("library/albums?limit=40")
+                self.assertEqual(len(first["items"]), 40)
+                tail = read("library/albums?limit=40&after=" + first["next"])
+                self.assertEqual([row["title"] for row in tail["items"]],
+                                 ["Studio take 41", "Studio take 42", "Studio take 43"])
+                self.assertNotIn("next", tail)
+                genres = read("library/genres")["items"]
+                self.assertEqual(genres, [dict(name="Jazz", track_count=1)])
+                songs = read("library/tracks?genre=Jazz&limit=40")["items"]
+                self.assertEqual([(item["genre"], item["title"]) for item in songs], [("Jazz", "Second signal")])
+                artists = read("library/artists?limit=40&scope=album_artists")["items"]
+                self.assertEqual([item["name"] for item in artists], ["Band"])
+                artist = "library/artists/" + artists[0]["id"]
+                self.assertEqual(read(artist)["album_count"], len(first["items"]) + len(tail["items"]))
+                self.assertEqual(read(artist + "/albums?limit=40"), first)
+                self.assertEqual(read(artist + "/albums?limit=40&after=" + first["next"]), tail)
+                read("library/albums?limit=40&after=bogus", 400)
                 read("search?q=first&scope=external", 400)
                 self.assertFalse(server.streams)
             finally:
@@ -675,6 +691,10 @@ class FixtureTests(unittest.TestCase):
                     base = "library/tracks"
                     original = read(base + "/" + seed["track_id"] + "/similar?limit=10")
                     self.assertEqual(original["tracks"][1]["shared_tags"], ["Warm synths"])
+                    self.assertTrue(read("sound/status")["enabled"])
+                    clock = read("sound/clock?tz=Asia%2FTokyo")
+                    self.assertEqual(len(clock["hourly_plays"]), 24)
+                    self.assertEqual(clock["mixes"][0]["tracks"][0]["track_id"], "dawn")
                     first = read(base + "/" + seed["track_id"] + "/sound")["measures"]
                     second = read(base + "/" + original["tracks"][1]["track_id"] + "/sound")["measures"]
                     self.assertEqual((len(first), len(second)), (200, 200))
@@ -762,6 +782,54 @@ class FixtureTests(unittest.TestCase):
                 finally:
                     server.shutdown()
                     worker.join(timeout=3)
+
+    def test_request_activity_and_dn_downloads_have_independent_second_pages(self):
+        with Fixture("otohari", port=0) as server:
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                def read(path, status=200):
+                    conn = http.client.HTTPConnection(*server.server_address, timeout=2)
+                    try:
+                        headers = {} if status == 401 else {"Authorization": "Bearer " + server.token}
+                        conn.request("GET", "/dn/api/v3/" + path, headers=headers)
+                        reply = conn.getresponse()
+                        self.assertEqual(reply.status, status, path)
+                        return json.load(reply)
+                    finally:
+                        conn.close()
+
+                active = "requests/active?mine_only=true"
+                read(active, 401)
+                read("requests/active?mine_only=false", 400)
+                waiting = read(active)["items"][0]
+                self.assertEqual((waiting["album_title"], waiting["user_id"]), ("Waiting for Signal", server.listener))
+                for endpoint, title in (("requests/history", "Imported album"), ("downloads/tasks", "Finished album")):
+                    path = endpoint + "?page_size=30&page="
+                    read(path + "1", 401)
+                    read(path + "3", 400)
+                    first, last = read(path + "1"), read(path + "2")
+                    self.assertEqual((first["page"], last["page"]), (1, 2))
+                    self.assertEqual((len(first["items"]), len(last["items"])), (30, 1))
+                    rows = first["items"] + last["items"]
+                    self.assertEqual([row["album_title"] for row in rows], [f"{title} {n}" for n in range(1, 32)])
+                    self.assertTrue(all(row["user_id"] == server.listener for row in rows))
+                    if endpoint == "requests/history":
+                        self.assertEqual((last["total"], last["total_pages"]), (31, 2))
+                    else:
+                        self.assertTrue(first["has_more"])
+                        self.assertFalse(last["has_more"])
+                        self.assertEqual(len({row["id"] for row in rows}), len(rows))
+                    self.assertEqual(read(path + "1"), first)
+                for status in ("queued", "downloading", "processing"):
+                    lookup = "downloads/tasks?page=1&page_size=100&status=" + status
+                    self.assertEqual(read(lookup), dict(items=[], page=1, page_size=100, has_more=False))
+                read("downloads/tasks?page=1&page_size=100&status=invalid", 400)
+                self.assertEqual(server.streams, [])
+                self.assertEqual(server.events, [])
+            finally:
+                server.shutdown()
+                worker.join(timeout=2)
 
     def test_queue_finder_retries_without_streaming(self):
         path = "/dn/api/v3/library/tracks?after=finder-page&limit=100"

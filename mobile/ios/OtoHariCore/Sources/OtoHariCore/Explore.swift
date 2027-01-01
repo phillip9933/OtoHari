@@ -167,7 +167,8 @@ public struct ExploreItem: Sendable {
         let date = section.chart ? year ?? "" : field("first_release_date")
         let sample = CatalogItem(kind: .album, title: title, artist: credit, context: date,
                                  requested: row["requested"] as? Bool == true, group: group,
-                                 requestable: row["in_library"] as? Bool == false && (section == .releases || row["requested"] as? Bool == false))
+                                 requestable: row["in_library"] as? Bool == false && (section == .releases || row["requested"] as? Bool == false),
+                                 releaseDate: row.catalogDate)
         detail = info(credit, date)
         album = ArtistEntry(sample: sample, group: group, owned: owned, albumID: key, song: nil, place: row.albumPlace)
         if let origin, let group, !credit.isEmpty {
@@ -185,6 +186,7 @@ public struct ExplorePage: Sendable {
     public let notice: String
     public let seenSection: ExploreSection?
     let genreLibraryCount: Int?
+    public let genreCovers: [String]
     private var stationHeadings: [Int: InterfaceLabel] = [:]
     public var hasJamBase: Bool { items.contains(where: \.fromJamBase) }
     public func heading(at index: Int, language: AppLanguage = .en) -> String? {
@@ -234,7 +236,8 @@ public struct ExplorePage: Sendable {
     }
 
     public init(items: [ExploreItem], next: Int?, notice: String, seenSection: ExploreSection? = nil,
-                genreLibraryCount: Int? = nil) {
+                genreLibraryCount: Int? = nil, genreCovers: [String] = []) {
+        self.genreCovers = genreCovers
         self.genreLibraryCount = genreLibraryCount
         self.seenSection = seenSection
         self.items = items
@@ -244,11 +247,14 @@ public struct ExplorePage: Sendable {
 }
 
 public extension DroppedNeedle.LibrarySession {
-    func explore(_ section: ExploreSection, period: ChartPeriod = .month, offset: Int = 0) async throws -> ExplorePage {
+    func explore(_ section: ExploreSection, period: ChartPeriod = .month, offset: Int = 0, upcoming: Bool = false) async throws -> ExplorePage {
         guard offset >= 0, section.chart || offset == 0 else { throw DNError.invalidResponse }
         var query = [URLQueryItem]()
         if section.chart {
             query = [.init(name: "range", value: period.value), .init(name: "limit", value: "24"), .init(name: "offset", value: String(offset))]
+        } else if upcoming {
+            guard section == .releases, await supportsDN36() else { throw DNError.denied }
+            query = [.init(name: "window", value: "upcoming"), .init(name: "include_owned", value: "true"), .init(name: "limit", value: "100")]
         } else if section == .releases {
             query = [.init(name: "days", value: "90"), .init(name: "include_owned", value: "true"), .init(name: "limit", value: "100")]
         }
@@ -257,6 +263,8 @@ public extension DroppedNeedle.LibrarySession {
         var notice = ""
         if section == .concerts && response["configured"] as? Bool == false {
             notice = "Concert listings aren’t configured on this server."
+        } else if upcoming {
+            notice = "Artists you follow · Up to 100 upcoming releases"
         } else if section == .releases {
             notice = "Artists you follow · Last 90 days · Up to 100 releases"
         }
@@ -286,6 +294,6 @@ public extension DroppedNeedle.LibrarySession {
         let items = rows.compactMap { ExploreItem($0, section: section) }
         let eligible = section == .releases || (section == .concerts && response["configured"] as? Bool != false)
         return ExplorePage(items: items, next: next, notice: notice,
-                           seenSection: eligible && items.count == rows.count ? section : nil)
+                           seenSection: !upcoming && eligible && items.count == rows.count ? section : nil)
     }
 }

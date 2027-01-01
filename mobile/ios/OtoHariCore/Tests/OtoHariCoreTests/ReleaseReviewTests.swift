@@ -29,6 +29,67 @@ final class ReleaseReviewClientTests: ClientFixture {
         return try XCTUnwrap(page.items.first?.request)
     }
 
+    func testAddingSongsRequiresFreshApprovalWhenCountChanges() async throws {
+        let cards = """
+        {"cards":[],"library_adds":[{"id":"adds:b","user_id":"b","created_at":"now","requester_name":"B","waiting":2,
+            "items":[{"album_id":"one","title":"First","artist_name":"A","songs":1,"asked_at":"now"},
+                     {"album_id":"two","title":"Second","artist_name":"A","songs":null,"asked_at":"later"}]}]}
+        """
+        let api = try await fixture(providers, challenge, token, admin, "{}", cards, admin, "{}",
+                                    cards.replacingOccurrences(of: #""songs":1"#, with: #""songs":2"#)).link(name: "TV") { _ in }
+        let batches = try await api.playlistApprovals()
+        let card = try XCTUnwrap(batches.first)
+        XCTAssertEqual(card.items.first?.partialAdd, true)
+        XCTAssertEqual(card.items.first?.songs, 1)
+        XCTAssertEqual(card.items.last?.partialAdd, false)
+        do { try await api.decidePlaylist(card, approved: ["one"]); XCTFail() } catch is RequestChanged {}
+        XCTAssertTrue(calls.dropFirst(3).allSatisfy { $0.httpMethod == "GET" })
+    }
+
+    private let scheduled = """
+        {"items":[{"user_id":"listener","request_kind":"album","album_title":"Album","requested_at":13,
+        "musicbrainz_id":"\(releaseGroupID)","status":"queued","scheduled_for":"2098-04-06","waiting_reason":"scheduled_for_release"}]}
+        """
+    private let modern = #"{"version":"3.6.0"}"#
+
+    func testScheduledRequestsRevalidateBeforeEarlyDispatch() async throws {
+        let api = try await fixture(providers, challenge, token, me, scheduled, modern, me, scheduled, #"{"success":true}"#,
+                                    modern, me, scheduled.replacingOccurrences(of: "2098-04-06", with: "2098-04-08"),
+                                    #"{"version":"3.5.0"}"#).link(name: "TV") { _ in }
+        let page = try await api.requestActivity(.mine)
+        let entry = try XCTUnwrap(page.items.first)
+        XCTAssertEqual(entry.status, "Scheduled")
+        XCTAssertTrue(entry.detail.contains("2098-04-06"))
+        let request = try XCTUnwrap(entry.request)
+        XCTAssertEqual(request.actions, [.searchNow, .cancel])
+        try await api.changeRequest(request, action: .searchNow)
+        XCTAssertEqual(calls.last?.url?.path, "/dn/api/v3/requests/active/\(releaseGroupID)/dispatch-now")
+        XCTAssertNil(calls.last?.url?.query)
+        for _ in 0..<2 {
+            do { try await api.changeRequest(request, action: .searchNow); XCTFail() }
+            catch is RequestChanged {}
+        }
+        XCTAssertEqual(calls.dropFirst(3).filter { $0.httpMethod == "POST" }.count, 1)
+    }
+
+    func testEarlyDispatchRestrictedToOwnerOrAdminAndUnstartedAlbums() async throws {
+        let shared = scheduled.replacingOccurrences(of: "listener", with: "other")
+        let api = try await fixture(providers, challenge, token, me, shared, admin, modern, shared,
+                                    me, scheduled.replacingOccurrences(of: "queued", with: "awaiting_approval"),
+                                    me, scheduled.replacingOccurrences(of: "scheduled_for_release", with: "settings_unreadable"),
+                                    me, scheduled.replacingOccurrences(of: "2098-04-06", with: "2098-02-31")).link(name: "TV") { _ in }
+        let listener = try await firstRequest(api)
+        XCTAssertEqual(listener.actions, [.withdraw])
+        let manager = try await firstRequest(api, .all)
+        XCTAssertTrue(manager.actions.contains(.searchNow))
+        for status in ["Awaiting approval", "Waiting for server settings", "Scheduled"] {
+            let page = try await api.requestActivity(.mine)
+            let row = try XCTUnwrap(page.items.first)
+            XCTAssertEqual(row.status, status)
+            XCTAssertFalse(try XCTUnwrap(row.request).actions.contains(.searchNow))
+        }
+    }
+
     func testServerOutagesRespectViewerAndOlderServers() async throws {
         let paused = """
         {"items":[],"page_size":30,"sources_paused":true,"client_issues":[
@@ -157,11 +218,33 @@ final class ReleaseReviewClientTests: ClientFixture {
                                         #"{"approved":1,"rejected":1,"skipped":0}"#).link(name: "TV") { _ in }
         let list = try await session.playlistApprovals()
         let card = try XCTUnwrap(list.first)
-        XCTAssertEqual(card.albums.first?.songs, 2)
+        XCTAssertEqual(card.items.first?.songs, 2)
         try await session.decidePlaylist(card, approved: [releaseGroupID])
         XCTAssertEqual(calls.last?.url?.path, "/dn/api/v3/requests/approvals/batches/" + card.id + "/decide")
         let body = try JSONSerialization.jsonObject(with: XCTUnwrap(calls.last?.httpBody)) as? Row
         XCTAssertEqual(body?["approve"] as? [String], [releaseGroupID])
+    }
+
+    func testSongApprovalsUseRecordingIDsAndRefuseChangedAlbumsOrUnknownKinds() async throws {
+        let songs = #"""
+        {"cards":[{"id":"33333333-3333-4333-8333-333333333333","name":"Weekend","requester_name":"Listener",
+        "created_at":"2026-10-11T11:11:11Z","source":"import","request_kind":"track","waiting":1,
+        "items":[{"musicbrainz_id":"\#(recording)","release_group_mbid":"\#(releaseGroupID)","title":"Song","artist_name":"Artist","album_title":"Record"}]}]}
+        """#
+        let changed = songs.replacingOccurrences(of: releaseGroupID, with: "44444444-4444-4444-8444-444444444444")
+        let session = try await fixture(providers, challenge, token, admin, "{}", songs, admin, "{}", songs,
+                                        #"{"approved":1,"rejected":0,"skipped":0}"#, admin, "{}", changed, admin, "{}",
+                                        songs.replacingOccurrences(of: "track", with: "future")).link(name: "TV") { _ in }
+        let list = try await session.playlistApprovals()
+        let card = try XCTUnwrap(list.first)
+        XCTAssertTrue(card.tracks)
+        XCTAssertEqual(card.items.first?.albumTitle, "Record")
+        try await session.decidePlaylist(card, approved: [recording])
+        let body = try JSONSerialization.jsonObject(with: XCTUnwrap(calls.last?.httpBody)) as? Row
+        XCTAssertEqual(body?["approve"] as? [String], [recording])
+        do { try await session.decidePlaylist(card, approved: [recording]); XCTFail() } catch is RequestChanged {}
+        do { _ = try await session.playlistApprovals(); XCTFail() } catch DNError.invalidResponse {}
+        XCTAssertEqual(calls.dropFirst(3).filter { $0.httpMethod == "POST" }.count, 1)
     }
 
     func testChangedPlaylistCannotSilentlyDeclineNewOrReplacedAlbums() async throws {
@@ -367,6 +450,14 @@ extension ReleaseReviewClientTests {
         XCTAssertTrue(page.historyPrompt.contains("everyone on this server"))
         do { _ = try await api.hideDownloadHistory(page); XCTFail() } catch is RequestChanged {}
         XCTAssertTrue(calls.dropFirst(3).allSatisfy { $0.httpMethod == "GET" })
+    }
+
+    func testExactLastDownloadPageDoesNotRequestExtraLanes() async throws {
+        let last = #"{"has_more":false,"# + transferPage(queuedTransfer, size: 1).dropFirst()
+        let api = try await fixture(providers, challenge, token, me, String(last)).link(name: "TV") { _ in }
+        let page = try await api.serverDownloads()
+        XCTAssertFalse(page.hasMore)
+        XCTAssertEqual(calls.count, 5)
     }
 
     func testDownloadsIncludeActiveLanesOnceAndRespectOwnershipAndHolds() async throws {

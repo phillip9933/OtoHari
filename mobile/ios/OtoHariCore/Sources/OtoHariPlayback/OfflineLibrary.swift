@@ -375,6 +375,21 @@ public actor OfflineLibrary {
         } catch { return false }
     }
 
+    /// Promote existing copies before transfer. Older paused requests stay in the journal only.
+    func prepareManual(_ tracks: [Track], local: [String: SavedTrack]) throws -> [Track] {
+        var seen = Set<String>()
+        let requested = tracks.filter { seen.insert($0.id).inserted }
+        let missing = requested.filter { local[$0.id] == nil }
+        // Reject an oversized or damaged journal before changing any retention markers.
+        try Task.checkCancellation()
+        if !missing.isEmpty { _ = try manualQueue(completed: Set(local.keys), adding: missing) }
+        for track in requested {
+            try Task.checkCancellation()
+            if let row = local[track.id], row.cached || row.automatic { try makeManual(row) }
+        }
+        return missing
+    }
+
     func makeManual(_ song: SavedTrack) throws {
         guard song.automatic || song.cached else { throw DNError.invalidResponse }
         try files.removeItem(at: companion(song, song.cached ? "cached" : "automatic"))

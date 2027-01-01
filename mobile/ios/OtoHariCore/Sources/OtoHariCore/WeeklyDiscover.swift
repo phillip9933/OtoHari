@@ -78,6 +78,7 @@ public struct WeeklyAlbum: Sendable {
     public let place: AlbumPlace?
     private let allowed: Bool
     fileprivate let weekKey: String
+    let releaseDate: String?
     // DN's artist_id on an AlbumRef is a MusicBrainz ID, never a library key.
     public var catalogArtist: CatalogArtist? {
         guard let artistID else { return nil }
@@ -124,6 +125,7 @@ public struct WeeklyAlbum: Sendable {
 
     init?(_ row: Row, tab: WeeklyTab, heading: String = "", access: LibraryAccess? = nil, weekKey: String? = nil) {
         let album = row.row("album")
+        releaseDate = album.catalogDate
         title = album.text("title").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { return nil }
         artist = album.text("artist_name")

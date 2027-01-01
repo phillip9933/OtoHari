@@ -40,12 +40,12 @@ struct MixBuilder: View {
         #if os(tvOS)
         .onExitCommand(perform: back)
         #endif
-        .modalDialog("Remove mix?", isPresented: Binding(
+        .modalDialog(language[.mixDelete], isPresented: Binding(
             get: { removal != nil }, set: { if !$0 { removal = nil } }
         ), presenting: removal) { mix in
-            Button("Remove", role: .destructive) { model.removeMix(mix) }
-            Button("Cancel", role: .cancel) {}
-        } message: { mix in Text("Remove \(mix.title) and its Home pin from this device?") }
+            Button(language[.boardRemove], role: .destructive) { model.removeMix(mix) }
+            Button(language[.cancel], role: .cancel) {}
+        } message: { mix in Text(language[.mixRemoveConfirm].replacingOccurrences(of: "{mix}", with: mix.title)) }
     }
 
     #if os(tvOS)
@@ -85,6 +85,10 @@ struct MixBuilder: View {
     #endif
 
     #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var scrollHeader: Bool { verticalSize == .compact || textSize.isAccessibilitySize }
+
     @State private var selected: UUID?
     @State private var cursor: String?
     @State private var attempts = 0
@@ -103,22 +107,34 @@ struct MixBuilder: View {
         return Lookup(query: query, mode: mode, cursor: cursor, attempts: attempts)
     }
 
+    private var inlineMessage: Bool { scrollHeader && finding && lookup != nil }
+
+    @ViewBuilder private var phoneHeader: some View {
+        HStack(spacing: 6) {
+            PhoneAlbumButton(label: language[.back], icon: "chevron_left", raised: false, action: leave)
+            Text(language[.savedMixBuilder]).font(.headline).accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            if pending != nil { ProgressView() }
+            else if let detail, model.canPin || model.canSaveMixes { detailMenu(detail) }
+        }.frame(minHeight: 54)
+        if let message, !inlineMessage { Text(message).foregroundStyle(uiColors.muted) }
+        if !model.canEdit { Text("Reconnect to your profile to save mixes.").foregroundStyle(uiColors.muted) }
+        else if !model.canSaveMixes { Text("Couldn’t read saved mixes. They’re still on this device.").foregroundStyle(uiColors.muted) }
+    }
+
     private var phone: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                PhoneAlbumButton(label: "Back", icon: "chevron_left", raised: false, action: leave)
-                Text(language[.savedMixBuilder]).font(.headline).accessibilityAddTraits(.isHeader)
-                if pending != nil { ProgressView() }
-            }.frame(minHeight: 54)
-            if let message { Text(message).foregroundStyle(uiColors.muted) }
-            if !model.canEdit { Text("Reconnect to your profile to save mixes.").foregroundStyle(uiColors.muted) }
-            else if !model.canSaveMixes { Text("Couldn’t read saved mixes. They’re still on this device.").foregroundStyle(uiColors.muted) }
+            // In landscape a keyboard and profile notices can occupy the entire window.
+            // Keep the editor, search results and header in a single scroll view there.
+            if !scrollHeader { phoneHeader }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
+                    if scrollHeader { phoneHeader }
                     if let detail { phoneDetail(detail) }
                     else { phoneEditor }
                 }.padding(.vertical, 6)
             }.id([selected, editing]).scrollDismissesKeyboard(.interactively)
+                .accessibilityIdentifier("mix-builder-scroll")
         }.buttonStyle(.plain)
         .modalDialog("Save mix", isPresented: $naming) {
             TextField("Mix name", text: $saveName)
@@ -162,40 +178,43 @@ struct MixBuilder: View {
             }
         }
         if pending == nil {
-            ViewThatFits(in: .horizontal) {
-                HStack { detailPlay(mix) }.fixedSize(horizontal: true, vertical: false)
-                VStack(alignment: .leading) { detailPlay(mix) }
-            }
-            if !downloadedOnly { mixAction("View songs", icon: "list_music") { open(mix.pin) } }
+            detailPlay(mix)
+            if !downloadedOnly { mixAction(language[.mixSeeSongs], icon: "list_music") { open(mix.pin) } }
             if !downloadedOnly, let store = player.downloads {
                 OfflineMixButton(store: store, mix: mix) { player.play($0, at: 0, session: session); close() }
                     .foregroundStyle(uiColors.accent)
             }
-            ViewThatFits(in: .horizontal) {
-                HStack { detailEdit(mix) }.fixedSize(horizontal: true, vertical: false)
-                VStack(alignment: .leading) { detailEdit(mix) }
-            }
         }
-        Button("Back to mixes", action: leave).foregroundStyle(uiColors.accent).frame(minHeight: 44)
     }
 
     @ViewBuilder private func detailPlay(_ mix: LibraryMix) -> some View {
         if downloadedOnly, let store = player.downloads {
-            OfflineMixButton(store: store, mix: mix, primary: true) {
-                player.play($0, at: 0, session: session)
-                close()
-            }
+            DownloadedMixDetail(session: session, player: player, store: store, mix: mix, close: close)
         } else if !downloadedOnly {
-            mixAction("Play mix", icon: "play", primary: true) { play(mix) }
-        }
-        if model.canPin {
-            mixAction(language[model.layout.contains(mix.pin) ? .unpinShort : .pinShort], icon: "pin") { model.toggle(mix.pin) }
+            mixAction(language[.mixPlay], icon: "play", primary: true) { play(mix) }
         }
     }
 
-    @ViewBuilder private func detailEdit(_ mix: LibraryMix) -> some View {
-        mixAction("Edit mix", icon: "pencil") { selected = nil; cursor = nil; edit(mix) }
-        mixAction("Delete mix", icon: "x") { removal = mix }
+    private func detailMenu(_ mix: LibraryMix) -> some View {
+        Menu {
+            if model.canPin {
+                let pinned = model.layout.contains(mix.pin)
+                Button { model.toggle(mix.pin) } label: {
+                    Label(language[pinned ? .unpinShort : .pinShort], systemImage: pinned ? "pin.slash" : "pin")
+                }
+            }
+            if model.canSaveMixes {
+                Button { selected = nil; cursor = nil; edit(mix) } label: {
+                    Label(language[.mixEdit], systemImage: "pencil")
+                }
+                Button(role: .destructive) { removal = mix } label: {
+                    Label(language[.mixDelete], systemImage: "trash")
+                }
+            }
+        } label: {
+            AppGlyph(name: "ellipsis_vertical").frame(width: 22, height: 22)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }.accessibilityLabel(language[.more]).foregroundStyle(uiColors.text)
     }
 
     private func mixAction(_ text: String, icon: String? = nil, primary: Bool = false,
@@ -319,6 +338,9 @@ struct MixBuilder: View {
             message = nil
         })).focused($finding).submitLabel(.search).onSubmit {
             if results == nil && !searching { message = nil; attempts += 1 }
+        }
+        if inlineMessage, let message {
+            Text(message).foregroundStyle(uiColors.muted)
         }
         if let results {
             ForEach(results.seeds) { seed in
@@ -540,21 +562,58 @@ struct DownloadedBatchAction: View {
     }
 }
 
+#if os(iOS)
+private struct DownloadedMixDetail: View {
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
+    let session: DroppedNeedle.LibrarySession
+    @ObservedObject var player: LibraryPlayer
+    @ObservedObject var store: SavedMusic
+    let mix: LibraryMix
+    let close: () -> Void
+
+    var body: some View {
+        let tracks = store.downloaded(mix)
+        if tracks.isEmpty {
+            Text(language[.savedNoMatches]).foregroundStyle(.secondary)
+        } else {
+            let label = language[.mixPlayDownloaded].replacingOccurrences(of: "{n}", with: String(tracks.count))
+            let current = tracks.playingRow(in: player.queue, at: player.index)
+            Button { play(tracks, at: 0) } label: { Label(label, systemImage: "play.fill") }.listeningPrimary()
+            LazyVStack(spacing: 10) {
+                ForEach(tracks.indices, id: \.self) { index in
+                    let song = tracks[index]
+                    Button { play(tracks, at: index) } label: {
+                        HStack(spacing: 10) {
+                            QueueCover(track: song, session: session, player: player, side: 44, cacheOnly: true)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(song.title).font(.headline).foregroundStyle(index == current ? colors.accent : colors.text)
+                                Text(song.artistName).font(.caption).foregroundStyle(colors.muted)
+                            }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        }.contentShape(Rectangle())
+                    }.accessibilityAddTraits(index == current ? .isSelected : [])
+                }
+            }
+        }
+    }
+
+    private func play(_ tracks: [Track], at index: Int) {
+        player.play(tracks, at: index, session: session)
+        close()
+    }
+}
+#endif
+
 struct OfflineMixButton: View {
     @Environment(\.appLanguage) private var language
     @ObservedObject var store: SavedMusic
     let mix: LibraryMix
-    var primary = false
     let play: ([Track]) -> Void
     var body: some View {
         let tracks = store.downloaded(mix)
         if !tracks.isEmpty {
             let label = language[.mixPlayDownloaded].replacingOccurrences(of: "{n}", with: String(tracks.count))
-            if primary {
-                Button { play(tracks) } label: { Label(label, systemImage: "play.fill") }.listeningPrimary()
-            } else { Button(label) { play(tracks) } }
-        } else if primary {
-            Text(language[.savedNoMatches]).foregroundStyle(.secondary)
+            Button(label) { play(tracks) }
         }
     }
 }

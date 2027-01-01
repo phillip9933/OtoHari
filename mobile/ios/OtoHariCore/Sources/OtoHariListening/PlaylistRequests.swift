@@ -51,10 +51,11 @@ struct PlaylistRequests: View {
                 #endif
             }
             if let retry {
+                let label = retry.bulkSongs ? "Retry song requests" : "Retry album request"
                 #if os(iOS)
-                Button("Retry album request") { confirm = retry }.listeningSecondary()
+                Button(label) { confirm = retry }.listeningSecondary()
                 #else
-                Button("Retry album request") { confirm = retry }
+                Button(label) { confirm = retry }
                 #endif
             }
             if let review { entries(review) }
@@ -80,7 +81,14 @@ struct PlaylistRequests: View {
     private func entries(_ review: MissingPlaylistReview) -> some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: television ? 30 : 12) {
-                if review.albums > 0 {
+                if let notice = review.songNotice { Text(notice).foregroundStyle(.secondary) }
+                if !review.checkingSongs && review.songs > 0 {
+                    Button("Request missing songs (\(review.songs))") { confirm = PlaylistAsk(review, song: true) }
+                        #if os(iOS)
+                        .listeningSecondary()
+                        #endif
+                }
+                if !review.checkingSongs && review.albums > 0 {
                     #if os(iOS)
                     Button("Request missing albums (\(review.albums))") { confirm = PlaylistAsk(review) }
                         .listeningPrimary()
@@ -90,13 +98,14 @@ struct PlaylistRequests: View {
                 }
                 if review.rows.isEmpty { Text("No songs waiting for requests.").foregroundStyle(.secondary) }
                 ForEach(review.rows) { row in
+                    let actionable = !review.checkingSongs && row.canAskSong
                     #if os(iOS)
                     VStack(alignment: .leading, spacing: 8) {
                         Text(row.entry.trackName).font(.body.weight(.semibold)).foregroundStyle(colors.text)
                         Text([row.entry.artistName, row.entry.albumName, row.label].filter { !$0.isEmpty }
                             .joined(separator: " · "))
                             .font(.caption).foregroundStyle(colors.muted)
-                        if row.canAskSong {
+                        if actionable {
                             ViewThatFits(in: .horizontal) {
                                 HStack(spacing: 8) { actions(review, row) }
                                 VStack(alignment: .leading, spacing: 8) { actions(review, row) }
@@ -112,14 +121,14 @@ struct PlaylistRequests: View {
                         Text(row.entry.trackName).font(.headline)
                         Text([row.entry.artistName, row.entry.albumName, row.label].filter { !$0.isEmpty }
                             .joined(separator: " · ")).foregroundStyle(.secondary)
-                        if row.canAskSong {
+                        if actionable {
                             ViewThatFits(in: .horizontal) {
                                 HStack { actions(review, row) }
                                 VStack(alignment: .leading) { actions(review, row) }
                             }
                         }
                     }
-                    .focusable(!row.canAskSong)
+                    .focusable(!actionable)
                     Divider()
                     #endif
                 }
@@ -142,6 +151,9 @@ struct PlaylistRequests: View {
     }
 
     private func description(_ ask: PlaylistAsk) -> String {
+        if ask.bulkSongs {
+            return "Request missing songs (\(ask.songCount)) from “\(pin.title)”? DN requests up to 200 individual songs, including those missing from albums you own."
+        }
         guard let target = ask.row?.entry else {
             return "Request missing albums from “\(pin.title)”? DN accepts up to 200 albums at once."
         }
@@ -178,7 +190,7 @@ struct PlaylistRequests: View {
                 else if error is PlaylistChanged { message = "The playlist or request status changed. Refresh to review it again." }
                 else if let ask {
                     message = "Couldn’t confirm the request. Check Requests before trying again."
-                    if !ask.song { retry = ask }
+                    if !ask.song || ask.bulkSongs { retry = ask }
                 } else { message = "Couldn’t load request details." }
             }
         }

@@ -1,6 +1,6 @@
 import Foundation
 
-public struct LyricPhrase: Sendable {
+public struct LyricPhrase: Codable, Sendable, Equatable {
     public let text: String
     public let start, end: Double?
 
@@ -14,6 +14,7 @@ public struct LyricRow: Sendable {
     public let text: String
     public let start: Double?
     public let phrases: [LyricPhrase]
+    var end: Double?
 
     /// A mismatched lyric sheet may outlast this edition. Keep those lines readable.
     public func seekTarget(duration: Double) -> Double? {
@@ -27,8 +28,13 @@ public struct LyricRow: Sendable {
 private let stamp = try? NSRegularExpression(pattern: #"<([0-9]{1,4}):([0-5][0-9])(?:\.([0-9]{1,3}))?>"#)
 
 private extension LyricLine {
-    func row(next: Double?) -> LyricRow {
-        let plain = LyricRow(text: text, start: start, phrases: [])
+    func row(next nextLine: Double?) -> LyricRow {
+        if let words, !words.isEmpty {
+            let until = end.map { max($0, words.compactMap(\.end).max() ?? 0) }
+            return LyricRow(text: text, start: start, phrases: words, end: until)
+        }
+        let next = [end, nextLine].compactMap { $0 }.min()
+        let plain = LyricRow(text: text, start: start, phrases: [], end: end)
         guard text.contains("<"), let stamp else { return plain }
         let content = text as NSString
         var cursor = 0
@@ -57,7 +63,7 @@ private extension LyricLine {
         // Enhanced LRC can carry word times without a separate line cue.
         let timed = valid ? phrases : []
         let cue = start ?? timed.first(where: { $0.start != nil })?.start
-        return LyricRow(text: phrases.map(\.text).joined(), start: cue, phrases: timed)
+        return LyricRow(text: phrases.map(\.text).joined(), start: cue, phrases: timed, end: end)
     }
 }
 
@@ -110,7 +116,8 @@ public struct LyricTimeline: Sendable {
 
     // Re-anchor to the actual playback clock on every wake, including after a seek.
     public func frame(at seconds: Double, rate: Double) -> Frame {
-        let (current, next) = at(seconds)
+        let (anchor, next) = at(seconds)
+        let current = anchor.flatMap { seconds < (rows[$0].end ?? .infinity) ? $0 : nil }
         let phrases = current.map { rows[$0].phrases } ?? []
         let word = phrases.firstIndex { $0.active(at: seconds) }
         var until = 200
@@ -121,6 +128,7 @@ public struct LyricTimeline: Sendable {
                 if delay < Double(until) { until = max(16, Int(delay.rounded(.toNearestOrEven))) }
             }
             wake(next.flatMap { rows[$0].start })
+            wake(current.flatMap { rows[$0].end })
             if let word { wake(phrases[word].end) }
             else { wake(phrases.first { ($0.start ?? -.infinity) > seconds }?.start) }
         }

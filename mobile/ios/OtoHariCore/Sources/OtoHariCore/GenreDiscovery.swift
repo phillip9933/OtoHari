@@ -40,7 +40,15 @@ public extension DroppedNeedle.LibrarySession {
         let owned = offset == 0 ? rows(response.row("library")) : []
         let popular = response.row("popular")
         let more = popular["has_more_artists"] as? Bool == true || popular["has_more_albums"] as? Bool == true
+        // Reuse the normal artwork pipeline. Never load a URL embedded in the response.
+        var covers = [String]()
+        for album in response.row("genre_artwork").rows("albums") {
+            guard let id = album["album_id"] as? String, let key = CollectionArt.trackTile("album:" + id),
+                  !covers.contains(key) else { continue }
+            covers.append(key)
+            if covers.count == 4 { break }
+        }
         return ExplorePage(items: owned + rows(popular), next: more ? offset + 24 : nil,
-                           notice: "", genreLibraryCount: owned.count)
+                           notice: "", genreLibraryCount: owned.count, genreCovers: covers)
     }
 }

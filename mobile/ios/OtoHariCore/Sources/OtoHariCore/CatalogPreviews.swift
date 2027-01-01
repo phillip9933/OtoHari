@@ -16,6 +16,7 @@ public struct CatalogItem: Sendable {
     public internal(set) var recording: CatalogRecording? = nil
     var highlights = false
     var librarySource: LibraryPreviewSource? = nil
+    var releaseDate: String? = nil
     public var previewLabel: InterfaceLabel { librarySource == nil ? .previewMusic : .libraryPreview }
 }
 
@@ -205,7 +206,8 @@ public extension DroppedNeedle.LibrarySession {
                 return CatalogItem(kind: kind, title: title, artist: artist, context: context,
                                    requested: row["requested"] as? Bool == true, group: group,
                                    requestable: row["requested"] as? Bool == false,
-                                   recording: CatalogRecording(row, owner: sessionScope, title: title, artist: artist))
+                                   recording: CatalogRecording(row, owner: sessionScope, title: title, artist: artist),
+                                   releaseDate: row.catalogDate)
             }
             items.append(contentsOf: matches.prefix(kind == .album ? 40 : 24))
         }

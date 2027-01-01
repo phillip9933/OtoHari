@@ -21,6 +21,9 @@ struct SubpageBackButton: View {
 /// Visual circle indicator shared by icon buttons and Menu labels.
 struct SubpageIconBadge: View {
     @Environment(\.listeningColors) private var colors
+    @Environment(\.phoneAppearance) private var appearance
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     let icon: String
     var active: Bool = false
     var translucent: Bool = false
@@ -32,22 +35,30 @@ struct SubpageIconBadge: View {
     }
 
     var body: some View {
-        AppGlyph(name: icon)
-            .frame(width: glyphSize, height: glyphSize)
+        let glass = appearance.surface == .glass && PhoneChrome.supportsGlass
+            && !reduceTransparency && contrast == .standard
+        PhoneChromeIcon(name: icon, side: glyphSize)
             .foregroundStyle(active ? colors.accent : colors.text)
             .frame(width: 44, height: 44)
+            .phoneSurface(colors.raised, in: Circle(), role: .toolbar, visible: glass)
             .background {
-                if translucent {
-                    Circle()
-                        .fill(.ultraThinMaterial)
-                        .overlay(Circle().fill(active ? colors.accent.opacity(0.22) : colors.canvas.opacity(0.32)))
-                } else {
-                    Circle()
-                        .fill(active ? colors.accent.opacity(0.16) : Color.clear)
-                        .phoneSurface(colors.phoneRaised, in: Circle(), role: .control, visible: !active)
+                if !glass {
+                    if translucent && !reduceTransparency && contrast == .standard {
+                        Circle()
+                            .fill(.ultraThinMaterial)
+                            .overlay(Circle().fill(active ? colors.accent.opacity(0.22) : colors.canvas.opacity(0.32)))
+                    } else {
+                        Circle()
+                            .fill(active ? colors.accent.opacity(0.16) : Color.clear)
+                            .phoneSurface(colors.phoneRaised, in: Circle(), role: .control, visible: !active)
+                    }
                 }
             }
-            .overlay(Circle().strokeBorder(borderColor, lineWidth: active ? 1.5 : 1))
+            .overlay {
+                if active || !glass {
+                    Circle().strokeBorder(borderColor, lineWidth: active ? 1.5 : 1).allowsHitTesting(false)
+                }
+            }
             .contentShape(Circle())
     }
 }

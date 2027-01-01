@@ -1,5 +1,13 @@
 import Foundation
 
+public extension PlayerField {
+    var canLabel: Bool { button || metadata || progress || self == .quality || self == .artwork }
+    var canChooseIcon: Bool {
+        if button { return self != .rating && children.isEmpty }
+        return [.title, .artist, .album, .heading, .text].contains(self)
+    }
+}
+
 public struct TileAppearance: Equatable, Sendable, Decodable {
     public var buttonColor: String?
     public var buttonIconColor: String?
@@ -17,6 +25,20 @@ public struct TileAppearance: Equatable, Sendable, Decodable {
     public var controlColorMode: String?
     public var controlFaceColor: String?
     public var controlIndicatorColor: String?
+    public var lcdPanel: LcdPanel?
+    public var contentWidth: Int?
+    public var glyph: String?
+    public var fractionalPadding: Double?
+    private var overrideKey: Bool?
+    public var customKey: Bool {
+        get { overrideKey == true }
+        set { overrideKey = newValue ? true : nil }
+    }
+    public var hasCaption: Bool { labelName != nil || labelPosition != nil || showLabel != nil }
+    public static let glyphs = ["default", "none", "play", "circle-play", "square-play", "skip-back", "skip-forward",
+        "rewind", "fast-forward", "shuffle", "repeat", "heart", "star", "disc", "music", "user-round", "album",
+        "type", "list", "plus", "download", "settings", "cast", "chevron-down", "volume"]
+
     public init() {}
 
     static func validColor(_ value: String) -> Bool {
@@ -24,8 +46,13 @@ public struct TileAppearance: Equatable, Sendable, Decodable {
     }
 
     func valid(_ field: PlayerField) -> Bool {
-        if !field.button && (buttonColor != nil || buttonIconColor != nil || buttonOrientation != nil ||
-            labelName != nil || labelPosition != nil || showLabel != nil) { return false }
+        if lcdPanel != nil && !field.supportsLcd { return false }
+        if !field.button && (buttonColor != nil || buttonIconColor != nil || buttonOrientation != nil) { return false }
+        if !field.canLabel && hasCaption { return false }
+        if let contentWidth, !(20...100).contains(contentWidth) { return false }
+        if let fractionalPadding, !(0...32).contains(fractionalPadding) || fractionalPadding.rounded() == fractionalPadding { return false }
+        if customKey && field.skinLayer != .controls { return false }
+        if let glyph, !field.canChooseIcon || !Self.glyphs.contains(glyph) || (glyph == "play" && field.centerKey) { return false }
         for color in [buttonColor, buttonIconColor, controlFaceColor, controlIndicatorColor].compactMap({ $0 }) {
             if !Self.validColor(color) { return false }
         }
@@ -45,9 +72,13 @@ public struct TileAppearance: Equatable, Sendable, Decodable {
         return true
     }
 
-    static let keys: Set<String> = ["buttonColor", "buttonIconColor", "buttonOrientation", "iconMode", "labelName", "labelPosition", "showLabel", "faderOpacity", "textSize", "vAlign",
+    static let keys: Set<String> = ["contentWidth", "customKey", "lcdPanel", "buttonColor", "buttonIconColor", "buttonOrientation", "iconMode", "labelName", "labelPosition", "showLabel", "faderOpacity", "textSize", "vAlign",
         "textOrientation", "reserveLines", "buttonHaptics", "controlColorMode", "controlFaceColor", "controlIndicatorColor"]
     func encode(into row: inout [String: Any]) {
+        row["contentWidth"] = contentWidth
+        if let glyph { row["icon"] = glyph }
+        if customKey { row["customKey"] = true }
+        row["lcdPanel"] = lcdPanel?.rawValue
         row["buttonColor"] = buttonColor
         row["buttonIconColor"] = buttonIconColor
         row["buttonOrientation"] = buttonOrientation

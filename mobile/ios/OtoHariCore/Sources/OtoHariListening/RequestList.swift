@@ -28,38 +28,91 @@ struct RequestPhoneHeader: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     @Environment(\.verticalSizeClass) private var heightClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     let downloads: Bool
     let close: () -> Void
     let switchTab: () -> Void
 
     var body: some View {
-        VStack(spacing: heightClass == .compact ? 4 : 16) {
-            HStack(spacing: 4) {
-                Button(action: close) {
-                    AppGlyph(name: "arrow_left").frame(width: 22, height: 22)
-                        .foregroundStyle(colors.text)
-                        .frame(width: 44, height: 44).contentShape(Rectangle())
-                }.accessibilityLabel(Text(language[.back]))
-                PhonePageTitle(language[.requests])
-                Spacer(minLength: 0)
+        Group {
+            if heightClass == .compact {
+                HStack(spacing: 4) {
+                    back
+                    if !typeSize.isAccessibilitySize {
+                        PhonePageTitle(language[.requests])
+                    }
+                    tabs
+                }
+            } else {
+                VStack(spacing: 16) {
+                    HStack(spacing: 4) {
+                        back
+                        PhonePageTitle(language[.requests])
+                        Spacer(minLength: 0)
+                    }
+                    tabs
+                }
             }
-            HStack(spacing: 4) {
-                tab("Activity", selected: !downloads)
-                tab(language[.downloads], selected: downloads)
-            }
-            .padding(4).phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
         }.buttonStyle(.plain)
+    }
+
+    private var back: some View {
+        Button(action: close) {
+            AppGlyph(name: "arrow_left").frame(width: 22, height: 22)
+                .foregroundStyle(colors.text)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+        }.accessibilityLabel(Text(language[.back]))
+    }
+
+    private var tabs: some View {
+        HStack(spacing: 4) {
+            tab(language[.requestActivityTab], selected: !downloads)
+            tab(language[.downloads], selected: downloads)
+        }
+        .padding(4).phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func tab(_ label: String, selected: Bool) -> some View {
         Button { if !selected { switchTab() } } label: {
             Text(label).font(.subheadline.weight(.semibold))
+                .lineLimit(2).minimumScaleFactor(0.85).multilineTextAlignment(.center)
                 .foregroundStyle(selected ? colors.onAction : colors.text)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .phoneSurface(colors.action, in: RoundedRectangle(cornerRadius: 10), role: .action, visible: selected)
                 .contentShape(Rectangle())
         }
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Phone pagers travel with the rows, so a short window always has room for content.
+struct RequestPages: View {
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
+    let label: String
+    let previous: Bool
+    let next: Bool
+    let identifier: String
+    let move: (Int) -> Void
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack { controls }
+            VStack(spacing: 8) { controls }.frame(maxWidth: .infinity)
+        }
+        .listeningSecondary()
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var controls: some View {
+        Button(language[.previous]) { move(-1) }
+            .disabled(!previous).accessibilityIdentifier(identifier + "-previous")
+        Spacer(minLength: 0)
+        Text(label).font(.subheadline).foregroundStyle(colors.muted).monospacedDigit()
+        Spacer(minLength: 0)
+        Button(language[.next]) { move(1) }
+            .disabled(!next).accessibilityIdentifier(identifier + "-next")
     }
 }
 #endif
@@ -133,6 +186,7 @@ struct RequestList: View {
             do {
                 let response = try await session.requestActivity(query.lane, page: query.page)
                 try Task.checkCancellation()
+                failed = false
                 result = response
             } catch DNError.signedOut { if !Task.isCancelled { expired() } }
             catch { if !Task.isCancelled { failed = true } }
@@ -164,13 +218,13 @@ struct RequestList: View {
         switch entry.state {
         case .completed, .fulfilled, .imported: icon = "checkmark.circle"
         case .failed, .rejected, .awaitingReview, .awaitingApproval, .incomplete, .partial,
-             .heldForReview, .noDownloadSource, .requestQuotaFull, .storageFull: icon = "exclamationmark.circle"
+             .heldForReview, .noDownloadSource, .requestQuotaFull, .storageFull, .settingsUnreadable: icon = "exclamationmark.circle"
         case .processing, .downloading, .importing: icon = "arrow.down.to.line"
         case .watching: icon = "eye"
         case .searching: icon = "magnifyingglass"
         case .retrying: icon = "arrow.clockwise"
         case .cancelled, .cancelling, .stopped: icon = "minus"
-        case .pending, .queued, .waitingToStart, .unknown: icon = "clock"
+        case .pending, .queued, .scheduled, .waitingToStart, .unknown: icon = "clock"
         }
         return HStack(spacing: television ? 10 : 5) {
             Image(systemName: icon).foregroundStyle(pair?.foreground ?? tint).accessibilityHidden(true)
@@ -187,9 +241,17 @@ struct RequestList: View {
     private var list: some View {
         VStack(spacing: 14) {
             RequestPhoneHeader(downloads: false, close: close, switchTab: { downloads = true })
+                .background {
+                    RequestAlertTarget(session: session, ready: decision == nil && !session.offlineOnly, consume: true) { lane in
+                        change(Query(lane: lane, refresh: query.refresh + 1))
+                    }
+                }
             ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
+                BrowseScrollView {
+                    // Keep headers and pagers in the measured scroll content.
+                    // Only the rows in each independent section are lazy.
+                    VStack(alignment: .leading, spacing: 10) {
+                        RequestAlertSwitch(session: session)
                         link("Wanted watches", icon: "eye") { wanted = true; notice = nil }
                         if query.lane != .mine {
                             link("My active", icon: "list_checks") { change(Query()) }
@@ -208,25 +270,24 @@ struct RequestList: View {
                             }
                         }.padding(.top, 6)
                         if failed {
-                            Text("Couldn’t load requests. Check your connection, access or server version.")
-                            if query.page > 1 { Button("First page") { change(Query(lane: .history)) } }
+                            Text(language[.requestLoadFailed]).foregroundStyle(uiColors.muted)
+                            Button(language[.retry]) {
+                                change(Query(lane: query.lane, page: query.page, refresh: query.refresh + 1))
+                            }.listeningSecondary()
+                            if query.page > 1 {
+                                Button(language[.firstRequestPage]) { change(Query(lane: query.lane)) }
+                            }
                         } else if let result {
                             if result.items.isEmpty {
                                 Text(query.lane == .approvals ? "No individual approvals." : "No requests here.")
                                     .font(.subheadline).foregroundStyle(uiColors.muted)
                             }
-                            ForEach(result.items.indices, id: \.self) { index in
-                                activityRow(result.items[index], historical: query.lane == .history)
-                                Divider().overlay(uiColors.line)
-                            }
+                            activityRows(result, lane: query.lane)
                             if result.pages > 1 {
-                                HStack {
-                                    if result.page > 1 { Button(language[.previous]) { change(Query(lane: .history, page: result.page - 1)) } }
-                                    Spacer()
-                                    Text("\(result.page) / \(result.pages)")
-                                    Spacer()
-                                    if result.page < result.pages { Button(language[.next]) { change(Query(lane: .history, page: result.page + 1)) } }
-                                }.listeningSecondary()
+                                RequestPages(label: "\(result.page) / \(result.pages)", previous: result.page > 1,
+                                             next: result.page < result.pages, identifier: "request-page") { delta in
+                                    change(Query(lane: .history, page: result.page + delta))
+                                }
                             }
                         } else { ProgressView().frame(maxWidth: .infinity) }
                         if query.lane == .mine {
@@ -239,6 +300,7 @@ struct RequestList: View {
                         }
                     }.padding(.bottom, 16)
                 }
+                .accessibilityIdentifier("request-activity-scroll")
                 .refreshable {
                     change(Query(lane: query.lane, page: query.page, refresh: query.refresh + 1))
                     while result == nil && !failed && !Task.isCancelled {
@@ -321,24 +383,13 @@ struct RequestList: View {
                 Text(historyQuery.filter.status == .any ? "No request history yet." : "No requests match this status.")
                     .font(.subheadline).foregroundStyle(uiColors.muted)
             }
-            ForEach(history.items.indices, id: \.self) { index in
-                activityRow(history.items[index], historical: true)
-                Divider().overlay(uiColors.line)
-            }
+            activityRows(history, lane: .history)
             if history.pages > 1 {
-                HStack {
-                    Button(language[.previous]) {
-                        historyQuery.page = history.page - 1
-                        proxy.scrollTo("history", anchor: .top)
-                    }.disabled(history.page == 1)
-                    Spacer()
-                    Text("\(history.page) / \(history.pages)")
-                    Spacer()
-                    Button(language[.next]) {
-                        historyQuery.page = history.page + 1
-                        proxy.scrollTo("history", anchor: .top)
-                    }.disabled(history.page >= history.pages)
-                }.listeningSecondary()
+                RequestPages(label: "\(history.page) / \(history.pages)", previous: history.page > 1,
+                             next: history.page < history.pages, identifier: "request-history") { delta in
+                    historyQuery.page = history.page + delta
+                    proxy.scrollTo("history", anchor: .top)
+                }
             }
         } else { ProgressView().frame(maxWidth: .infinity) }
     }
@@ -357,6 +408,25 @@ struct RequestList: View {
             .phoneSurface(uiColors.surface, in: RoundedRectangle(cornerRadius: 12))
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+
+    // History and Active both start at index 0. Some requests have no server
+    // handle, so keep each slot specific to its lane and page.
+    private struct ActivitySlot: Hashable {
+        let lane: RequestLane
+        let page, index: Int
+    }
+
+    private func activityRows(_ activity: RequestActivity, lane: RequestLane) -> some View {
+        let slots = activity.items.indices.map { ActivitySlot(lane: lane, page: activity.page, index: $0) }
+        return LazyVStack(alignment: .leading, spacing: 10) {
+            ForEach(slots, id: \.self) { slot in
+                VStack(alignment: .leading, spacing: 10) {
+                    activityRow(activity.items[slot.index], historical: lane == .history)
+                    Divider().overlay(uiColors.line)
+                }
+            }
+        }
     }
 
     private func activityRow(_ entry: RequestEntry, historical: Bool) -> some View {
@@ -402,7 +472,8 @@ struct RequestList: View {
                 Menu {
                     ForEach(handle.actions, id: \.self) { action in
                         Button { confirm(action, entry: entry, handle: handle) } label: {
-                            Label(action.rawValue, systemImage: action == .retry ? "arrow.clockwise" : action == .approve ? "checkmark" : "xmark")
+                            Label(action.rawValue, systemImage: action == .searchNow ? "magnifyingglass" :
+                                  action == .retry ? "arrow.clockwise" : action == .approve ? "checkmark" : "xmark")
                         }
                     }
                 } label: {

@@ -4,7 +4,7 @@ import OtoHariCore
 import OtoHariHome
 import OtoHariPlayback
 
-struct Explore<Dock: View>: View {
+struct Explore: View {
     @Environment(\.listeningColors) private var uiColors
     let session: DroppedNeedle.LibrarySession
     let player: LibraryPlayer
@@ -27,7 +27,8 @@ struct Explore<Dock: View>: View {
     @State private var seenAttempt = 0
     @State private var seenFailed = false
     @State var period: ChartPeriod
-    let dock: Dock
+    @State private var upcoming = false
+    @State private var hasUpcoming = false
     let inset: CGFloat
     let interactive: Bool
     #if os(iOS)
@@ -85,7 +86,6 @@ struct Explore<Dock: View>: View {
             VStack(spacing: 8) {
                 browse
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .modifier(PhoneDock(controls: dock, inset: inset))
             }
             .navigationDestination(isPresented: Binding(
                 get: { selected != nil },
@@ -99,9 +99,8 @@ struct Explore<Dock: View>: View {
                 if let selected {
                     ArtistCatalog(session: session, player: player, artist: selected, showLibrary: true,
                                   expired: expired, open: open, play: play, close: back)
-                        .modifier(ArtistBrowseDock(controls: dock, inset: inset))
                         .padding(inset)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .modifier(PhoneDockPage())
                         .background(uiColors.canvas.ignoresSafeArea())
                         .toolbar(.hidden, for: .navigationBar)
                         .interactivePop(enabled: popAllowed)
@@ -113,7 +112,7 @@ struct Explore<Dock: View>: View {
                     reload([0])
                 }
                 .padding(inset)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .modifier(PhoneDockPage())
                 .background(uiColors.canvas.ignoresSafeArea())
                 .toolbar(.hidden, for: .navigationBar)
                 .interactivePop(enabled: popAllowed)
@@ -128,7 +127,7 @@ struct Explore<Dock: View>: View {
                         if changed { recommendationsChanged() }
                     }
                     .padding(inset)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .modifier(PhoneDockPage())
                     .background(uiColors.canvas.ignoresSafeArea())
                     .toolbar(.hidden, for: .navigationBar)
                     .interactivePop(enabled: popAllowed)
@@ -141,7 +140,7 @@ struct Explore<Dock: View>: View {
                 if let batch {
                     ReviewGuide(batch: batch, session: session, player: player, expired: expired, add: add) { self.batch = nil }
                         .padding(inset)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .modifier(PhoneDockPage())
                         .background(uiColors.canvas.ignoresSafeArea())
                         .toolbar(.hidden, for: .navigationBar)
                         .interactivePop(enabled: popAllowed)
@@ -174,6 +173,11 @@ struct Explore<Dock: View>: View {
         }
         .adaptiveSheet(isPresented: $editingCities) {
             ConcertCities(session: session, expired: expired) { reload([0]) }
+        }
+        .task(id: section) {
+            guard guide == nil, section == .releases else { hasUpcoming = false; return }
+            let available = await session.supportsDN36()
+            if !Task.isCancelled { hasUpcoming = available }
         }
         .task(id: revision) {
             seenFailed = false
@@ -214,7 +218,7 @@ struct Explore<Dock: View>: View {
                         result = page
                     }
                 } else {
-                    let data = try await session.explore(section, period: period, offset: nextOffset ?? offsets.last ?? 0)
+                    let data = try await session.explore(section, period: period, offset: nextOffset ?? offsets.last ?? 0, upcoming: upcoming)
                     try Task.checkCancellation()
                     if let nextOffset { offsets.append(nextOffset) }
                     result = data
@@ -315,6 +319,9 @@ struct Explore<Dock: View>: View {
                 #else
                 Button(language[.back], action: back)
                 #endif
+                if guide?.genre != nil, let parts = result?.genreCovers, !parts.isEmpty {
+                    CollectionCover(session: session, parts: parts, side: television ? 60 : 44).accessibilityHidden(true)
+                }
                 Text(guide?.title ?? language[.discoverCharts]).font(.headline).foregroundStyle(.tint).lineLimit(2)
                 Spacer()
                 if guide == nil || guide?.genre != nil || !cursors.isEmpty {
@@ -517,7 +524,7 @@ struct Explore<Dock: View>: View {
         HStack(spacing: 8) {
             Menu {
                 ForEach(ExploreSection.allCases, id: \.rawValue) { option in
-                    Button(option.label(language)) { section = option; reload([0]) }
+                    Button(option.label(language)) { section = option; upcoming = false; reload([0]) }
                 }
             } label: { Label(section.label(language), systemImage: "chevron.down") }
             if section.chart {
@@ -526,13 +533,18 @@ struct Explore<Dock: View>: View {
                         Button(option.label(language)) { period = option; reload([0]) }
                     }
                 } label: { Label(period.label(language), systemImage: "chevron.down") }
+            } else if section == .releases && (hasUpcoming || upcoming) {
+                Menu {
+                    Button(language[.exploreRecent]) { upcoming = false; reload([0]) }
+                    Button(language[.exploreUpcoming]) { upcoming = true; reload([0]) }
+                } label: { Label(language[upcoming ? .exploreUpcoming : .exploreRecent], systemImage: "chevron.down") }
             }
         }.listeningSecondary()
         #else
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: television ? 28 : 10) {
                 ForEach(ExploreSection.allCases, id: \.rawValue) { option in
-                    Button(option.label(language)) { section = option; reload([0]) }
+                    Button(option.label(language)) { section = option; upcoming = false; reload([0]) }
                         .foregroundStyle(section == option ? uiColors.accent : .primary)
                         .accessibilityAddTraits(section == option ? .isSelected : [])
                 }
@@ -547,6 +559,13 @@ struct Explore<Dock: View>: View {
                             .accessibilityAddTraits(period == option ? .isSelected : [])
                     }
                 }.padding(television ? 22 : 2)
+            }.font(.caption)
+        } else if section == .releases && (hasUpcoming || upcoming) {
+            HStack(spacing: 28) {
+                Button(language[.exploreRecent]) { upcoming = false; reload([0]) }
+                    .accessibilityAddTraits(upcoming ? [] : .isSelected)
+                Button(language[.exploreUpcoming]) { upcoming = true; reload([0]) }
+                    .accessibilityAddTraits(upcoming ? .isSelected : [])
             }.font(.caption)
         }
         #endif

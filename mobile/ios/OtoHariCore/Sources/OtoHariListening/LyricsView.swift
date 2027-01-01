@@ -196,10 +196,14 @@ struct LyricsView: View {
         message = nil
         reading = true
         let value: [LyricLine]?
+        var downloaded = false
         if retry > 0 && !session.offlineOnly {
             if let store = player.downloads { value = try? await store.refreshLyrics(track) }
             else { value = try? await session.lyrics(track, refresh: true) }
-        } else if let saved = await player.downloads?.lyrics(track) { value = saved }
+        } else if let saved = await player.downloads?.lyrics(track) {
+            value = saved
+            downloaded = true
+        }
         else { value = try? await session.lyrics(track) }
         guard !Task.isCancelled else { return }
         reading = false
@@ -216,6 +220,11 @@ struct LyricsView: View {
         requested = nil
         #endif
         sheetRevision += 1
+        if downloaded, !lines.isEmpty, lines.allSatisfy({ $0.phrases.isEmpty }),
+           let updated = await player.downloads?.upgradeLyrics(track, previous: value), !Task.isCancelled {
+            timeline = LyricTimeline(updated.lyricSheet())
+            sheetRevision += 1
+        }
     }
 
     @MainActor private func followClock() async {
@@ -253,7 +262,7 @@ struct LyricsView: View {
             }
             #endif
             .onAppear { if follow, let active { proxy.scrollTo(active, anchor: .center) } }
-            .onChange(of: follow ? (active ?? 0) : nil) { index in
+            .onChange(of: follow ? (active ?? timeline.at(player.lyricPosition).current ?? 0) : nil) { index in
                 guard let index else { return }
                 if reduced { proxy.scrollTo(index, anchor: .center) }
                 else { withAnimation { proxy.scrollTo(index, anchor: .center) } }

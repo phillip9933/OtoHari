@@ -9,6 +9,11 @@ public struct AlbumProfile: Sendable {
     public let release: String?
     public internal(set) var trackCount: Int? = nil
     public internal(set) var place: AlbumPlace? = nil
+    public internal(set) var mineTrackCount: Int? = nil
+    public var ownershipLabel: String? {
+        guard let count = mineTrackCount, let total = trackCount else { return nil }
+        return "\(count) of \(total) tracks in your library"
+    }
 }
 
 public struct AlbumNotes: Sendable {
@@ -42,7 +47,8 @@ public extension DroppedNeedle.LibrarySession {
         let radio = Pin(.album, pin.key, pin.title, radioID: seed?.album).libraryRadio
         return AlbumProfile(artist: artist, stats: stats.joined(separator: " · "), group: seed?.album, radio: radio,
                             copyLabel: row.copyLabel, release: UUID(uuidString: row.text("release_mbid"))?.uuidString.lowercased(),
-                            trackCount: row["track_count"] as? Int, place: row.albumPlace)
+                            trackCount: row["track_count"] as? Int, place: row.albumPlace,
+                            mineTrackCount: row["mine_track_count"] as? Int)
     }
 
     func albumNotes(_ group: String) async throws -> AlbumNotes {
@@ -101,9 +107,44 @@ public struct AlbumPopularity: Sendable {
     public internal(set) var listens = [String: Int]()
 }
 
+/// ListenBrainz only ranks a complete album. A reported zero still counts as data.
+public enum AlbumListenStatus: Sendable {
+    case offline, paged, loading, missing, partial, ready
+
+    public static func resolve(offline: Bool, paged: Bool, loading: Bool, tracks: [Track],
+                               listens: [String: Int]) -> Self {
+        if offline { return .offline }
+        if paged { return .paged }
+        if loading { return .loading }
+        guard !listens.isEmpty, tracks.contains(where: { listens[$0.id] != nil }) else { return .missing }
+        return tracks.contains(where: { listens[$0.id] == nil }) ? .partial : .ready
+    }
+
+    public var canSort: Bool { self == .partial || self == .ready }
+    public var label: InterfaceLabel {
+        switch self {
+        case .offline: return .albumCountsOffline
+        case .paged: return .albumCountsPaged
+        case .loading: return .albumCountsLoading
+        case .missing: return .albumCountsMissing
+        case .partial: return .albumCountsPartial
+        case .ready: return .albumCountsReady
+        }
+    }
+}
+
 public enum AlbumTrackOrder: String, CaseIterable, Sendable {
     case number = "Track number", reverse = "Reverse track number"
     case most = "Most listens", fewest = "Fewest listens"
+
+    public var title: InterfaceLabel {
+        switch self {
+        case .number: return .albumNumber
+        case .reverse: return .albumReverse
+        case .most: return .albumMost
+        case .fewest: return .albumFewest
+        }
+    }
 
     public var byListens: Bool { self == .most || self == .fewest }
 

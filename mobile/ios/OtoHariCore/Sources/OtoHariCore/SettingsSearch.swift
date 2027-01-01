@@ -58,7 +58,7 @@ public enum SettingsTopic: CaseIterable, Sendable {
         case .playQueue: return "play queue autoplay similar songs when the queue ends 自動再生"
         case .fades: return "track fades smart fade crossfade cross-fade overlap transitions in out 曲 クロスフェード スマートフェード"
         case .gain: return "sound replaygain replay gain normalize normalization normalisation loudness balance track album volume 音量 正規化 音量調整"
-        case .equalizer: return "sound output eq equalizer equaliser separate music preset bands bass treble イコライザー プリセット"
+        case .equalizer: return "sound output eq equalizer equaliser separate music preset bands bass treble parametric headphones autoeq filters correction graphic curve イコライザー プリセット"
         case .history: return "record offline listens history pending plays sync オフライン 再生履歴 同期"
         case .quality: return "streaming quality conversion transcoding transcode original files mp3 opus bitrate wi-fi wifi ethernet networks cellular mobile data buffering buffer read ahead 5g ストリーミング 音質 変換 モバイルデータ"
         }

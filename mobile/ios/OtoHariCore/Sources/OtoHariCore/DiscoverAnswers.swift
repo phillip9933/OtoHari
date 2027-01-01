@@ -3,6 +3,25 @@ import Foundation
 import FoundationNetworking
 #endif
 
+// Only explicit catalog dates qualify. Never infer a release from an artwork caption or a year.
+extension Dictionary where Key == String, Value == Any {
+    var catalogDate: String? {
+        let first = text("first_release_date")
+        return first.isEmpty ? self["release_date"] as? String : first
+    }
+}
+
+func releaseDate(_ value: String?, future: Bool = false) -> String? {
+    guard let value, value.utf8.count == 10 || (future && value.utf8.count == 7) else { return nil }
+    let day = value.utf8.count == 7 ? value + "-01" : value
+    let format = ISO8601DateFormatter()
+    format.formatOptions = [.withFullDate]
+    format.timeZone = TimeZone(secondsFromGMT: 0)
+    guard let date = format.date(from: day), format.string(from: date) == day,
+          !future || date > Date() else { return nil }
+    return value
+}
+
 public enum PickAction: String, CaseIterable, Sendable {
     case request, known = "know_it", notNow = "not_now", artist = "not_artist", pass = "no"
 
@@ -121,7 +140,7 @@ public extension DroppedNeedle.LibrarySession {
             body["musicbrainz_id"] = group
             body["artist"] = album.artist
             body["album"] = album.title
-            return try await submitAlbum(group, body)
+            return try await submitAlbum(group, body, date: album.releaseDate)
         }
         let answers = try await discoverAnswers()
         return try await saveFeedback(group, artistID: album.artistID, artist: album.artist, title: album.title,
@@ -173,11 +192,13 @@ public extension DroppedNeedle.LibrarySession {
         }
         var body = ["musicbrainz_id": group, "album": item.title, "artist": item.artist]
         body["release_mbid"] = edition?.release
-        return try await submitAlbum(group, body)
+        return try await submitAlbum(group, body, date: edition?.releaseDate ?? item.releaseDate)
     }
 
-    private func submitAlbum(_ group: String, _ body: [String: String]) async throws -> String {
-        struct Intake: Decodable { let success: Bool; let musicbrainzId, status: String; let place: String? }
+    private func submitAlbum(_ group: String, _ fields: [String: String], date: String?) async throws -> String {
+        struct Intake: Decodable { let success: Bool; let musicbrainzId, status: String; let place, scheduledFor: String? }
+        var body = fields
+        if let future = releaseDate(date, future: true), await supportsDN36() { body["release_date"] = future }
         var call = request("requests/albums")
         call.httpMethod = "POST"
         call.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -190,7 +211,8 @@ public extension DroppedNeedle.LibrarySession {
         switch result.status {
         case "awaiting_approval": return "Awaiting approval"
         case "imported": return AlbumPlace(rawValue: result.place ?? "")?.receipt("Imported") ?? "Imported"
-        case "queued", "pending", "downloading": return "Requested"
+        case "queued", "pending": return releaseDate(result.scheduledFor).map { "Scheduled for \($0)" } ?? "Requested"
+        case "downloading": return "Requested"
         default: throw DNError.invalidResponse
         }
     }

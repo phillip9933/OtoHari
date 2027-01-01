@@ -23,6 +23,158 @@ final class PersonalLibraryTests: XCTestCase {
         try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(calls.last?.httpBody)) as? Row)
     }
 
+    func testPartialAlbumKeepsServerSongsVisibleButOutOfPlayback() async throws {
+        let rows = """
+        {"items":[{"id":"t","album_id":"a","title":"T","artist_name":"A","album_title":"First","place":"yours"},
+            {"id":"s","album_id":"a","title":"S","artist_name":"A","album_title":"First","place":"on_server"}]}
+        """
+        let api = try session(me.replacingOccurrences(of: "user", with: "admin"),
+                              #"{"id":"a","track_count":2,"mine_track_count":1,"place":"yours"}"#, rows)
+        _ = try await api.refreshAccess()
+        let pin = Pin(.album, "a", "First")
+        let profile = try await api.albumProfile(pin)
+        XCTAssertEqual(profile.mineTrackCount, 1)
+        let tracks = try await api.tracks(favorites: false, source: pin).items
+        XCTAssertEqual(tracks.map(\.id), ["t", "s"])
+        XCTAssertEqual(tracks.albumPlayback(partial: true, serverView: true), tracks)
+        XCTAssertEqual(tracks.albumPlayback(partial: true).map(\.id), ["t"])
+        XCTAssertEqual(tracks.albumPlayback(partial: false).map(\.id), ["t"])
+        XCTAssertTrue(Array(tracks.dropFirst()).albumPlayback(partial: true).isEmpty)
+        XCTAssertEqual([song].albumPlayback(partial: false), [song])
+    }
+
+    func testRestrictedAlbumRowsKeepOnlyPermittedSongsAndNeverAskForServerView() async throws {
+        let rows = """
+        {"items":[{"id":"t","album_id":"a","title":"T","artist_name":"A","album_title":"First","place":"yours"},
+            {"id":"s","album_id":"a","title":"S","artist_name":"A","album_title":"First","place":"on_server"},
+            {"id":"u","album_id":"a","title":"U","artist_name":"A","album_title":"First","place":"waiting"}]}
+        """
+        let api = try session(me, rows)
+        _ = try await api.refreshAccess()
+        let tracks = try await api.tracks(favorites: false, source: Pin(.album, "a", "First")).items
+        XCTAssertEqual(tracks.map(\.id), ["t"])
+        XCTAssertFalse(calls.last!.url!.absoluteString.contains("view="))
+    }
+
+    func testCancelWithoutHoldingsAndCompleteAnAlbumWithoutDeletingAnythingElse() async throws {
+        let admin = me.replacingOccurrences(of: "user", with: "admin")
+        let waiting = album.replacingOccurrences(of: "on_server", with: "waiting")
+        let part = #"{"id":"album","place":"yours","mine_track_count":2}"#
+        let api = try session(admin, admin, waiting, #"{"removed":[]}"#, admin, part, #"{"albums":[\#(part)]}"#, admin, part)
+        let permissions = try await api.refreshAccess()
+        let access = try XCTUnwrap(permissions)
+        let cancellation = try await api.updateAlbum("album", before: .waiting, access: access)
+        XCTAssertNil(cancellation.undo)
+        let result = try await api.updateAlbum("album", before: .yours, access: access, completingPart: 2)
+        XCTAssertEqual(result.place, .yours)
+        XCTAssertEqual(calls.last?.httpMethod, "POST")
+        do {
+            _ = try await api.updateAlbum("album", before: .yours, access: access, completingPart: 1)
+            XCTFail("Expected part to have changed")
+        } catch is RequestChanged {}
+        XCTAssertEqual(calls.filter { $0.httpMethod == "DELETE" }.count, 1)
+    }
+
+    @MainActor
+    func testAlbumContinuationKeepsScopeAcrossAnEmptyPageAndQueueRestore() async throws {
+        let empty = #"{"items":[{"id":"s","album_id":"a","title":"S","artist_name":"A","album_title":"First","place":"on_server"}],"next":"p3"}"#
+        let mixed = """
+        {"items":[{"id":"t","album_id":"a","title":"T","artist_name":"A","album_title":"First","place":"yours"},
+            {"id":"u","album_id":"a","title":"U","artist_name":"A","album_title":"First","place":"on_server"}]}
+        """
+        let api = try session(me.replacingOccurrences(of: "user", with: "admin"), empty, mixed, mixed)
+        _ = try await api.refreshAccess()
+        let original = QueueContinuation(cursor: "p2", favorites: false, recent: false, source: Pin(.album, "a", "First"))
+        var owned = song
+        owned.membership = .yours
+        let snapshot = QueueSnapshot(tracks: [owned], index: 0, offsetMs: 0, repeatMode: 0, next: original.forAlbum(partial: true))
+        let restored = try XCTUnwrap(QueueSnapshot.decode(XCTUnwrap(snapshot.encoded())))
+        XCTAssertEqual(snapshot, restored)
+        let next = try XCTUnwrap(restored.next)
+        let page = try await next.upcomingPage(current: { [] }) { try await $0.load(api) }
+        XCTAssertEqual(page.additions.map(\.id), ["t"])
+        XCTAssertNil(page.next)
+        XCTAssertTrue(calls.last!.url!.absoluteString.contains("after=p3"))
+        let full = try await original.load(api)
+        XCTAssertEqual(full.items.map(\.id), ["t", "u"])
+    }
+
+    func testSongChangesAreScopedAndRecheckPlace() async throws {
+        let admin = me.replacingOccurrences(of: "user", with: "admin")
+        let yours = #"{"id":"t","place":"yours"}"#
+        let server = #"{"id":"t","place":"on_server"}"#
+        let api = try session(admin, admin, server, #"{"tracks":[\#(yours)]}"#,
+                              admin, yours, #"{"tracks":[\#(server)]}"#, admin, server)
+        let permissions = try await api.refreshAccess()
+        let access = try XCTUnwrap(permissions)
+        let added = try await api.changeTrack("t", before: .server, access: access)
+        XCTAssertEqual(added, .yours)
+        XCTAssertEqual(calls.last?.httpMethod, "POST")
+        XCTAssertEqual(try body()["track_ids"] as? [String], ["t"])
+        let removed = try await api.changeTrack("t", before: .yours, access: access)
+        XCTAssertEqual(removed, .server)
+        XCTAssertEqual(calls.last?.httpMethod, "DELETE")
+        XCTAssertTrue(calls.last!.url!.path.hasSuffix("/me/library/tracks"))
+        do {
+            _ = try await api.changeTrack("t", before: .yours, access: access)
+            XCTFail("Stale removal")
+        } catch is RequestChanged {}
+        XCTAssertEqual(calls.last?.httpMethod, "GET")
+    }
+
+    func testRestoreUsesExactRemovedPartAndLegacyDeleteStillWorks() async throws {
+        let admin = me.replacingOccurrences(of: "user", with: "admin")
+        let yours = album.replacingOccurrences(of: "on_server", with: "yours")
+        let receipt = #"{"removed":[{"album_id":"album","whole":false,"track_ids":["t"]}]}"#
+        let api = try session(admin, admin, yours, receipt, admin, #"{"id":"album","title":"First","place":"on_server"}"#,
+                              #"{"albums":[\#(yours)]}"#, admin, yours, "")
+        let permissions = try await api.refreshAccess()
+        let access = try XCTUnwrap(permissions)
+        let result = try await api.updateAlbum("album", before: .yours, access: access)
+        try await api.restoreAlbums(XCTUnwrap(result.undo))
+        XCTAssertTrue(calls.last!.url!.path.hasSuffix("/me/library/restore"))
+        let item = try XCTUnwrap((body()["albums"] as? [Row])?.first)
+        XCTAssertEqual(item["whole"] as? Bool, false)
+        XCTAssertEqual(item["track_ids"] as? [String], ["t"])
+        let legacy = try await api.updateAlbum("album", before: .yours, access: access)
+        XCTAssertNil(legacy.undo)
+    }
+
+    func testSharedRemovalNeedsExplicitAdministratorConfirmationForSameRevision() async throws {
+        let client = try DroppedNeedle(address: "https://example.org/music", clientID: "otohari", fetch: { request, _ in
+            self.calls.append(request)
+            if request.url?.lastPathComponent == "me" {
+                return Reply(status: 200, data: Data(#"{"id":"admin","role":"admin"}"#.utf8))
+            }
+            if request.httpMethod == "GET" {
+                let revision = self.calls.count == 5 ? 2 : 1
+                return Reply(status: 200, data: Data(#"{"id":"t","row_revision":\#(revision)}"#.utf8))
+            }
+            if request.url?.query?.contains("for_everyone=true") == true { return Reply(status: 204, data: Data()) }
+            return Reply(status: 409, data: Data(#"{"error":{"code":"OTHERS_HAVE_IT"}}"#.utf8))
+        }, now: { 0 }, wait: { _ in })
+        let api = DroppedNeedle.LibrarySession(client: client, token: "test", device: "Phone")
+        do {
+            _ = try await api.removeLibraryTrack(song)
+            XCTFail("Expected an admin conflict")
+        } catch let confirmation as SharedRemoval {
+            XCTAssertTrue(confirmation.canConfirm)
+            do {
+                _ = try await api.removeLibraryTrack(song, confirmation: confirmation)
+                XCTFail("Changed revision")
+            } catch is RequestChanged {}
+            _ = try await api.removeLibraryTrack(song, confirmation: confirmation)
+            do {
+                _ = try await api.removeLibraryTrack(song, confirmation: confirmation)
+                XCTFail("Reused confirmation")
+            } catch is RequestChanged {}
+        }
+        let deletes = calls.filter { $0.httpMethod == "DELETE" }
+        XCTAssertEqual(deletes.count, 2)
+        XCTAssertFalse(deletes.first!.url!.absoluteString.contains("for_everyone"))
+        XCTAssertTrue(deletes.last!.url!.absoluteString.contains("for_everyone=true"))
+    }
+
     func testMetadataUsesServerScopeForExactIdsOnlyOnPersonalLibraryServers() async throws {
         let hit = #"{"items":[{"id":"t","favorite":true}]}"#
         let miss = #"{"items":[{"id":"other","favorite":false}]}"#

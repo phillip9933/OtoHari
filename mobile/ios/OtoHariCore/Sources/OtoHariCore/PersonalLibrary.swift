@@ -1,7 +1,7 @@
 import Foundation
 import CoreFoundation
 
-public enum AlbumPlace: String, Sendable {
+public enum AlbumPlace: String, Codable, Sendable {
     case yours, server = "on_server", waiting, missing = "not_held"
     public var label: String {
         switch self {
@@ -68,20 +68,60 @@ public extension DroppedNeedle.LibrarySession {
         return place
     }
 
+    func trackPlace(_ id: String) async throws -> AlbumPlace {
+        guard validID(id) else { throw DNError.invalidResponse }
+        let row = try await read("library/tracks", component: id)
+        guard row.text("id") == id, let place = row.albumPlace else { throw DNError.invalidResponse }
+        return place
+    }
+
+    func changeTrack(_ id: String, before: AlbumPlace, access: LibraryAccess) async throws -> AlbumPlace {
+        guard !offlineOnly, before != .missing, try await refreshAccess() == access,
+              try await trackPlace(id) == before else { throw RequestChanged() }
+        var call = request("me/library/tracks")
+        call.httpMethod = before == .server ? "POST" : "DELETE"
+        call.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        call.httpBody = try JSONEncoder().encode(["track_ids": [id]])
+        let reply = try await client.fetch(call, 65_536)
+        guard reply.status == 200, let result = try JSONSerialization.jsonObject(with: reply.data) as? Row,
+              let rows = result["tracks"] as? [Row], rows.count == 1, rows[0].text("id") == id,
+              let place = rows[0].albumPlace, place != before else { throw DNError.invalidResponse }
+        return place
+    }
+
     // A pending ask may have been approved while the confirmation was open.
     func changeAlbum(_ id: String, before: AlbumPlace, access: LibraryAccess) async throws -> AlbumPlace {
-        guard before != .missing, try await refreshAccess() == access,
-              try await albumPlace(id) == before else { throw RequestChanged() }
+        try await updateAlbum(id, before: before, access: access).place
+    }
+
+    func updateAlbum(_ id: String, before: AlbumPlace, access: LibraryAccess,
+                     completingPart: Int? = nil) async throws -> (place: AlbumPlace, undo: AlbumUndo?) {
+        guard !offlineOnly, validID(id), before != .missing,
+              try await refreshAccess() == access else { throw RequestChanged() }
+        if let completingPart {
+            let row = try await read("library/albums", component: id)
+            guard before == .yours, row.text("id") == id, row.albumPlace == before,
+                  row["mine_track_count"] as? Int == completingPart else { throw RequestChanged() }
+        } else if try await albumPlace(id) != before { throw RequestChanged() }
         var call = request("me/library/albums")
-        let add = before == .server
+        let add = before == .server || completingPart != nil
         call.httpMethod = add ? "POST" : "DELETE"
         call.setValue("application/json", forHTTPHeaderField: "Content-Type")
         call.httpBody = try JSONEncoder().encode(["album_ids": [id]])
-        let reply = try await client.fetch(call, 65536)
-        if !add && reply.status == 204 { return .server }
-        guard add, reply.status == 200, let result = try JSONSerialization.jsonObject(with: reply.data) as? Row,
+        let reply = try await client.fetch(call, 8_388_608)
+        if !add { return (.server, try removalResult(reply, ids: [id], access: access, before: before).undo) }
+        guard reply.status == 200, let result = try JSONSerialization.jsonObject(with: reply.data) as? Row,
               let rows = result["albums"] as? [Row], rows.count == 1, rows[0].text("id").lowercased() == id.lowercased(),
               let place = rows[0].albumPlace, place != .server else { throw DNError.invalidResponse }
-        return place
+        return (place, nil)
+    }
+}
+
+// Explicit taps can play a server song. Album actions use only the listener’s part.
+public extension Array where Element == Track {
+    func albumPlayback(partial: Bool, serverView: Bool = false) -> [Track] {
+        if serverView { return self }
+        guard partial || contains(where: { $0.membership == .yours }) else { return self }
+        return filter { $0.membership == .yours }
     }
 }

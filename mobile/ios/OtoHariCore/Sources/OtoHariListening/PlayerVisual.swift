@@ -501,7 +501,7 @@ struct PlayerVisual: View {
     private func observe() async {
         liveBuffer.reset()
         unavailable = false
-        let token = player.observeVisuals()
+        let token = player.observeVisuals(bands: true)
         defer { player.stopVisuals(token) }
         var waiting = 0
         var occurrence = player.occurrence

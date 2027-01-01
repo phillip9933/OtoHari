@@ -22,8 +22,8 @@ ROOT = "https://127.0.0.1:37230/dn"
 PREFIX = "/dn/api/v3/"
 ALBUMS = {"record01": ("First Light", "Northbound"), "record02": ("Return Trip", "Night Train"),
           "record03": ("Starboard", "Open Sea")}
-# A complete DN page lets the phone scroll well past the first visible grid.
-ALBUMS.update({f"record{i:02}": (f"Studio take {i:02}", f"Signal {i:02}") for i in range(4, 41)})
+# Fill the first grid and require a real cursor request to reach the last row.
+ALBUMS.update({f"record{i:02}": (f"Studio take {i:02}", f"Signal {i:02}") for i in range(4, 44)})
 
 
 def album_cover(channel):
@@ -235,6 +235,41 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == PREFIX + "me":
             return self.reply(dict(id=self.server.listener, display_name="Fixture",
                                    role="admin" if self.server.client == "otohari" else "user"))
+        if self.server.client == "otohari" and url.path == PREFIX + "requests/active":
+            if parse_qs(url.query) != {"mine_only": ["true"]}:
+                return self.reply({}, 400)
+            return self.reply(dict(items=[dict(request_kind="album", album_title="Waiting for Signal",
+                                               artist_name="Band", user_id=self.server.listener, status="queued")]))
+        if self.server.client == "otohari" and url.path in (PREFIX + "requests/history", PREFIX + "downloads/tasks"):
+            params = parse_qs(url.query)
+            downloads = url.path.endswith("downloads/tasks")
+            # The client checks for outstanding work alongside every history page.
+            if downloads and params.get("status") in (["downloading"], ["processing"], ["queued"]):
+                if params != {"page": ["1"], "page_size": ["100"], "status": params["status"]}:
+                    return self.reply({}, 400)
+                return self.reply(dict(items=[], page=1, page_size=100, has_more=False))
+            if (set(params) != {"page", "page_size"} or params["page_size"] != ["30"]
+                    or params["page"] not in (["1"], ["2"])):
+                return self.reply({}, 400)
+            page = int(params["page"][0])
+            numbers = range(1, 31) if page == 1 else [31]
+            if downloads:
+                items = [dict(id=f"finished-{n}", user_id=self.server.listener, download_type="album",
+                              album_title=f"Finished album {n}", artist_name="Band", status="completed",
+                              source="fixture") for n in numbers]
+                return self.reply(dict(items=items, page=page, page_size=30, has_more=page == 1))
+            items = [dict(request_kind="album", album_title=f"Imported album {n}", artist_name="Band",
+                          user_id=self.server.listener, status="imported") for n in numbers]
+            return self.reply(dict(items=items, page=page, page_size=30, total_pages=2, total=31))
+        if url.path == PREFIX + "acquire/spotify/playlists":
+            return self.reply(dict(
+                liked_songs=dict(access="ready", track_count=7, imported_playlist_id=None, synced=False),
+                playlists=[dict(id="spotify-1", name="Morning playlist", track_count=3, owner="Fixture",
+                                imported_playlist_id="mixed", synced=False)]))
+        if url.path == PREFIX + "playlist-folders":
+            return self.reply(dict(
+                folders=[dict(id="desk", name="Studio folder", parent_id=None, sort_order=1)],
+                placements=[dict(playlist_id="mixed", folder_id="desk", sort_order=1)]))
         # Deliberately share a raw ID across two different playlist kinds.
         if url.path == PREFIX + "playlists":
             return self.reply(dict(playlists=[dict(id="mixed", name="Z studio set", track_count=2)]))
@@ -311,7 +346,10 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if url.path in (PREFIX + "search", PREFIX + "library/albums"):
+        if url.path in (PREFIX + "library/artists", PREFIX + "library/artists/band"):
+            artist = dict(id="band", name="Band", album_count=len(ALBUMS), track_count=len(ALBUMS))
+            return self.reply(artist if url.path.endswith("/band") else dict(items=[artist]))
+        if url.path in (PREFIX + "search", PREFIX + "library/albums", PREFIX + "library/artists/band/albums"):
             query = parse_qs(url.query)
             term = query.get("q", [""])[0].strip().casefold()
             albums = [(key, title) for key, (title, _) in ALBUMS.items() if term in title.casefold()]
@@ -328,8 +366,26 @@ class Handler(BaseHTTPRequestHandler):
                     dict(id=key, kind="album", title=title, artist="Band", in_library=True)
                     for key, title in albums
                 ]))
-            return self.reply(dict(items=[dict(id=key, title=title, artist_name="Band", track_count=1)
-                                          for key, title in albums]))
+            cursor = query.get("after")
+            if cursor:
+                if len(albums) <= 40 or cursor != [albums[39][0]]:
+                    return self.reply({}, 400)
+                albums = albums[40:]
+            page = dict(items=[dict(id=key, title=title, artist_name="Band", track_count=1)
+                               for key, title in albums[:40]])
+            if len(albums) > 40:
+                page["next"] = albums[39][0]
+            return self.reply(page)
+        if url.path == PREFIX + "sound/status":
+            return self.reply(dict(enabled=True, is_indexing=False, albums_mapped=1, analysed_count=12))
+        if url.path == PREFIX + "sound/clock":
+            if not parse_qs(url.query).get("tz"):
+                return self.reply({}, 400)
+            song = dict(track_id="dawn", title="Sunrise", artist_name="Band", album_id="record",
+                        place="yours", playable=True)
+            return self.reply(dict(current_slot="morning", status=dict(state="ready"),
+                                   hourly_plays=[0] * 7 + [4, 8, 12] + [0] * 14,
+                                   mixes=[dict(slot="morning", name="Early light", tracks=[song])]))
         if url.path == PREFIX + "library/tracks/2/similar":
             if parse_qs(url.query) != {"limit": ["50"]}:
                 return self.reply({}, 400)
@@ -346,8 +402,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(dict(tracks=[dict(track_id="dawn", title="Sunrise", artist_name="Band", duration_seconds=8, file_format="wav"),
                                            dict(track_id="dusk", title="Sunset", artist_name="Band", duration_seconds=32, file_format="wav",
                                                 shared_tags=["Warm synths"])]))
+        if url.path == PREFIX + "library/genres":
+            return self.reply(dict(items=[dict(name="Jazz", track_count=1)]))
         if url.path == PREFIX + "library/tracks":
             params = parse_qs(url.query)
+            if params.get("genre") == ["Jazz"]:
+                return self.reply(dict(items=[dict(id="2", title="Second signal", artist_name="Band",
+                                                   album_id="record", album_title="Signals", genre="Jazz",
+                                                   duration_seconds=32, file_format="wav")]))
             if params == {"q": ["Rivers"], "limit": ["12"]}:
                 return self.reply(dict(items=[dict(id="river", title="River road", artist_name="Band",
                                                    album_id="record", album_title="Signals")]))

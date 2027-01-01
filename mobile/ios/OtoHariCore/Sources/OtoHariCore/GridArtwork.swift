@@ -33,6 +33,10 @@ public struct GridArtwork: Equatable, Sendable {
         (rpm.map { (5...45).contains($0) || $0 == 180 } ?? true)
     }
 
+    public var classicWalnut: Bool {
+        style == "turntable" && finish == "walnut" && deckDesign == "classic" && recordCoverage != nil
+    }
+
     public var tint: Int? {
         switch finish {
         case "graphite": return 0x414447

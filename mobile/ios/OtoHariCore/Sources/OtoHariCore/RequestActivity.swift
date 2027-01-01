@@ -46,6 +46,8 @@ package enum RequestStatus: String, Sendable {
     case requestQuotaFull = "request_quota_full"
     case storageFull = "storage_full"
     case waitingToStart = "waiting_to_start"
+    case scheduled = "scheduled_for_release"
+    case settingsUnreadable = "settings_unreadable"
     case completed
     case fulfilled
     case partial
@@ -68,7 +70,7 @@ package enum RequestStatus: String, Sendable {
         }
         if let reason = Self(rawValue: waiting) {
             switch reason {
-            case .noDownloadSource, .requestQuotaFull, .storageFull, .waitingToStart: return reason
+            case .noDownloadSource, .requestQuotaFull, .storageFull, .waitingToStart, .scheduled, .settingsUnreadable: return reason
             default: break
             }
         }
@@ -94,6 +96,8 @@ package enum RequestStatus: String, Sendable {
         case .requestQuotaFull: return "Waiting for request quota"
         case .storageFull: return "Waiting for storage space"
         case .waitingToStart: return "Waiting to start"
+        case .scheduled: return "Scheduled"
+        case .settingsUnreadable: return "Waiting for server settings"
         case .completed: return "Completed"
         case .fulfilled: return "Fulfilled"
         case .partial: return "Partial"
@@ -110,9 +114,9 @@ package enum RequestStatus: String, Sendable {
         switch self {
         case .downloading, .importing, .processing, .watching: return .info
         case .imported, .completed, .fulfilled: return .success
-        case .awaitingReview, .awaitingApproval, .incomplete, .noDownloadSource, .requestQuotaFull, .storageFull, .partial, .heldForReview, .retrying: return .warning
+        case .settingsUnreadable, .awaitingReview, .awaitingApproval, .incomplete, .noDownloadSource, .requestQuotaFull, .storageFull, .partial, .heldForReview, .retrying: return .warning
         case .failed, .rejected: return .error
-        case .pending, .queued, .searching, .cancelling, .cancelled, .waitingToStart, .stopped, .unknown: return nil
+        case .scheduled, .pending, .queued, .searching, .cancelling, .cancelled, .waitingToStart, .stopped, .unknown: return nil
         }
     }
 }
@@ -132,7 +136,6 @@ public struct RequestEntry: Sendable {
     public let completed: Bool
 
     init(_ row: Row, viewer: RequestViewer?, lane: RequestLane, page: Int, filter: RequestHistoryFilter = .init()) {
-        request = viewer.flatMap { RequestHandle(row, viewer: $0, lane: lane, page: page, filter: filter) }
         requester = viewer?.admin == true ? row.text("requested_by_name") : ""
         func text(_ key: String) -> String { row.text(key).trimmingCharacters(in: .whitespacesAndNewlines) }
         let album = text("album_title")
@@ -153,9 +156,15 @@ public struct RequestEntry: Sendable {
         completed = finished != nil
         date = finished ?? timestamp("requested_at")
         title = !track.isEmpty ? track : album.isEmpty ? "Untitled" : album
-        detail = [text("artist_name"), track.isEmpty ? "" : album, text("quality")]
+        let scheduled = kind == .album && ["queued", "awaiting_approval"].contains(text("status"))
+            && text("task_id").isEmpty && text("task_state").isEmpty ? releaseDate(text("scheduled_for")) : nil
+        let reason = text("waiting_reason")
+        let waiting = reason.isEmpty && scheduled != nil ? RequestStatus.scheduled.rawValue : reason
+        state = .resolve(text("status"), task: text("task_state"), waiting: waiting)
+        let dispatchDate = state == .scheduled ? scheduled : nil
+        request = viewer.flatMap { RequestHandle(row, viewer: $0, lane: lane, page: page, filter: filter, scheduledFor: dispatchDate) }
+        detail = [scheduled.map { "Release \($0)" } ?? "", text("artist_name"), track.isEmpty ? "" : album, text("quality")]
             .filter { !$0.isEmpty }.joined(separator: " · ")
-        state = .resolve(text("status"), task: text("task_state"), waiting: text("waiting_reason"))
         if state == .downloading, let value = row["progress"] as? NSNumber,
            CFGetTypeID(value) != CFBooleanGetTypeID(), (0...100).contains(value.doubleValue) {
             progress = value.intValue
@@ -175,9 +184,11 @@ public enum RequestLane: String, CaseIterable, Sendable {
 }
 
 public enum RequestAction: String, Sendable {
+    case searchNow = "Search now"
     case withdraw = "Withdraw", cancel = "Cancel request", retry = "Retry", approve = "Approve", reject = "Decline"
     public var effect: String {
         switch self {
+        case .searchNow: return "Start searching before release day. This counts toward request quota."
         case .withdraw: return "Remove your request. Other listeners keep theirs."
         case .cancel: return "Ask DroppedNeedle to stop this request for all listeners."
         case .retry: return "Submit this request again under the server’s approval rules."
@@ -204,12 +215,15 @@ public struct RequestHandle: Equatable, Sendable {
     let group: String?
     private let state, taskState, edition: String
     private let requestedAt, others: Int
+    private let scheduledFor: String?
 
-    init?(_ row: Row, viewer: RequestViewer, lane: RequestLane, page: Int, filter: RequestHistoryFilter = .init()) {
+    init?(_ row: Row, viewer: RequestViewer, lane: RequestLane, page: Int, filter: RequestHistoryFilter = .init(),
+          scheduledFor: String? = nil) {
         guard let mbid = UUID(uuidString: row.text("musicbrainz_id")),
               ["track", "album"].contains(row.text("request_kind")),
               !row.text("user_id").isEmpty, let timestamp = row["requested_at"] as? Int else { return nil }
         self.viewer = viewer
+        self.scheduledFor = scheduledFor
         self.lane = lane
         self.filter = filter
         self.page = page
@@ -231,6 +245,8 @@ public struct RequestHandle: Equatable, Sendable {
     }
     public var actions: [RequestAction] {
         if lane == .approvals && viewer.admin && state == "awaiting_approval" { return [.approve, .reject] }
+        if active && kind == "album" && (viewer.admin || viewer.id == owner) && state == "queued"
+            && releaseDate(scheduledFor, future: true) != nil { return [.searchNow, .cancel] }
         if active && ["pending", "queued", "downloading", "awaiting_approval"].contains(state) && taskState != "importing" {
             return [!viewer.admin && viewer.id != owner ? .withdraw : .cancel]
         }
@@ -317,15 +333,18 @@ extension DroppedNeedle.LibrarySession {
 
     public func changeRequest(_ handle: RequestHandle, action: RequestAction) async throws {
         guard handle.actions.contains(action) else { throw DNError.denied }
+        if action == .searchNow, !(await supportsDN36()) { throw RequestChanged() }
         try await checkRequest(handle)
         let path: String
         switch action {
         case .approve: path = "approvals/\(handle.id)/approve"
         case .reject: path = "approvals/\(handle.id)/reject"
         case .retry: path = "retry/" + handle.id
+        case .searchNow: path = "active/\(handle.id)/dispatch-now"
         default: path = "active/" + handle.id
         }
-        let reply = try await submitRequest("requests/" + path, kind: handle.kind, delete: action == .cancel || action == .withdraw)
+        let reply = try await submitRequest("requests/" + path, kind: action == .searchNow ? nil : handle.kind,
+                                            delete: action == .cancel || action == .withdraw)
         guard reply["success"] as? Bool == true else { throw RequestChanged() }
     }
 }

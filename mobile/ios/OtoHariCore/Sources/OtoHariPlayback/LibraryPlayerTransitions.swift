@@ -30,6 +30,17 @@ extension LibraryPlayer {
             downloads?.playable(active.source.track.id) != nil
     }
 
+    public func serverWaveform(for token: UUID) async -> [Float] {
+        guard !Task.isCancelled, token == occurrence, let active, engine.currentItem === active.item,
+              preferences.online, let session, !session.offlineOnly, !failed else { return [] }
+        let track = active.source.track
+        let key = track.waveformKey(duration: duration)
+        guard !peakCache.contains(where: { $0.key == key }) else { return [] }
+        let analysis = try? await session.audioAnalysis(track.id)
+        guard !Task.isCancelled, token == occurrence, self.active === active, !failed else { return [] }
+        return analysis?.waveform ?? []
+    }
+
     public func waveform(for token: UUID, bufferOnly: Bool = false, onProgress: (@MainActor ([Float]) -> Void)? = nil) async -> [Float] {
         guard !Task.isCancelled, token == occurrence, let active, engine.currentItem === active.item,
               duration > 0, duration <= 3600, !failed else { return [] }
@@ -76,7 +87,9 @@ extension LibraryPlayer {
             guard !Task.isCancelled, occurrence == token, self.active === active,
                   let scan = localFile.map({ AudioAssetUse.analysis.asset(at: $0) }) ?? active.independentAsset()
             else { return [] }
-            let result = await timelineReader.waveform(scan, duration: length) { prefix in
+            let capture = active.source.quality.codec == .original
+                ? recording(active.source.track, file: localFile) : nil
+            let result = await timelineReader.waveform(scan, duration: length, capture: capture) { prefix in
                 Task { @MainActor in onProgress(prefix) }
             }
             // Some temporary files have no extension. If a codec needs the original
@@ -95,6 +108,13 @@ extension LibraryPlayer {
         disk?.store(key, peaks: peaks)
         scheduleNextWaveformPrefetch()
         return peaks
+    }
+
+    private func recording(_ track: Track, file: URL?) -> LocalLoudness.Cache.Capture? {
+        guard preferences.measureMissingLoudness, !usesExternalAudio, preview.target == .queue,
+              let file, downloads?.playable(track.id)?.file == file else { return nil }
+        return preferences.localLoudness.capture(file, track: track.id, tags: loudness.value(track.id).filling(track.loudness),
+                                                enabled: true, mode: preferences.sound.gain)
     }
 
     private func storePeakCache(key: String, peaks: [Float]) {
@@ -148,7 +168,8 @@ extension LibraryPlayer {
                 peaks = saved
             } else {
                 guard !Task.isCancelled else { return }
-                peaks = await self.timelineReader.prefetchWaveform(AVURLAsset(url: file), duration: nextDuration)
+                peaks = await self.timelineReader.prefetchWaveform(AVURLAsset(url: file), duration: nextDuration,
+                                                                   capture: self.recording(nextTrack, file: file))
             }
             guard !Task.isCancelled, self.isNext(key, at: nextIndex, after: token), !peaks.isEmpty else { return }
             self.storePeakCache(key: key, peaks: peaks)
@@ -330,6 +351,11 @@ extension LibraryPlayer {
         refreshSound()
     }
 
+    public func setMeasureMissingLoudness(_ enabled: Bool) {
+        preferences.setMeasureMissingLoudness(enabled)
+        if !enabled { applySound() }
+    }
+
     public func setCrossfeed(_ mode: CrossfeedMode) {
         preferences.setCrossfeed(mode)
         applySound()
@@ -384,9 +410,29 @@ extension LibraryPlayer {
         refreshSound()
     }
 
+    public func setParametric(_ value: ParametricEQ?, enabled: Bool) {
+        preferences.profile(value, enabled: enabled)
+        resetTransition()
+    }
+
+    @discardableResult
+    package func setHeadphoneEQ(_ output: OutputDevice, _ value: HeadphoneEQ?) -> Bool {
+        refreshOutput()
+        guard preferences.setCorrection(output, value) else { return false }
+        resetTransition()
+        return true
+    }
+
     public func setMusicPreset(_ name: String?) {
         preferences.music(name)
         resetTransition()
+    }
+
+    package func saveOutput(_ row: OutputProfile) {
+        refreshOutput()
+        let before = preferences.sound
+        preferences.saveOutput(row)
+        if preferences.sound != before { resetTransition() }
     }
 
     public func setOutputProfile(_ device: OutputDevice, enabled: Bool) {
@@ -420,7 +466,7 @@ extension LibraryPlayer {
         let external = false
         #endif
         guard !external, preferences.equalizer.output?.external != true else { return nil }
-        return preferences.sound
+        return StreamInfo.signalSettings(preferences.sound, decoder: streamInfo?.decoder)
     }
 
     // A failed request has a source and requested quality, but no confirmed
@@ -473,15 +519,19 @@ extension LibraryPlayer {
     }
 
 
-    public func observeVisuals() -> UUID {
+    public func observeVisuals(bands: Bool = false) -> UUID {
         let token = UUID()
-        visualObservers.insert(token)
+        visualObservers[token] = bands
         if visualObservers.count == 1 { applySound() }
         return token
     }
 
     public func stopVisuals(_ token: UUID) {
-        if visualObservers.remove(token) != nil && visualObservers.isEmpty { applySound() }
+        guard let bands = visualObservers.removeValue(forKey: token) else { return }
+        if visualObservers.isEmpty { applySound() }
+        else if bands && !visualObservers.values.contains(true) {
+            for deck in [active, upcoming, smart.incoming] { deck?.sound.stopSpectrum() }
+        }
     }
 
     public func visualSample(bands: Bool) -> [Double]? {
@@ -507,8 +557,13 @@ extension LibraryPlayer {
             let fades = FadeWindow(preferences.songFade(track.id) ?? preferences.fades.defaults,
                                    duration: length.isFinite && length > 0 ? length : track.durationSeconds ?? 0,
                                    keepIntro: deck.albumIntro, keepTail: deck === active && join)
+            var local: LocalLoudness.Measurement?
+            if preferences.measureMissingLoudness, preferences.sound.gain == .track, !external,
+               let file = deck.source.file, let version = LocalLoudness.revision(of: file) {
+                local = preferences.localLoudness.get(track: track.id, version: version)
+            }
             deck.sound.apply(deck.item, preferences.sound, loudness.value(track.id).filling(track.loudness),
-                             fades: fades, external: external, metering: !visualObservers.isEmpty)
+                             fades: fades, external: external, metering: !visualObservers.isEmpty, local: local)
         }
         if let active {
             let localFile = active.source.file ?? downloads?.playable(active.source.track.id)?.file ?? active.bufferedAudio?.url
@@ -557,9 +612,10 @@ extension LibraryPlayer {
 
     public func startStation(_ station: Station, tracks: [Track], session: DroppedNeedle.LibrarySession, index: Int = 0) {
         guard tracks.indices.contains(index) else { return }
-        replace(QueueSnapshot(tracks: tracks, index: index, offsetMs: 0, repeatMode: 0, next: nil),
+        // A synchronous offline mix must see the station before replace schedules it.
+        replace(QueueSnapshot(tracks: tracks, index: index, offsetMs: 0, repeatMode: 0, next: nil,
+                              station: StationResume(station, exhausted: false)),
                 label: nil, session: session, play: true)
-        feed.attach(station)
         checkpoint()
         publish()
         fillStation()
@@ -630,82 +686,123 @@ extension LibraryPlayer {
         }
     }
 
+    public var availableGuestDJModes: [GuestDJMode] {
+        GuestDJMode.allCases.filter { mode in
+            !mode.serverOnly || (preferences.online && session?.offlineOnly == false && guestDJSound == true &&
+                                 (mode != .scout || session?.libraryAccess?.restricted == false))
+        }
+    }
+
+    // Status first shipped alongside Queue DJ. Never share a cached result across sessions.
+    public func checkSoundMixes() async {
+        guard guestDJSound == nil || ProcessInfo.processInfo.systemUptime - guestDJCheckedAt >= 300,
+              let session, !session.offlineOnly, preferences.online else { return }
+        let available = try? await session.soundStatus().enabled
+        guard !Task.isCancelled, !session.offlineOnly, self.session?.policy === session.policy else { return }
+        guestDJSound = available ?? false
+        guestDJCheckedAt = ProcessInfo.processInfo.systemUptime
+    }
+
     public func setGuestDJ(_ mode: GuestDJMode) {
         guard guestDJ != mode else { return }
         guestDJ = mode
+        guestDJAnchor = nil
         UserDefaults.standard.set(mode.rawValue, forKey: Self.guestDJKey)
         guestDJTask?.cancel()
         guestDJTask = nil
         guestDJLastOccurrence = nil
-        if mode == .off {
-            guestDJInjectedIDs.removeAll()
-        } else {
-            scheduleGuestDJForCurrentTrack()
-        }
+        // Injected songs stay marked until the queue changes, even across Off and back on.
+        if mode != .off { scheduleGuestDJForCurrentTrack() }
     }
 
     func cancelGuestDJ(resetInjected: Bool = false) {
         guestDJTask?.cancel()
         guestDJTask = nil
         guestDJLastOccurrence = nil
-        if resetInjected { guestDJInjectedIDs.removeAll() }
+        if resetInjected {
+            guestDJInjectedIDs.removeAll()
+            guestDJAnchor = nil
+        }
+    }
+
+    private func guestDJBoundary() -> GuestDJBoundary? {
+        guard guest == nil, stationStatus == nil, radioStatus != .finding,
+              preview.target == .queue, !ended, !failed, let session, let current,
+              queue.indices.contains(index), current.id == queue[index].id else { return nil }
+        return GuestDJBoundary(mode: guestDJ, queueID: queueID, occurrence: occurrence,
+                               queue: queue, index: index, order: upcomingOrder,
+                               injected: guestDJInjectedIDs, repeatMode: repeatMode,
+                               canPageForward: canPageForward,
+                               offlineOnly: session.offlineOnly || !preferences.online)
     }
 
     func scheduleGuestDJForCurrentTrack() {
-        let mode = guestDJ
-        guard mode != .off, guest == nil, stationStatus == nil, radioStatus != .finding,
-              preview.target == .queue, let session, let current, queue.indices.contains(index),
-              guestDJLastOccurrence != occurrence else { return }
-        guestDJLastOccurrence = occurrence
+        guard guestDJLastOccurrence != occurrence else { return }
         guestDJTask?.cancel()
         guestDJTask = nil
-
-        let generation = queueID
-        let token = occurrence
-        let seedTrack = current
-        let offlineOnly = !mode.requiresNetwork || session.offlineOnly || !preferences.online
-        if offlineOnly {
+        if guestDJ == .freeze, guestDJAnchor == nil { guestDJAnchor = current?.id }
+        guard let session, let current, let boundary = guestDJBoundary() else { return }
+        let mode = guestDJ
+        guestDJLastOccurrence = occurrence
+        if !mode.requiresNetwork || boundary.offlineOnly {
             let candidates = GuestDJCandidates(localLibrary: downloads?.downloadedLibrary)
-            applyGuestDJPicks(mode: mode, current: seedTrack, candidates: candidates, offlineOnly: true)
+            applyGuestDJPicks(current: current, candidates: candidates, boundary: boundary)
             return
         }
 
         guestDJTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            defer { if self.guestDJTask != nil && self.occurrence == token { self.guestDJTask = nil } }
+            defer { if !Task.isCancelled { self.guestDJTask = nil } }
             do {
-                var candidates = try await session.guestDJCandidates(for: seedTrack, mode: mode)
+                guard !Task.isCancelled, self.guestDJBoundary() == boundary else { return }
+                var serverPicks: [Track]?
+                if mode.serverMode != nil {
+                    await self.checkSoundMixes()
+                    guard !Task.isCancelled, self.session?.policy === session.policy,
+                          self.guestDJBoundary() == boundary else { return }
+                    if self.guestDJSound == true {
+                        let upcoming = self.queue.dropFirst(self.index + 1).prefix(100)
+                        let recent = self.queue.prefix(self.index + 1).suffix(100).reversed()
+                        serverPicks = try await session.guestDJServerPicks(
+                            mode: mode, current: current, next: upcoming.first, anchor: self.guestDJAnchor,
+                            excluded: upcoming.map(\.id) + recent.map(\.id))
+                    }
+                }
+                var candidates = GuestDJCandidates()
+                if serverPicks == nil {
+                    guard !mode.serverOnly else { return }
+                    candidates = try await session.guestDJCandidates(for: current, mode: mode)
+                }
                 guard !Task.isCancelled else { return }
-                guard self.guestDJ == mode, self.guest == nil, self.stationStatus == nil,
-                      self.radioStatus != .finding, self.queueID == generation, self.occurrence == token,
-                      self.queue.indices.contains(self.index), self.queue[self.index].id == seedTrack.id else { return }
+                self.advanceIfNeeded()
+                guard !Task.isCancelled, self.session?.policy === session.policy,
+                      self.guestDJBoundary() == boundary else { return }
                 candidates.localLibrary = self.downloads?.downloadedLibrary
-                let nowOffline = !mode.requiresNetwork || session.offlineOnly || !self.preferences.online
-                self.applyGuestDJPicks(mode: mode, current: seedTrack, candidates: candidates, offlineOnly: nowOffline)
+                self.applyGuestDJPicks(current: current, candidates: candidates, boundary: boundary, serverPicks: serverPicks)
             } catch {
-                // Keep playback uninterrupted if a Guest DJ lookup fails or is cancelled.
+                // Playback continues unchanged when the lookup fails or is cancelled.
             }
         }
     }
 
-    private func applyGuestDJPicks(mode: GuestDJMode, current: Track, candidates: GuestDJCandidates, offlineOnly: Bool) {
-        guard guest == nil, stationStatus == nil, radioStatus != .finding,
-              queue.indices.contains(index), queue[index].id == current.id else { return }
-        let historyIDs = Set(queue.prefix(index + 1).map(\.id))
-        let upcoming = Array(queue.dropFirst(index + 1))
+    private func applyGuestDJPicks(current: Track, candidates: GuestDJCandidates, boundary: GuestDJBoundary, serverPicks: [Track]? = nil) {
+        let offlineOnly = boundary.offlineOnly || !guestDJ.requiresNetwork
         let context = GuestDJContext(
-            mode: mode,
+            mode: guestDJ,
             current: current,
-            upcoming: upcoming,
-            historyIDs: historyIDs,
+            upcoming: Array(queue.dropFirst(index + 1)),
+            historyIDs: Set(queue.prefix(index + 1).map(\.id)),
             injectedIDs: guestDJInjectedIDs,
             offlineOnly: offlineOnly
         )
-        let picks = GuestDJPlanner.plan(context, candidates: candidates)
-        guard !picks.isEmpty, queue.count + picks.count <= 10_000,
-              let slot = upcomingOrder.insertion(current: index, placement: .upNext) else { return }
+        let planned = serverPicks ?? GuestDJPlanner.plan(context, candidates: candidates)
+        guard !planned.isEmpty else { return }
+        let picks = boundary.available(planned, in: queue).filter {
+            !offlineOnly || downloads?.playable($0.id) != nil
+        }
+        guard !picks.isEmpty else { return }
         guestDJInjectedIDs.formUnion(picks.map(\.id))
-        insertTracks(picks, position: slot, placement: .upNext)
+        insertTracks(picks, position: index + 1, placement: .upNext)
     }
 
     public func setAutoplay(_ enabled: Bool) {

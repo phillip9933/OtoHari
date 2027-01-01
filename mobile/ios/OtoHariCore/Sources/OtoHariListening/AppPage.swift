@@ -1,9 +1,11 @@
 #if os(iOS)
 import SwiftUI
 import OtoHariCore
+import OtoHariPlayback
 
 enum AppPage: String, Identifiable, CaseIterable {
     case statistics = "Library statistics"
+    case shortcuts = "Siri & Shortcuts"
     case diagnostics = "Troubleshooting"
     case about = "About"
     case web = "Open in DN web app"
@@ -12,6 +14,7 @@ enum AppPage: String, Identifiable, CaseIterable {
     func label(_ language: AppLanguage) -> String {
         switch self {
         case .statistics: return language[.appStats]
+        case .shortcuts: return rawValue
         case .diagnostics: return language[.appTrouble]
         case .about: return language[.appAbout]
         case .web: return language[.appWeb]
@@ -20,6 +23,7 @@ enum AppPage: String, Identifiable, CaseIterable {
     var icon: String {
         switch self {
         case .statistics: return "chart_no_axes_combined"
+        case .shortcuts: return "audio_lines"
         case .diagnostics: return "list_checks"
         case .about: return "info"
         case .web: return "external_link"
@@ -28,6 +32,7 @@ enum AppPage: String, Identifiable, CaseIterable {
     var keywords: String {
         switch self {
         case .statistics: return "totals tracks artists albums storage formats lossless favorites plays stats 統計"
+        case .shortcuts: return "automations voice actions music EQ equalizer preset play pause skip sleep timer radio favorite rating"
         case .diagnostics: return "device diagnostic report save share connection cache activity 診断"
         case .about: return "OtoHari DN version build connected server migration"
         case .web: return "browser profile linked accounts services libraries"
@@ -70,6 +75,8 @@ struct AppPageSheet: View {
                         LabeledContent(language[.appDNVersion], value: offline ? language[.appOffline] : (versionFailed ? language[.appUnavailable] : (version ?? language[.appChecking])))
                         if versionFailed && !offline { Button(language[.retry]) { retry += 1 } }
                     }
+                } else if page == .shortcuts {
+                    SiriShortcutHelp()
                 } else if offline {
                     Text(language[.appOnline])
                 } else if page == .statistics {
@@ -91,6 +98,40 @@ struct AppPageSheet: View {
                 } catch { if !Task.isCancelled { versionFailed = true } }
             }
         }
+    }
+}
+
+private struct SiriShortcutHelp: View {
+    @Environment(\.listeningColors) private var colors
+
+    var body: some View {
+        Section {
+            Text("In Shortcuts, search for OtoHari when adding an action to a shortcut or personal automation.")
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Set Music EQ", systemImage: "slider.horizontal.3")
+                    .font(.headline).foregroundStyle(colors.accent)
+                Text("Try saying “Set OtoHari music EQ to Jazz.”")
+                Text("Off removes the music preset for this listener. Your output EQ, saved curves and ReplayGain stay as they are.")
+                    .font(.subheadline).foregroundStyle(colors.muted)
+            }
+            DisclosureGroup("Music presets") {
+                ForEach(OtoHariIntentCommand.musicPresets, id: \.self) { preset in Text(preset) }
+            }
+        }
+        .foregroundStyle(colors.text)
+        .listRowBackground(colors.surface)
+        Section("Other actions") {
+            Label("Play or Pause OtoHari", systemImage: "playpause")
+            Label("Next Track in OtoHari", systemImage: "forward.end")
+            Label("Previous Track in OtoHari", systemImage: "backward.end")
+            Label("Play Music in OtoHari", systemImage: "music.note")
+            Label("Start Radio or Queue Mix", systemImage: "antenna.radiowaves.left.and.right")
+            Label("Favorite Current Track", systemImage: "heart")
+            Label("Rate Current Track", systemImage: "star")
+            Label("Set OtoHari Sleep Timer", systemImage: "moon")
+        }
+        .foregroundStyle(colors.text)
+        .listRowBackground(colors.surface)
     }
 }
 

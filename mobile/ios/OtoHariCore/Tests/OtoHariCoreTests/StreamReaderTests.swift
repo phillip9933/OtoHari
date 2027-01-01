@@ -137,7 +137,9 @@ private final class RangeFixture: URLProtocol {
                 if url.lastPathComponent == "untagged" { headers.removeValue(forKey: "ETag") }
                 if url.lastPathComponent == "truncated" { bytes = "23" }
             case "bytes=5-9", "bytes=5-8":
-                XCTAssertEqual(tag, "\"song\"")
+                if url.lastPathComponent.hasPrefix("date-") {
+                    XCTAssertEqual(request.value(forHTTPHeaderField: "If-Range"), "Tue, 01 Jan 2019 00:00:00 GMT")
+                } else { XCTAssertEqual(tag, "\"song\"") }
                 bytes = "56789"
                 headers["Content-Range"] = "bytes 5-9/10"
                 if url.lastPathComponent == "swapped" { headers["ETag"] = "\"changed\"" }
@@ -149,6 +151,15 @@ private final class RangeFixture: URLProtocol {
             default:
                 XCTFail("Unexpected seek range: \(range ?? "nil")")
                 status = 416
+            }
+            if url.lastPathComponent.hasPrefix("date-") {
+                headers.removeValue(forKey: "ETag")
+                headers["Date"] = "Thu, 03 Jan 2019 00:00:00 GMT"
+                headers["Last-Modified"] = "Tue, 01 Jan 2019 00:00:00 GMT"
+                if range == "bytes=5-9" {
+                    if url.lastPathComponent == "date-changed" { headers["Last-Modified"] = "Wed, 02 Jan 2019 00:00:00 GMT" }
+                    if url.lastPathComponent == "date-lost" { headers.removeValue(forKey: "Last-Modified") }
+                }
             }
             if url.lastPathComponent != "truncated" { headers["Content-Length"] = String(bytes.count) }
         }
@@ -602,8 +613,18 @@ final class StreamReaderTests: XCTestCase {
         XCTAssertEqual(open.bytes, Data("23456789".utf8))
     }
 
+    @MainActor func testCappedRangePinsLastModifiedForEntireRead() async {
+        let reader = StreamReader(capture: nil, configuration: configuration)
+        defer { reader.close() }
+        let sink = RangeSink(StreamWindow(requested: 2, current: 0, length: 0, throughEnd: true))
+        reader.start(sink, request: request("date-stable"))
+        await fulfillment(of: [sink.done], timeout: 3)
+        XCTAssertNil(sink.error)
+        XCTAssertEqual(sink.bytes, Data("23456789".utf8))
+    }
+
     @MainActor func testNoJoiningUnknownChangedOrIncompleteRepresentations() async {
-        for scenario in ["untagged", "swapped", "resized", "truncated"] {
+        for scenario in ["untagged", "swapped", "resized", "truncated", "date-changed", "date-lost"] {
             let reader = StreamReader(capture: nil, configuration: configuration)
             defer { reader.close() }
             let sink = RangeSink(StreamWindow(requested: 2, current: 0, length: 0, throughEnd: true))

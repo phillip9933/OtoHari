@@ -4,20 +4,6 @@ import OtoHariCore
 import OtoHariPlayback
 
 #if os(iOS)
-/// Reserve room for transport in artist charts. Selection supplies its own action bar.
-struct ArtistBrowseDock<Controls: View>: ViewModifier {
-    @Environment(\.choosingMusic) private var choosing
-    let controls: Controls
-    let inset: CGFloat
-
-    func body(content: Content) -> some View {
-        VStack(spacing: 8) {
-            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .modifier(PhoneDock(controls: Group { if !choosing { controls } }, inset: choosing ? 0 : inset))
-        }
-    }
-}
-
 /// Only the active artist chart contributes selectable rows on these routes.
 struct ArtistSelectionScope: ViewModifier {
     let session: DroppedNeedle.LibrarySession

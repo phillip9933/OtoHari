@@ -123,7 +123,7 @@ extension DroppedNeedle.LibrarySession {
         let targets = entry.editionFiles(ids)
         guard !targets.isEmpty, targets.count == ids.count, review.entries.contains(entry),
               plan.overrideNeeded == useAnyway else { throw RequestChanged() }
-        let latest = try await heldReview(task: review.task)
+        let latest = try await refreshHeld(review)
         guard review.matches(latest), latest.entries.contains(entry),
               try await heldIdentity(entry).0 == plan.snapshot,
               try await heldPlanFor(entry, plan.snapshot, plan.release) == plan else { throw RequestChanged() }

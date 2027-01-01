@@ -433,6 +433,70 @@
 			.phone nav [aria-current] {
 				font-weight: 750;
 			}
+			#dock-example .mini {
+				display: none;
+			}
+			#dock-example[data-mode] {
+				padding-top: 10px;
+			}
+			#dock-example[data-mode] .mini {
+				display: flex;
+				align-items: center;
+				background: var(--raised);
+				padding: 2px 8px 2px 16px;
+				min-width: 0;
+				gap: 6px;
+			}
+			#dock-example .mini strong {
+				flex: 1;
+				white-space: nowrap;
+				overflow: hidden;
+				text-overflow: ellipsis;
+			}
+			#dock-example[data-mode] nav {
+				background: var(--raised);
+				padding: 2px 6px;
+			}
+			#dock-example[data-mode] nav button {
+				border-radius: 999px;
+				min-width: 44px;
+				min-height: 50px;
+				padding: 0;
+			}
+			#dock-example[data-mode='docked'] {
+				margin: 0 -16px -16px;
+			}
+			#dock-example[data-mode='docked'] nav { padding-bottom: 16px }
+			#dock-example[data-mode='floating'] nav {
+				padding: 5px;
+				border: 0;
+				border-radius: 30px;
+				margin-top: 6px;
+			}
+			#dock-example[data-mode='floating'] .mini { border-radius: 30px; min-height: 60px }
+			#dock-example[data-mode='compact'] {
+				display: grid;
+				grid-template-columns: 52px minmax(0, 1fr);
+				gap: 6px;
+			}
+			#dock-example[data-mode='compact'] .mini { border-radius: 26px }
+			#dock-example[data-mode='compact'] nav {
+				grid-row: 1;
+				grid-template-columns: 52px;
+				border: 0;
+				border-radius: 50%;
+				padding: 0;
+			}
+			#dock-example[data-mode='compact'] nav button:not([aria-current]),
+			#dock-example[data-mode='compact'] nav button::before,
+			#dock-example[data-mode='compact'] nav button::after { display: none }
+			#dock-example[data-mode='compact'] nav button {
+				background: transparent;
+				color: var(--accent);
+				font-size: 0;
+				gap: 0;
+				height: 52px;
+			}
 			@container (max-width:350px) {
 				.labels .actions [data-key='download'] {
 					display: none;
@@ -755,6 +819,14 @@
 				</p>
 				<div class="fields">
 					<label class="setting">App theme<select id="theme"></select></label>
+					<label class="setting">Navigation
+						<select id="dock-mode">
+							<option value="">Standard</option>
+							<option value="docked">iPhone · Docked</option>
+							<option value="floating">iPhone · Floating</option>
+							<option value="compact">iPhone · Minimized</option>
+						</select>
+					</label>
 					<div class="setting">
 						Selected tab
 						<div role="group" aria-label="Selected tab" class="segment" data-class="marker">
@@ -834,7 +906,10 @@
 					3 tracks · 11 min<button data-key="sort" data-icon="sort">Track number</button>
 				</div>
 				<div id="tracks"></div>
-				<nav aria-label="Example destinations"></nav>
+				<div id="dock-example">
+					<div class="mini"><strong>Northbound</strong><button data-key="mini" aria-label="Play" data-icon="play"></button></div>
+					<nav aria-label="Example destinations"></nav>
+				</div>
 			</div>
 		</main>
 		<div id="controls" aria-labelledby="controls-title" role="region">
@@ -1168,13 +1243,33 @@
 					'Keep the sort menu beside the results it changes. The adjacent count is a fact. Sorting the list leaves the queue alone.'
 				]
 			};
+			const dockMode = $('#dock-mode');
+			const dock = $('#dock-example');
+			dockMode.onchange = () => {
+				const mode = dockMode.value;
+				if (mode) dock.dataset.mode = mode;
+				else delete dock.dataset.mode;
+				const selected = $('nav [aria-current]');
+				if (mode === 'compact') selected.setAttribute('aria-label', 'Show navigation bar');
+				else selected.removeAttribute('aria-label');
+				explain('Navigation', dockMode.selectedOptions[0].text,
+					mode === 'compact'
+						? 'On iPhone, scrolling down a long list can move the current tab beside the player. Tap that tab here to show the whole bar again.'
+						: mode === 'docked'
+							? 'Docked fills the bottom edge and stays in place as the list scrolls.'
+							: 'Keep the last row above the player. On iPhone, Floating can minimize while you scroll.'
+				);
+			};
 			let playing = false;
 			let current = 0;
 			phone.onclick = (event) => {
 				const b = event.target.closest('button');
 				if (!b) return;
 				const { key, song, track, tab } = b.dataset;
-				if (tab) {
+				if (tab && dockMode.value === 'compact') {
+					dockMode.value = 'floating';
+					dockMode.onchange();
+				} else if (tab) {
 					$('nav [aria-current]').removeAttribute('aria-current');
 					b.setAttribute('aria-current', 'page');
 					explain(
@@ -1190,12 +1285,15 @@
 						'Actions for ' + songs[track][0],
 						'Play next or add just this song to a playlist. The action belongs to this row, even when another copy appears on the same album.'
 					);
-				} else if (song !== undefined || key === 'play') {
+				} else if (song !== undefined || key === 'play' || key === 'mini') {
 					if (song !== undefined) current = Number(song);
 					playing = song !== undefined || !playing;
 					$('[data-key="play"]').innerHTML = playing
 						? glyph('pause') + 'Pause'
 						: glyph('play') + 'Play';
+					$('#dock-example strong').textContent = songs[current][0];
+					$('[data-key="mini"]').innerHTML = glyph(playing ? 'pause' : 'play');
+					$('[data-key="mini"]').setAttribute('aria-label', playing ? 'Pause' : 'Play');
 					document.querySelectorAll('.song').forEach((row, i) => {
 						row.classList.toggle('playing', playing && i === current);
 						row.querySelector('span').textContent = playing && i === current ? '▶' : '0' + (i + 1);

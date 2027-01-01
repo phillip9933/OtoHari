@@ -3,6 +3,59 @@ import XCTest
 @testable import OtoHariCore
 
 final class EqualizationTests: XCTestCase {
+    func testSignalIgnoresFlatOrInaudibleGraphicBandsWithoutChangingSavedSettings() throws {
+        func reported(_ options: SoundSettings, rate: Int = 44100) -> SoundSettings {
+            let format = StreamInfo.DecoderFormat("FLAC", rate: rate, channels: 2, depth: 16, kbps: 0)
+            return StreamInfo.signalSettings(options, decoder: format)
+        }
+        var preferences = Equalization()
+        preferences.listener("Flat")
+        let flat = preferences.effective
+        XCTAssertTrue(flat.enabled)
+        XCTAssertFalse(flat.signalPathSummary().active)
+        XCTAssertFalse(reported(flat).enabled)
+        var mono = flat
+        mono.monoDownmix = true
+        XCTAssertTrue(reported(mono).signalPathSummary().active)
+        XCTAssertFalse(reported(mono).hasActiveEqualizer)
+
+        let high = SoundSettings(enabled: true, levels: [0, 0, 0, 0, 0, 0, 0, 0, 0, 1])
+        let both = SoundSettings(enabled: true, levels: [0, 0, 0, 0, 0, 0, 0, 0, -1, 1])
+        XCTAssertFalse(reported(high, rate: 32000).signalPathSummary().active)
+        XCTAssertTrue(reported(both, rate: 32000).hasActiveEqualizer)
+        XCTAssertFalse(reported(SoundSettings(enabled: false, levels: high.levels)).hasActiveEqualizer)
+        XCTAssertFalse(StreamInfo.signalSettings(high, decoder: nil).hasActiveEqualizer)
+        XCTAssertTrue(reported(high).hasActiveEqualizer)
+        XCTAssertEqual(high.levels.last, 1)
+        XCTAssertTrue(high.enabled)
+
+        var mixed = flat
+        mixed.parametric = try ParametricEQ.importAPO("Filter 1: ON PK Fc 16000 Hz Gain 3 dB Q 1")
+        XCTAssertFalse(reported(mixed, rate: 32000).signalPathSummary().active)
+        XCTAssertFalse(reported(mixed).enabled)
+        XCTAssertTrue(reported(mixed).hasActiveEqualizer)
+        var combined = both
+        combined.parametric = mixed.parametric
+        XCTAssertTrue(reported(combined, rate: 32000).hasActiveEqualizer)
+    }
+
+    func testSignalOnlyCountsParametricWhenTheDecoderSupportsIt() throws {
+        var options = SoundSettings()
+        options.parametric = try ParametricEQ.importAPO("Filter 1: ON PK Fc 9000 Hz Gain 3 dB Q 1")
+        func summary(_ rate: Int, channels: Int = 2) -> SignalPathDSPSummary {
+            let format = StreamInfo.DecoderFormat("PCM", rate: rate, channels: channels, depth: 16, kbps: 0)
+            return StreamInfo.signalSettings(options, decoder: format).signalPathSummary()
+        }
+        XCTAssertTrue(summary(44100).active)
+        XCTAssertTrue(summary(44100).activeStages.contains { $0.id == "equalizer" })
+        XCTAssertFalse(summary(16000).active)
+        XCTAssertFalse(summary(44100, channels: 9).active)
+        XCTAssertFalse(StreamInfo.signalSettings(options, decoder: nil).signalPathSummary().active)
+        XCTAssertNotNil(options.parametric)
+        options.parametric = try ParametricEQ.importAPO("Filter 1: ON PK Fc 9000 Hz Gain 0 dB Q 1")
+        XCTAssertFalse(summary(44100).active)
+    }
+
     func testTranslatedDeliveryKeepsCodecAndBitrateIntact() {
         let language = AppLanguage.ja
         XCTAssertEqual(language.signalValue("Playback cache"), "再生キャッシュ")
@@ -144,6 +197,45 @@ final class EqualizationTests: XCTestCase {
         XCTAssertEqual(profile.defaults.levels, rock.levels)
     }
 
+    func testEditDisconnectedOutputsTemplatesAndSharedCurve() throws {
+        let suite = "eq-picker-" + UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let store = EqualizerStore(prefs: prefs)
+        var state = store.load()
+        state.replay(.track)
+        var preset = OutputProfile.create()
+        preset.alias = "Travel"
+        preset.curve = boost
+        store.save(preset, owner: "one", state: &state)
+        XCTAssertEqual(store.profiles(state, owner: "two").count, 1)
+        state.route(headphones, saved: nil)
+        state.assign(headphones, enabled: true)
+        store.storeCurve(state)
+        var edited = store.profiles(state, owner: "one")[1]
+        XCTAssertTrue(edited.saved)
+        state.route(receiver, saved: nil)
+        var active = store.profiles(state, owner: "one")[1]
+        active.curve = rock
+        active.alias = "Stereo"
+        store.save(active, owner: "one", state: &state)
+        edited.curve = boost
+        edited.alias = "Train"
+        store.save(edited, owner: "one", state: &state)
+        var shared = store.profiles(state, owner: "one")[0]
+        shared.curve = boost
+        store.save(shared, owner: "one", state: &state)
+        XCTAssertEqual(state.curve, rock)
+        XCTAssertEqual(state.defaults.gain, .track)
+        let offline = store.profiles(store.load(), owner: "one")
+        XCTAssertEqual(offline.map(\.title), ["Shared default", "Stereo", "Train", "Travel"])
+        XCTAssertEqual(store.saved(headphones), boost)
+        store.save(edited.removed, owner: "one", state: &state)
+        XCTAssertNil(store.saved(headphones))
+        XCTAssertEqual(state.curve, rock)
+        XCTAssertFalse(prefs.dictionaryRepresentation().description.contains(headphones.name))
+    }
+
     func testReopenKeepsOutputAndSeparatesListeners() throws {
         let suite = "eq-tests-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -172,6 +264,28 @@ final class EqualizationTests: XCTestCase {
         reopened.remove(headphones)
         XCTAssertNil(store.saved(headphones))
         XCTAssertEqual(store.load().curve, rock)
+    }
+
+    func testHeadphoneCorrectionClearsOnOutputChangeAndRejectsStaleSelection() throws {
+        let bands = try SoundSettings.bandFrequencies.enumerated().map { i, hz in
+            try ParametricEQ.Band(number: i + 1, enabled: true, hz: Double(hz), gainDB: 1.1, q: 1.41)
+        }
+        let saved = try XCTUnwrap(HeadphoneEQ("Compatible", profile: ParametricEQ(preampDB: -2, bands: bands)))
+        let wired = OutputDevice(key: "a", name: "Wired", format: "", external: false)
+        let other = OutputDevice(key: "b", name: "Speakers", format: "", external: false)
+        let airPlay = OutputDevice(key: "c", name: "Receiver", format: "", external: true)
+        var eq = Equalization()
+        eq.route(wired, saved: nil)
+        XCTAssertTrue(eq.correct(wired, using: saved))
+        XCTAssertEqual(eq.headphone, saved)
+        eq.route(other, saved: nil)
+        XCTAssertFalse(eq.correct(wired, using: saved))
+        XCTAssertNil(eq.headphone)
+        eq.route(airPlay, saved: nil, correction: saved)
+        XCTAssertFalse(eq.correct(airPlay, using: saved))
+        XCTAssertNil(eq.headphone)
+        eq.route(wired, saved: nil, correction: saved)
+        XCTAssertEqual(eq.headphone, saved)
     }
 
     func testCombinedHeadroomAndSingleCurves() {

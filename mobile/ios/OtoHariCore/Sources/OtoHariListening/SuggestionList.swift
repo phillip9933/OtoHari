@@ -15,6 +15,13 @@ struct SuggestionList: View {
     let close: () -> Void
 
     @Environment(\.appLanguage) private var language
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.dynamicTypeSize) private var textSize
+    private var compact: Bool { verticalSize == .compact || textSize.isAccessibilitySize }
+    #else
+    private var compact: Bool { false }
+    #endif
     @State private var revision = 0
     @State private var suggestions: QueueSuggestions?
     @State private var available = [Track]()
@@ -36,6 +43,10 @@ struct SuggestionList: View {
         !session.offlineOnly && !player.preferences.offlineOnly && player.downloads?.online != false
     }
 
+    private var hint: some View {
+        Text(language[.suggestionHint]).font(.subheadline).foregroundStyle(.secondary)
+    }
+
     var body: some View {
         let request = Request(origin: player.queueID, revision: revision,
                               active: player.current != nil && player.allowsSuggestions && !player.queue.isEmpty, online: online)
@@ -43,7 +54,14 @@ struct SuggestionList: View {
             HStack {
                 #if os(iOS)
                 PhoneAlbumButton(label: language[.back], icon: "chevron_left", action: close)
-                Text(language[.similarTracks]).font(.title2.bold()).foregroundStyle(.tint)
+                // A confirmation should stay visible even after adding a song far down the list.
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(language[.similarTracks]).font(.title2.bold()).foregroundStyle(.tint)
+                        .lineLimit(compact ? 1 : nil).accessibilityAddTraits(.isHeader)
+                    if compact && !receipt.isEmpty {
+                        Text(receipt).font(.caption).foregroundStyle(.tint).lineLimit(1)
+                    }
+                }
                 Spacer()
                 if !online || failed { Button(language[.retry]) { revision += 1 } }
                 else if online && suggestions != nil {
@@ -58,10 +76,10 @@ struct SuggestionList: View {
                 }
                 #endif
             }
-            if online && !failed && !available.isEmpty {
-                Text(language[.suggestionHint]).font(.subheadline).foregroundStyle(.secondary)
+            if !compact {
+                if online && !failed && !available.isEmpty { hint }
+                if !receipt.isEmpty { Text(receipt).foregroundStyle(.tint).lineLimit(2) }
             }
-            if !receipt.isEmpty { Text(receipt).foregroundStyle(.tint).lineLimit(2) }
             if !online {
                 Text(language[.suggestionsOffline]).foregroundStyle(.secondary)
             } else if failed {
@@ -76,6 +94,7 @@ struct SuggestionList: View {
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: television ? 30 : 12) {
+                            if compact { hint.frame(maxWidth: .infinity, alignment: .leading) }
                             ForEach(available) { song in
                                 HStack(spacing: television ? 32 : 8) {
                                     choice(song, origin: request.origin)
@@ -89,6 +108,9 @@ struct SuggestionList: View {
                             }
                         }.padding(television ? 28 : 4)
                     }
+                    #if os(iOS)
+                    .accessibilityIdentifier("queue-suggestions-scroll")
+                    #endif
                     .task(id: returnIndex) {
                         guard let index = returnIndex, !available.isEmpty else { return }
                         let id = available[min(index, available.count - 1)].id

@@ -2,6 +2,24 @@ import XCTest
 @testable import OtoHariCore
 
 final class LayoutLibraryTests: XCTestCase {
+    func testShortcutChangesKeepGeometryAndRespectLockedParts() throws {
+        let grid = PlayerGrid.template(.studio, wide: false)
+        let slot = try XCTUnwrap(grid.item(.lyrics))
+        let swap = try XCTUnwrap(grid.changingShortcut(from: .lyrics, to: .queue))
+        XCTAssertEqual(slot.x, swap.item(.queue)?.x)
+        XCTAssertEqual(grid, swap.changingShortcut(from: .queue, to: .lyrics))
+        let changed = try XCTUnwrap(grid.changingShortcut(from: .lyrics, to: .download))
+        XCTAssertNil(changed.item(.lyrics))
+        XCTAssertEqual(slot.w, changed.item(.download)?.w)
+        XCTAssertEqual(grid.playerSkin, changed.playerSkin)
+        XCTAssertNil(grid.changingShortcut(from: .toggle, to: .sleep))
+        XCTAssertNil(grid.changingShortcut(from: .lyrics, to: .more))
+        var locked = grid
+        locked.playerSkin?.locks.insert(.shortcuts)
+        XCTAssertNil(locked.changingShortcut(from: .lyrics, to: .favorite))
+        XCTAssertEqual(try PlayerGrid.decode(changed.encode()), changed)
+    }
+
     func testHeadingsSurviveEditingAndCodeSharing() throws {
         let title = String(repeating: "🎵", count: 32)
         let raw = """
@@ -108,8 +126,11 @@ final class LayoutLibraryTests: XCTestCase {
     func testEveryTargetCanBrowseAndSaveAllPresetTypesOffline() throws {
         for target in LayoutTarget.allCases {
             let presets = LayoutChoice.builtIns(target)
-            XCTAssertEqual(Set(presets.map(\.id)).count, 16)
-            XCTAssertEqual(LayoutCategory.allCases.map { k in presets.filter { $0.category == k }.count }, [5, 4, 4, 3])
+            XCTAssertEqual(Set(presets.map(\.id)).count, 10)
+            XCTAssertEqual(LayoutCategory.allCases.map { k in presets.filter { $0.category == k }.count }, [2, 2, 3, 3])
+            XCTAssertEqual(presets.compactMap(\.featured), [.studio, .tape])
+            XCTAssertTrue(presets.contains { $0.name == "Portable CD player" })
+            XCTAssertFalse(presets.contains { $0.name == "Discman" })
             var shelf = try XCTUnwrap(LayoutShelf(nil))
             for item in presets {
                 let saved = try XCTUnwrap(LayoutChoice.saved(item.name, target: target, grid: item.grid))
@@ -118,8 +139,21 @@ final class LayoutLibraryTests: XCTestCase {
                 XCTAssertEqual(shelf.copies.first { $0.id == saved.id }?.grid, item.grid)
                 XCTAssertNil(shelf.adding(saved))
             }
-            XCTAssertEqual(shelf.copies.count, 16)
+            XCTAssertEqual(shelf.copies.count, presets.count)
         }
+    }
+
+    func testOnlyIdenticalPresetsAreDeduplicated() throws {
+        let target = LayoutTarget.phonePortrait
+        let grid = PlayerGrid.template(.studio, wide: false)
+        let copy = try XCTUnwrap(LayoutChoice.saved("My studio", target: target, grid: grid))
+        let library = LayoutChoice.local(target, grids: [target: grid], copies: [copy])
+        XCTAssertFalse(library.contains { $0.id == "active" })
+        XCTAssertTrue(library.contains { $0.id == copy.id })
+        let retired = PlayerGrid.template(.sleeve, wide: false)
+        let preserved = LayoutChoice.local(target, grids: [target: retired], copies: [])
+        XCTAssertEqual(preserved.first?.id, "active")
+        XCTAssertEqual(preserved.first?.grid, retired)
     }
 
     func testScaledPreviewAndUndoLeaveTheActiveLayoutAlone() throws {

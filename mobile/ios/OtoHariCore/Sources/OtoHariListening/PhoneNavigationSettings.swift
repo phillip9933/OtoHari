@@ -1,5 +1,6 @@
 #if os(iOS)
 import SwiftUI
+import UIKit
 import OtoHariCore
 import OtoHariPlayback
 
@@ -59,7 +60,7 @@ struct PhoneNavigationSettings: View {
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(selected ? colors.onAction : colors.text)
-                .phoneSurface(colors.action, in: RoundedRectangle(cornerRadius: 9), role: .action, visible: selected)
+                .phoneSurface(colors.action, in: Capsule(style: .continuous), role: .action, visible: selected)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -87,7 +88,7 @@ struct PhoneNavigationSettings: View {
                 change { $0.pinTab(item.id, enabled: enabled) }
             })) {
                 HStack(spacing: 8) {
-                    AppGlyph(name: item.icon).frame(width: 18, height: 18)
+                    PhoneChromeIcon(name: item.icon, side: 19)
                     Text(language[item.label]).fixedSize(horizontal: false, vertical: true)
                 }
             }.toggleStyle(.switch).tint(colors.action).frame(minHeight: 46)
@@ -109,10 +110,31 @@ struct PhoneNavigationSettings: View {
             start
             Text(language[.navigationBar]).font(.headline).foregroundStyle(colors.accent)
                 .accessibilityAddTraits(.isHeader).padding(.top, 12)
-            HStack(spacing: 3) {
-                position(false)
-                position(true)
-            }.padding(4).phoneSurface(colors.surface, in: shape)
+            if typeSize.isAccessibilitySize {
+                VStack(spacing: 4) {
+                    position(false)
+                    position(true)
+                }
+            } else {
+                Picker(language[.navigationBar], selection: Binding(
+                    get: { appearance.floating },
+                    set: { value in change { $0.floating = value } }
+                )) {
+                    Text(language[.docked]).tag(false)
+                    Text(language[.floating]).tag(true)
+                }
+                .pickerStyle(.segmented)
+                .frame(minHeight: 44)
+            }
+            #if compiler(>=6.0)
+            if #available(iOS 18.0, *), appearance.floating, UIDevice.current.userInterfaceIdiom == .phone {
+                Toggle(language[.minimizeOnScroll], isOn: Binding(
+                    get: { appearance.minimizeOnScroll },
+                    set: { value in change { $0.minimizeOnScroll = value } }
+                )).tint(colors.action).frame(minHeight: 44)
+                    .accessibilityIdentifier("phone-minimize-dock")
+            }
+            #endif
             Text(language[.navigationHint]).foregroundStyle(colors.muted)
             VStack(spacing: 0) {
                 ForEach(ordered) { item in
@@ -121,7 +143,7 @@ struct PhoneNavigationSettings: View {
                 }
             }.phoneSurface(colors.surface, in: shape)
             Button {
-                change { $0.resetNavigation() }
+                change { $0.resetNavigation(floating: true) }
                 prefs.setStartScreen(.automatic)
             } label: {
                 Text(language[.restoreNavigation]).font(.body.weight(.semibold))

@@ -4,6 +4,7 @@ import OtoHariCore
 import OtoHariHome
 
 struct SearchHints: View {
+    @Environment(\.appLanguage) private var language
     let session: DroppedNeedle.LibrarySession
     @ObservedObject var model: HomeModel
     let source: BrowseSource
@@ -26,22 +27,23 @@ struct SearchHints: View {
     var body: some View {
         let recent = model.searches.matching(input, destination: source.destination, scope: source.artistScope)
         let matches = suggestions.filter { hit in !recent.contains { $0.id == hit.id } }
-        ScrollView {
+        BrowseScrollView {
             LazyVStack(alignment: .leading, spacing: television ? 24 : 12) {
                 if !recent.isEmpty {
                     HStack {
-                        Text("Recent searches").font(.headline).foregroundStyle(.tint)
+                        Text(language[.savedRecentSearches]).font(.headline).foregroundStyle(.tint)
                         Spacer()
-                        Button("Clear history", action: clear).font(.caption)
+                        Button(language[.savedClearHistory], action: clear)
+                            .font(.subheadline).frame(minHeight: 44)
                     }
                     ForEach(recent) { row($0) }
                 }
                 if !matches.isEmpty {
-                    Text("In your library").font(.headline).foregroundStyle(.tint)
+                    Text(language[.exploreLibrary]).font(.headline).foregroundStyle(.tint)
                     ForEach(matches) { row($0) }
                 }
                 if recent.isEmpty && matches.isEmpty {
-                    Text("Press Search to see results.").foregroundStyle(.secondary)
+                    Text(language[.searchSubmitHint]).foregroundStyle(.secondary)
                 }
             }.padding(television ? 30 : 8)
         }

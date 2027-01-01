@@ -117,7 +117,7 @@ struct LibrarySectionLabel: View {
         #else
         HStack(spacing: 10) {
             AppGlyph(name: block.directoryGlyph).frame(width: 21, height: 21).foregroundStyle(colors.accent)
-            Text(title).font(.headline).foregroundStyle(colors.text)
+            Text(title).font(.headline).foregroundStyle(colors.text).needleHeading(title)
             Spacer()
             AppGlyph(name: "chevron_right").frame(width: 20, height: 20).foregroundStyle(colors.muted)
         }.frame(minHeight: 48).contentShape(Rectangle())
@@ -136,10 +136,10 @@ struct PageAction: View {
         Button(label, action: action)
         #else
         Button(action: action) {
-            AppGlyph(name: icon).frame(width: 22, height: 22)
+            PhoneChromeIcon(name: icon, side: 20)
                 .foregroundStyle(colors.text)
                 .frame(width: 44, height: 44)
-                .phoneSurface(colors.phoneRaised, in: Circle(), role: .control)
+                .phoneSurface(colors.raised, in: Circle(), role: .toolbar)
                 .frame(width: 48, height: 48).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityLabel(Text(label))
         #endif
@@ -168,6 +168,27 @@ struct LibraryShortcut: View {
     }
 }
 
+/// Keep the last row above the dock when scrolling stops, while allowing
+/// content to pass behind the player. The enclosing page protects fixed tools.
+struct BrowseScrollView<Rows: View>: View {
+    @ViewBuilder let rows: Rows
+    #if os(iOS)
+    @Environment(\.scrollingDockInset) private var inset
+    #endif
+
+    var body: some View {
+        #if os(iOS)
+        ScrollView {
+            rows.padding(.bottom, inset)
+        }
+        .modifier(PhoneBrowseScroll())
+        .padding(.bottom, -inset)
+        #else
+        ScrollView { rows }
+        #endif
+    }
+}
+
 #if os(iOS)
 struct PhonePageTitle: View {
     @Environment(\.listeningColors) private var colors
@@ -183,6 +204,7 @@ struct PhonePageTitle: View {
             .foregroundStyle(colors.heading)
             .lineLimit(2)
             .minimumScaleFactor(0.85)
+            .needleHeading(title)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -215,41 +237,132 @@ struct PhoneHeader: View {
     }
 }
 
+private struct PhoneDockBindingKey: EnvironmentKey {
+    static let defaultValue: Binding<Bool>? = nil
+}
+
+extension EnvironmentValues {
+    var minimizedDock: Binding<Bool>? {
+        get { self[PhoneDockBindingKey.self] }
+        set { self[PhoneDockBindingKey.self] = newValue }
+    }
+}
+
+/// Observe the scrolling view itself, leaving horizontal shelves and the system
+/// back gesture alone. Never replace the ScrollView when the dock changes size.
+private struct PhoneBrowseScroll: ViewModifier {
+    @Environment(\.minimizedDock) private var dock
+    @State private var scroll = PhoneDockScroll()
+
+    #if compiler(>=6.0)
+    @available(iOS 18.0, *)
+    private struct Position: Equatable {
+        let offset: CGFloat
+        let extent: CGFloat
+
+        init(_ geometry: ScrollGeometry) {
+            offset = (geometry.contentOffset.y + geometry.contentInsets.top).rounded()
+            extent = geometry.contentSize.height + geometry.contentInsets.top
+                + geometry.contentInsets.bottom - geometry.containerSize.height
+        }
+    }
+    #endif
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.0)
+        if #available(iOS 18.0, *) {
+            content
+                .onScrollPhaseChange { _, phase, context in
+                    if phase == .interacting, dock != nil {
+                        let position = Position(context.geometry)
+                        scroll.begin(at: position.offset, extent: position.extent)
+                    } else if phase != .decelerating {
+                        scroll.end()
+                    }
+                }
+                .onScrollGeometryChange(for: Position.self) { Position($0) } action: { _, position in
+                    guard let dock else { return }
+                    if let target = scroll.update(offset: position.offset, extent: position.extent,
+                                                  minimized: dock.wrappedValue) {
+                        dock.wrappedValue = target
+                    }
+                }
+                .onChange(of: dock?.wrappedValue) { _ in scroll.end() }
+                .onDisappear { scroll.end() }
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+}
+
+private struct ScrollingDockInsetKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+private struct PhoneDockSafeBottomKey: EnvironmentKey {
+    static let defaultValue: CGFloat = 0
+}
+
+extension EnvironmentValues {
+    var phoneDockSafeBottom: CGFloat {
+        get { self[PhoneDockSafeBottomKey.self] }
+        set { self[PhoneDockSafeBottomKey.self] = newValue }
+    }
+
+    var scrollingDockInset: CGFloat {
+        get { self[ScrollingDockInsetKey.self] }
+        set { self[ScrollingDockInsetKey.self] = newValue }
+    }
+}
+
+/// Apply inside every navigation destination, including nested pushes. A
+/// safe-area inset outside the stack can be lost when a new page is pushed.
+struct PhoneDockPage: ViewModifier {
+    @Environment(\.scrollingDockInset) private var inset
+
+    func body(content: Content) -> some View {
+        content.padding(.bottom, inset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
 struct PhoneDock<Controls: View>: ViewModifier {
     @Environment(\.phoneAppearance) private var appearance
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scene
+    @Environment(\.verticalSizeClass) private var heightClass
     let controls: Controls
+    let tab: Destination?
+    let path: [LibraryNavRoute]
+    let canMinimize: Bool
     var inset: CGFloat = 0
+    @State private var minimized = false
     @State private var dockHeight: CGFloat = 0
     @State private var keyboardOpen = false
 
-    private var translucentOverlay: Bool {
-        appearance.floating || (!reduceTransparency && appearance.surface != .solid)
-    }
-
-    private var reserve: CGFloat {
-        guard !keyboardOpen, dockHeight > 0 else { return 0 }
-        let gap: CGFloat = appearance.floating ? 8 : 4
-        return max(0, dockHeight - inset + gap)
-    }
-
     func body(content: Content) -> some View {
+        let enabled = canMinimize && appearance.floating && appearance.minimizeOnScroll
+            && !keyboardOpen && !textSize.isAccessibilitySize && !voiceOver && !reduceMotion
+            && scene == .active && UIDevice.current.userInterfaceIdiom == .phone
+        let spacing = PhoneDockSpacing(appearance: appearance, height: dockHeight, inset: inset,
+                                       keyboardOpen: keyboardOpen, reduceTransparency: reduceTransparency)
         ZStack(alignment: .bottom) {
-            if translucentOverlay {
-                // Scroll views pass behind the dock via safeAreaInset while keeping the last row reachable.
+            if spacing.overlay {
                 content
+                    .environment(\.scrollingDockInset, spacing.pageReserve)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.bottom, !keyboardOpen && dockHeight > 0 ? -inset : 0)
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        if reserve > 0 {
-                            Color.clear.frame(height: reserve)
-                        }
-                    }
+                    .padding(.bottom, -spacing.extensionBelowPage)
             } else {
                 content
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .clipped()
-                    .padding(.bottom, reserve)
+                    .padding(.bottom, spacing.outerReserve)
             }
             VStack(spacing: 0) {
                 Spacer(minLength: 0)
@@ -257,15 +370,28 @@ struct PhoneDock<Controls: View>: ViewModifier {
                     controls
                 }
                 .background(GeometryReader { proxy in
+                    // Keep the expanded clearance while scrolling. Shrinking the
+                    // bottom padding also shortens the list, so reopening the bar
+                    // at the end would cover the last row until another drag.
                     Color.clear
                         .onAppear { dockHeight = proxy.size.height }
-                        .onChange(of: proxy.size.height) { dockHeight = $0 }
+                        .onChange(of: proxy.size.height) { height in
+                            if !enabled || !minimized || height == 0 || height > dockHeight {
+                                dockHeight = height
+                            }
+                        }
                 })
             }
             .ignoresSafeArea(.keyboard, edges: .bottom)
             .padding(.horizontal, appearance.floating ? 0 : -inset)
             .padding(.bottom, -inset)
         }
+        .environment(\.minimizedDock, enabled ? $minimized : nil)
+        .onChange(of: tab) { _ in minimized = false }
+        .onChange(of: heightClass) { _ in minimized = false }
+        .onChange(of: path) { _ in minimized = false }
+        .onChange(of: appearance.tabs) { _ in minimized = false }
+        .onChange(of: enabled) { _ in minimized = false }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardOpen = true
         }
@@ -281,10 +407,11 @@ struct PhoneNavigation: View {
     @Environment(\.phoneAppearance) private var appearance
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.phoneDockSafeBottom) private var safeBottom
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiate
     let tab: Destination?
     let offline: Bool
     let downloads: Bool
-    let corners: CGFloat
     let requests: () -> Void
     let settings: () -> Void
     let go: (Destination) -> Void
@@ -339,31 +466,38 @@ struct PhoneNavigation: View {
         }
     }
 
-    private func activeID(_ visible: [Item]) -> String? {
-        Self.activeID(for: tab, visible: visible)
+    static func activeItem(tab: Destination?, appearance: InterfaceAppearance,
+                           offline: Bool, downloads: Bool) -> Item? {
+        let visible = appearance.visibleTabs(offlineOnly: offline, downloads: downloads).compactMap(item)
+        let selected = activeID(for: tab, visible: visible)
+        return visible.first { $0.id == selected }
     }
 
     var body: some View {
         let tabs = appearance.visibleTabs(offlineOnly: offline, downloads: downloads).compactMap(Self.item)
         if !tabs.isEmpty {
-            let active = activeID(tabs)
+            let active = Self.activeID(for: tab, visible: tabs)
             let floating = appearance.floating
+            let bar = PhoneTabBarMetrics(floating: floating, safeBottom: safeBottom,
+                                         portraitPhone: UIDevice.current.userInterfaceIdiom == .phone)
             // Preserve the content viewport at accessibility sizes. Only wrap
             // when even a row of 44-point icon buttons would be too narrow.
             ViewThatFits(in: .horizontal) {
                 if !textSize.isAccessibilitySize {
-                    line(tabs[...], active: active, captions: true)
+                    line(tabs[...], active: active, captions: true, bar: bar)
                 }
-                line(tabs[...], active: active, captions: false)
+                line(tabs[...], active: active, captions: false, bar: bar)
                 let split = (tabs.count + 1) / 2
                 VStack(spacing: 2) {
-                    line(tabs.prefix(split), active: active, captions: false)
-                    if split < tabs.count { line(tabs.dropFirst(split), active: active, captions: false) }
+                    line(tabs.prefix(split), active: active, captions: false, bar: bar)
+                    if split < tabs.count { line(tabs.dropFirst(split), active: active, captions: false, bar: bar) }
                 }
-            }.padding(.top, floating ? 6 : 3)
-            .padding(.horizontal, floating ? 6 : 4)
-            .padding(.bottom, floating ? 6 : 1)
-            .phoneSurface(colors.raised, in: RoundedRectangle(cornerRadius: floating ? corners + 10 : 0),
+            }
+            .padding(.vertical, bar.verticalPadding)
+            .padding(.horizontal, bar.horizontalPadding)
+            .containerShape(Capsule(style: .continuous))
+            .phoneSurface(colors.raised,
+                          in: RoundedRectangle(cornerRadius: floating ? bar.floatingRadius : 0, style: .continuous),
                           role: .dock, extendBelow: !floating)
             .overlay(alignment: .top) {
                 if !floating {
@@ -377,11 +511,14 @@ struct PhoneNavigation: View {
             .alert(language[.offline], isPresented: $offlineNotice) {
                 Button(language[.close], role: .cancel) {}
             } message: { Text(language[.onlineRequired]) }
-            .shadow(color: floating ? .black.opacity(0.16) : .clear, radius: 6, y: 3)
+            .modifier(PhoneDockShadow(floating: floating))
+            // Adjust layout, not just the drawing offset. PhoneDock measures the
+            // resulting stack, including the mini-player, for every scrolling page.
+            .padding(.bottom, -bar.lowerEdge)
         }
     }
 
-    private func line(_ tabs: ArraySlice<Item>, active: String?, captions: Bool) -> some View {
+    private func line(_ tabs: ArraySlice<Item>, active: String?, captions: Bool, bar: PhoneTabBarMetrics) -> some View {
         let floating = appearance.floating
         let iconSide: CGFloat = captions ? (floating ? 21 : 19) : (floating ? 26 : 24)
         return HStack(spacing: 2) {
@@ -394,25 +531,33 @@ struct PhoneNavigation: View {
                     else { requests() }
                 } label: {
                     VStack(spacing: floating ? 3 : 2) {
-                        AppGlyph(name: item.icon).frame(width: iconSide, height: iconSide)
+                        PhoneChromeIcon(name: item.icon, side: iconSide)
+                            .symbolVariant(selected ? .fill : .none)
                         if captions {
                             Text(language[item.label]).font(.caption2.weight(selected ? .bold : .semibold))
-                                .lineLimit(2).minimumScaleFactor(0.82)
+                                .lineLimit(2).minimumScaleFactor(0.82).multilineTextAlignment(.center)
                         }
-                    }.padding(.top, floating ? 4 : 3).padding(.bottom, floating ? 8 : 4)
-                        .frame(minWidth: 44, maxWidth: .infinity, minHeight: floating ? 50 : 44)
+                    }
+                        .padding(.horizontal, 4)
+                        .padding(.top, 4)
+                        .padding(.bottom, bar.labelInset(differentiate: differentiate))
+                        .frame(minWidth: 44, maxWidth: .infinity, minHeight: bar.minimumButtonHeight)
                         .foregroundStyle(selected ? colors.onAction : (appearance.surface == .solid ? colors.muted : colors.text))
-                        .background(selected ? colors.action : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: floating ? corners + 5 : min(corners * 0.65, 8)))
-                        .overlay(alignment: .bottom) {
+                        .background {
                             if selected {
+                                PhoneTabHighlight(color: colors.action, floating: floating)
+                            }
+                        }
+                        .overlay(alignment: .bottom) {
+                            if selected && differentiate {
                                 Capsule().fill(colors.onAction).frame(width: 15, height: 2)
-                                    .padding(.bottom, floating ? 3 : 2).accessibilityHidden(true)
+                                    .padding(.bottom, bar.markerInset).accessibilityHidden(true)
                             }
                         }
                         .contentShape(Rectangle())
                 }
                 .accessibilityLabel(Text(language[item.label]))
+                .accessibilityIdentifier("phone-tab-" + item.id)
                 .accessibilityShowsLargeContentViewer { Text(language[item.label]) }
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }

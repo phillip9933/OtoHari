@@ -37,6 +37,7 @@ struct PlayerFeedback: View {
 }
 
 private struct MarkKeys: View {
+    @Environment(\.classicWalnut) private var classicWalnut
     @Environment(\.listeningColors) private var colors
     let config: PlayerFeedback
     let store: SavedMusic?
@@ -66,10 +67,15 @@ private struct MarkKeys: View {
         return PlaybackMark(id: config.track.id, field: config.field, value: ready ? value : nil, state: edit?.state)
     }
 
+    private var vectorMarks: Bool {
+        guard let tile = config.tile else { return false }
+        return tile.keyArt != nil || tile.classicPush(classicWalnut, style: config.style)
+    }
+
     var body: some View {
         let mark = self.mark
         GeometryReader { bounds in
-            let count = config.field == .rating && bounds.size.width >= (television ? 300 : 220) ? 5 : 1
+            let count = config.field == .rating && bounds.size.width >= (television ? 300 : vectorMarks ? 160 : 220) ? 5 : 1
             HStack(spacing: 0) {
                 ForEach(0..<count, id: \.self) { index in
                     key(mark, star: count == 1 ? nil : index + 1)
@@ -90,7 +96,11 @@ private struct MarkKeys: View {
 
     private func markIcon(selected: Bool, symbol: String, compact: Bool, rating: Int?) -> some View {
         HStack(spacing: 2) {
-            if !television && config.style == nil && config.tile?.appearance.iconMode != "fill" {
+            if !television && vectorMarks {
+                let size = CGFloat(config.tile?.iconSize ?? 20)
+                AppGlyph(name: selected ? symbol + "_filled" : symbol)
+                    .frame(maxWidth: size, maxHeight: size)
+            } else if !television && config.style == nil && config.tile?.appearance.iconMode != "fill" {
                 AppGlyph(name: selected ? symbol + "_filled" : symbol)
                     .frame(width: CGFloat(config.tile?.iconSize ?? 20), height: CGFloat(config.tile?.iconSize ?? 20))
                     .foregroundStyle(selected || config.field == .rating ? colors.accent : colors.text)

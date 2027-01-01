@@ -11,6 +11,7 @@ struct AlbumDetails {
     var notes: AlbumNotes?
     var flames = [String: Flame]()
     var listens = [String: Int]()
+    var loadingListens = false
     var ratings = [String: Int]()
     var ratingError = false
 
@@ -64,11 +65,14 @@ struct AlbumLoader: View {
                 } catch DNError.signedOut { if !Task.isCancelled { expired() } }
                 catch { /* Missing notes don't prevent playback. */ }
             }
-            .task(id: complete ? tracks.map(\.id) : []) {
-                guard pin.kind == .album else { return }
+            .task(id: complete && !session.offlineOnly ? tracks : nil) {
+                guard pin.kind == .album, !Task.isCancelled else { return }
                 state.flames = [:]
                 state.listens = [:]
-                guard complete, !session.offlineOnly else { return }
+                state.loadingListens = false
+                guard complete, !session.offlineOnly, !tracks.isEmpty else { return }
+                state.loadingListens = !television
+                defer { if !Task.isCancelled { state.loadingListens = false } }
                 do {
                     let popularity = try await session.albumPopularity(tracks, includeListens: !television)
                     try Task.checkCancellation()
@@ -102,6 +106,15 @@ struct FlameIcon: View {
 }
 
 #if os(iOS)
+struct CollectionActionHeading: View {
+    let title: String
+    @Environment(\.listeningColors) private var colors
+    var body: some View {
+        Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(colors.accent)
+            .accessibilityAddTraits(.isHeader).padding(.vertical, 8)
+    }
+}
+
 // A centered, capped cover is not the navigation boundary on iPad.
 // Keep one set of controls in the scroll inset on wide windows and on the
 // artwork on compact phones. Size class follows split-screen resizing.
@@ -184,7 +197,36 @@ struct TurningAlbum: View {
     }
 }
 
+struct NeedleAlbumHeader: View {
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.appLanguage) private var language
+    let session: DroppedNeedle.LibrarySession
+    let pin: Pin
+    var turnCover: AlbumTurn<UIImage>.Cover? = nil
+    var memoryOnly = false
+    let back: () -> Void
+
+    var body: some View {
+        VStack(spacing: 6) {
+            PhoneAlbumBar(pinned: false, back: back) { EmptyView() }
+                .padding(.horizontal, -16)
+            NeedleSleeve { side in
+                AlbumThumbnail(session: session, id: pin.key, side: side,
+                               turnCover: turnCover, group: pin.artworkGroup,
+                               memoryOnly: memoryOnly, sleeve: true)
+            }
+            Text(pin.label(language).uppercased())
+                .font(.system(.caption, design: .monospaced, weight: .semibold))
+                .tracking(0.7).foregroundStyle(colors.muted)
+            Text(pin.title).font(.title2.bold()).needleHeading(pin.title)
+                .foregroundStyle(colors.heading).lineLimit(2).accessibilityAddTraits(.isHeader)
+        }
+        .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+    }
+}
+
 struct PhoneAlbumHeader<Shuffle: View>: View {
+    @Environment(\.needleStyle) private var needleStyle
     enum Action {
         case back, queue, editions, transfers(String), open(Pin), song(Track)
         case play([Track], Int, Bool), select([Track]), playlist([Track]), downloads(DownloadPolicy)
@@ -202,6 +244,7 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
     let paged: Bool
     let serverPlays: [String: Int]
     var membership: AlbumMembership? = nil
+    var serverView = false
     var missingTracksExpired: (() -> Void)? = nil
     let shuffle: ([Track], Bool) -> Shuffle
     let action: (Action) -> Void
@@ -211,6 +254,10 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
     @State private var saved = Set<String>()
     @State private var ready = false
 
+    private var partial: Bool {
+        !serverView && (state.profile?.mineTrackCount != nil ||
+            (tracks.contains { $0.membership == .yours } && tracks.contains { $0.membership != .yours }))
+    }
     private var naturalOrder: Bool { order == .number && !offlineOnly }
     private var artist: String {
         if let artist = state.profile?.artist { return artist.title }
@@ -224,7 +271,7 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
         let year = state.profile?.stats.components(separatedBy: " · ").first.flatMap { Int($0) }
             ?? tracks.lazy.compactMap(\.year).first
         let quality = albumQuality(tracks, language: language, paged: paged, total: state.profile?.trackCount) ?? ""
-        return [year.map { String($0) } ?? "", quality].filter { !$0.isEmpty }.joined(separator: " · ")
+        return [year.map { String($0) } ?? "", quality, state.profile?.ownershipLabel ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     private var cover: some View {
@@ -259,9 +306,10 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
             .padding(.horizontal, -18)
     }
 
-    @ViewBuilder private func controls(_ songs: [Track]) -> some View {
+    @ViewBuilder private func controls(_ rows: [Track]) -> some View {
+        let songs = rows.albumPlayback(partial: partial, serverView: serverView)
         if !songs.isEmpty {
-            shuffle(songs, naturalOrder)
+            shuffle(songs, naturalOrder && !partial)
             Button { action(.play(songs, 0, naturalOrder)) } label: {
                 HStack(spacing: 6) {
                     AppGlyph(name: "play").frame(width: 20, height: 20)
@@ -284,33 +332,47 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
         PhoneAlbumButton(label: "Album actions", icon: "ellipsis_vertical") { action(.cancelShuffle); menu = true }
     }
 
-    private var tools: some View {
-        HStack(spacing: 8) {
-            Menu {
-                Picker("Sort tracks", selection: $order) {
-                    ForEach(AlbumTrackOrder.allCases, id: \.self) { choice in
-                        Text(choice.rawValue).tag(choice)
-                            .disabled(choice.byListens && state.listens.isEmpty)
-                    }
+    private var sortMenu: some View {
+        let status = AlbumListenStatus.resolve(offline: session.offlineOnly, paged: paged,
+                                               loading: state.loadingListens, tracks: tracks, listens: state.listens)
+        return Menu {
+            Picker(language[.albumSort], selection: $order) {
+                ForEach(AlbumTrackOrder.allCases, id: \.self) { choice in
+                    Text(language[choice.title]).tag(choice)
+                        .disabled(choice.byListens && !status.canSort)
                 }
-                Text(state.listens.isEmpty ? "ListenBrainz counts unavailable" : "Listen counts from ListenBrainz")
-            } label: {
-                HStack(spacing: 6) {
-                    Text(order.rawValue)
-                    Image(systemName: "chevron.down").font(.caption)
-                }.foregroundStyle(colors.text).frame(minHeight: 44).contentShape(Rectangle())
-            }.accessibilityLabel("Sort tracks").accessibilityValue(Text(order.rawValue))
-            Spacer(minLength: 0)
-            if ready {
-                Button { offlineOnly.toggle() } label: {
-                    HStack(spacing: 6) {
-                        AppGlyph(name: offlineOnly ? "check" : "download").frame(width: 17, height: 17)
-                        Text("Offline only")
-                    }.frame(minHeight: 44).contentShape(Rectangle())
-                }
-                .foregroundStyle(offlineOnly ? colors.accent : colors.muted)
-                .accessibilityAddTraits(offlineOnly ? .isSelected : [])
             }
+            Text(language[status.label])
+        } label: {
+            HStack(spacing: 6) {
+                Text(language[order.title])
+                Image(systemName: "chevron.down").font(.caption)
+            }.foregroundStyle(colors.text).frame(minHeight: 44).contentShape(Rectangle())
+        }.accessibilityLabel(Text(language[.albumSort])).accessibilityValue(Text(language[order.title]))
+    }
+
+    @ViewBuilder private var savedFilter: some View {
+        if ready {
+            Button { offlineOnly.toggle() } label: {
+                HStack(spacing: 6) {
+                    AppGlyph(name: offlineOnly ? "check" : "download").frame(width: 17, height: 17)
+                    Text(language[.albumSavedOnly])
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .foregroundStyle(offlineOnly ? colors.accent : colors.muted)
+            .accessibilityAddTraits(offlineOnly ? .isSelected : [])
+        }
+    }
+
+    private var tools: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                sortMenu.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                savedFilter.fixedSize(horizontal: true, vertical: false)
+            }
+            VStack(alignment: .leading, spacing: 0) { sortMenu; savedFilter }
+                .frame(maxWidth: .infinity, alignment: .leading)
         }.font(.subheadline).buttonStyle(.plain)
     }
 
@@ -337,24 +399,16 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
         }
     }
 
-    private func actions(_ songs: [Track]) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func actions(_ rows: [Track]) -> some View {
+        let songs = rows.albumPlayback(partial: partial, serverView: serverView)
+        return VStack(alignment: .leading, spacing: 8) {
             Text("Album actions").font(.headline).accessibilityAddTraits(.isHeader)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if let stats = state.profile?.stats, !stats.isEmpty {
                         Text(stats).font(.subheadline).foregroundStyle(colors.muted)
                     }
-                    pinAction(pin)
-                    if !session.offlineOnly, let radio = state.profile?.radio ?? pin.libraryRadio {
-                        row("Play album radio", icon: "radio") { finish(.open(radio)) }
-                        pinAction(radio)
-                    }
-                    if !session.offlineOnly { row("Copies & editions", icon: "disc_3") { finish(.editions) } }
-                    WebDetail(url: session.webPage(pin), label: "Open album in web app") { menu = false }
-                    if !session.offlineOnly, let group = state.profile?.group {
-                        row("DN downloads", icon: "download") { finish(.transfers(group)) }
-                    }
+                    CollectionActionHeading(title: language[.signalPlayback])
                     if !songs.isEmpty {
                         row("Select tracks", icon: "list_checks") { finish(.select(songs)) }
                         row("Play next", icon: "skip_forward") { enqueue(songs, .next) }
@@ -362,13 +416,27 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
                         row("Add to queue", icon: "list_end") { enqueue(songs, .end) }
                         if !session.offlineOnly { row("Add to playlist", icon: "list_music") { finish(.playlist(songs)) } }
                     }
+                    if !session.offlineOnly, let radio = state.profile?.radio ?? pin.libraryRadio {
+                        row("Play album radio", icon: "radio") { finish(.open(radio)) }
+                    }
+                    row("Play queue", icon: "list_music") { finish(.queue) }
+                    Divider()
+                    CollectionActionHeading(title: language[.signalLibraryActions])
+                    pinAction(pin)
+                    if !session.offlineOnly, let radio = state.profile?.radio ?? pin.libraryRadio {
+                        pinAction(radio)
+                    }
+                    if !session.offlineOnly { row("Copies & editions", icon: "disc_3") { finish(.editions) } }
+                    WebDetail(url: session.webPage(pin), label: "Open album in web app") { menu = false }
+                    if !session.offlineOnly, let group = state.profile?.group {
+                        row("DN downloads", icon: "download") { finish(.transfers(group)) }
+                    }
                     if let store = player.downloads, !tracks.isEmpty {
                         DownloadControl(store: store, tracks: tracks, browseAction: true)
                         if let collection = DownloadCollection(pin) {
                             CollectionAction(store: store, source: collection, browseAction: true) { finish(.downloads($0)) }
                         }
                     }
-                    row("Play queue", icon: "list_music") { finish(.queue) }
                     if let membership, membership.inMenu { membership }
                 }
             }
@@ -390,12 +458,23 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
         let track = songs[index]
         let disc = (track.discNumber ?? 1) > 1 ? "\(track.discNumber ?? 1)." : ""
         return HStack(spacing: 0) {
-            Button { action(.play(songs, index, naturalOrder)) } label: {
+            Button {
+                let playable = songs.albumPlayback(partial: partial, serverView: serverView)
+                if let target = playable.firstIndex(where: { $0.id == track.id }) {
+                    action(.play(playable, target, naturalOrder))
+                } else {
+                    action(.play([track], 0, false))
+                }
+            } label: {
                 HStack(alignment: .top, spacing: 7) {
                     if !state.flames.isEmpty { FlameIcon(tier: state.flames[track.id]) }
                     Text(disc + String(track.trackNumber ?? original + 1))
-                        .font(.subheadline.monospacedDigit()).frame(minWidth: 20)
+                        .font(needleStyle ? .system(.subheadline, design: .monospaced) : .subheadline.monospacedDigit())
+                        .frame(minWidth: 20)
                     VStack(alignment: .leading, spacing: 4) {
+                        if let place = track.membership, place != .yours {
+                            Text(place.label).font(.caption).foregroundStyle(colors.muted)
+                        }
                         Text(track.title).font(.body.weight(.medium))
                             .foregroundStyle(active ? colors.accent : colors.text).lineLimit(2)
                         HStack(spacing: 6) {
@@ -407,11 +486,15 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
                                     .accessibilityLabel("\(count) stars")
                             }
                             if order.byListens, let listens = state.listens[track.id] {
-                                Text(listens == 1 ? "1 listen" : "\(listens.formatted()) listens")
+                                Text(listens == 1 ? language[.albumOneListen] :
+                                    language[.albumListens].replacingOccurrences(of: "{count}", with: listens.formatted()))
                             }
-                            if let plays = serverPlays[track.id] { Text(plays == 1 ? "1 server play" : "\(plays) server plays") }
+                            if let plays = serverPlays[track.id] {
+                                Text(plays == 1 ? language[.albumServerPlay] :
+                                    language[.albumServerPlays].replacingOccurrences(of: "{count}", with: plays.formatted()))
+                            }
                             if track.artistName != artist { Text(track.artistName).lineLimit(1) }
-                        }.font(.subheadline)
+                        }.font(needleStyle ? .system(.caption, design: .monospaced) : .subheadline)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }.multilineTextAlignment(.leading).frame(minHeight: 60)
@@ -429,13 +512,18 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
         let positions = order.ordered(rows, tracks: tracks, listens: state.listens)
         let songs = positions.map { tracks[$0] }
         VStack(spacing: 4) {
-            cover
+            if needleStyle {
+                NeedleAlbumHeader(session: session, pin: pin, turnCover: turnCover, back: { action(.back) })
+            } else { cover }
             if let artist = artistLink {
                 Button(artist.title) { action(.open(artist)) }.frame(minHeight: 44)
             } else if !artist.isEmpty {
                 Text(artist).foregroundStyle(colors.accent).padding(.vertical, 8)
             }
-            if !metadata.isEmpty { Text(metadata).font(.subheadline).foregroundStyle(colors.muted) }
+            if !metadata.isEmpty {
+                Text(metadata).font(needleStyle ? .system(.subheadline, design: .monospaced) : .subheadline)
+                    .foregroundStyle(colors.muted)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) { controls(songs) }.fixedSize(horizontal: true, vertical: false)
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())]) { controls(songs) }
@@ -444,7 +532,7 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
             if !tracks.isEmpty {
                 Divider()
                 tools
-                if songs.isEmpty { Text("No tracks match this availability.").foregroundStyle(colors.muted) }
+                if songs.isEmpty { Text(language[.albumNoMatches]).foregroundStyle(colors.muted) }
             }
             if state.ratingError { Text("Ratings unavailable").foregroundStyle(colors.muted) }
             if !state.flames.isEmpty {
@@ -471,8 +559,15 @@ struct PhoneAlbumHeader<Shuffle: View>: View {
             let current = songs.playingRow(in: player.queue, at: player.index)
             ForEach(songs.indices, id: \.self) { index in
                 song(songs, index: index, original: positions[index], active: current == index)
+                    .overlay(alignment: .bottom) {
+                        if needleStyle && index + 1 < songs.count {
+                            Rectangle().fill(colors.muted.opacity(0.22)).frame(height: 0.5)
+                                .allowsHitTesting(false)
+                        }
+                    }
             }
         }
+        .modifier(NeedleTrackPaper(hasRows: !songs.isEmpty))
         if !offlineOnly, let expired = missingTracksExpired, let profile = state.profile {
             MissingAlbumTracks(session: session, player: player, pin: pin, profile: profile,
                                library: tracks, expired: expired)

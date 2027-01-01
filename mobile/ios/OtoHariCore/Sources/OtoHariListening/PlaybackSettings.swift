@@ -4,6 +4,25 @@ import OtoHariCore
 import OtoHariHome
 import OtoHariPlayback
 
+struct MissingLoudnessSetting: View {
+    @Environment(\.appLanguage) private var language
+    let player: LibraryPlayer
+    @ObservedObject var prefs: PlaybackPreferences
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Toggle(language[.measureMissingLoudness], isOn: Binding(
+                get: { prefs.measureMissingLoudness }, set: player.setMeasureMissingLoudness
+            ))
+            Text(language[.measureMissingLoudnessHint])
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .disabled(!prefs.hasListener)
+    }
+}
+
 func speedLabel(_ rate: Float) -> String {
     String(format: "%g×", Double(rate))
 }
@@ -482,6 +501,8 @@ struct PlaybackSettings: View {
             #if os(iOS)
             Text(language == .en ? "Cast audio and volume" : language[.volume]).font(.title2.bold()).foregroundStyle(.tint)
             PhoneCastControls(player: player, prefs: prefs)
+            Divider()
+            OutputProfiles(player: player, prefs: prefs, offline: prefs.offlineOnly || session.offlineOnly)
             #else
             AudioOutput(player: player)
             PlayerVolume(player: player)
@@ -647,6 +668,7 @@ struct PlaybackSettings: View {
         Text(language[.gain]).font(.title2.bold()).foregroundStyle(.tint)
         Text("Balance track volume or preserve differences within an album.").foregroundStyle(.secondary)
         settingChoices(language[.gain], ReplayGain.allCases, sound.gain, label: { $0.rawValue }, set: player.setReplayGain)
+        if sound.gain == .track { MissingLoudnessSetting(player: player, prefs: prefs) }
         Button("Audio DSP & Headroom · " + prefs.sound.dspSettingsSummary) { audioDsp = true }
             #if os(iOS)
             .listeningSecondary()
@@ -659,16 +681,18 @@ struct PlaybackSettings: View {
     @ViewBuilder private var equalizerControls: some View {
         let eq = prefs.equalizer
         #if os(iOS)
-        Text(language[.equalizer]).font(.title2.bold()).foregroundStyle(.tint)
+        Text(language[.signalEqualizer]).font(.title2.bold()).foregroundStyle(.tint)
         #endif
         if prefs.hasListener {
-            Text(language[.preset]).font(.headline).foregroundStyle(.tint)
-            Text("Saved for this listener on this device.").foregroundStyle(.secondary)
-            settingChoices(language[.preset], ["Off"] + SoundSettings.presets.map { $0.name }, eq.music ?? "Off", label: { $0 }) { name in
+            Text(television ? language[.preset] : "Music preset").font(.headline).foregroundStyle(.tint)
+            Text("Start here for a quick change to the sound. This preset follows you across outputs.")
+                .font(.footnote).foregroundStyle(.secondary)
+            settingChoices(language[.preset], OtoHariIntentCommand.musicPresets, eq.music ?? "Off", label: { $0 }) { name in
                 player.setMusicPreset(name == "Off" ? nil : name)
             }
         }
-        Text(television ? language[.equalizer] : "Output settings").font(.headline).foregroundStyle(.tint)
+        #if os(tvOS)
+        Text(language[.equalizer]).font(.headline).foregroundStyle(.tint)
         if let output = eq.output {
             Text(output.name).font(.headline)
             if !output.format.isEmpty { Text(output.format).foregroundStyle(.secondary) }
@@ -678,15 +702,30 @@ struct PlaybackSettings: View {
                 Toggle("Use separate EQ", isOn: Binding(get: { eq.assigned },
                     set: { player.setOutputProfile(output, enabled: $0) }))
             }
+        } else {
+            Text("Shared default").font(.headline).foregroundStyle(.tint)
+            Text("Start playback to tune a specific output. Until then, edits apply to the shared curve.")
+                .font(.footnote).foregroundStyle(.secondary)
         }
-        if eq.output?.external != true { outputControls(eq) }
+        if eq.output?.external != true { outputControls(eq).id(eq.output) }
+        #else
+        Divider()
+        OutputProfiles(player: player, prefs: prefs, offline: prefs.offlineOnly || session.offlineOnly)
+        Divider()
+        if prefs.hasListener && eq.output?.external != true {
+            if eq.headphone == nil { PeakProfile(prefs: prefs, player: player) }
+            else {
+                Text("Remove headphone correction to use your manual parametric profile on this output.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        #endif
     }
 
+    #if os(tvOS)
     @ViewBuilder private func outputControls(_ eq: Equalization) -> some View {
         let sound = eq.curve
-        Text(eq.assigned ? "Changes apply to this output. Turn off separate EQ to return to the default." :
-            "Editing the default for outputs without their own EQ.").foregroundStyle(.secondary)
-        Toggle(television ? language[.equalizer] : "Enable output EQ", isOn: Binding(get: { sound.enabled }, set: { enabled in
+        Toggle(television ? language[.equalizer] : "10-band EQ", isOn: Binding(get: { sound.enabled }, set: { enabled in
             var value = sound
             value.enabled = enabled
             player.setOutputCurve(eq, value)
@@ -728,6 +767,8 @@ struct PlaybackSettings: View {
         value.adjust(band, by: delta)
         player.setOutputCurve(eq, value)
     }
+
+    #endif
 
     @ViewBuilder private func profile(_ name: String, _ quality: StreamQuality, cellular: Bool) -> some View {
         QualityProfile(name: name, quality: quality,
@@ -1253,7 +1294,7 @@ struct ServerConnectionSettings: View {
     @State private var routeState: ServerRouteState
     @State private var lanDraft: String
     @State private var allowLocalHTTP: Bool
-    @State private var ssidsDraft: String
+    @State private var ssidsDraft: [String]
     @State private var mode: ServerRouteMode
     @State private var bypassProxyOnLAN: Bool
     @State private var attachProxyOnWAN: Bool
@@ -1272,7 +1313,7 @@ struct ServerConnectionSettings: View {
         _routeState = State(initialValue: session.routeState)
         _lanDraft = State(initialValue: config.lanURL ?? "")
         _allowLocalHTTP = State(initialValue: config.allowLocalHTTP)
-        _ssidsDraft = State(initialValue: config.lanSSIDs.joined(separator: ", "))
+        _ssidsDraft = State(initialValue: config.lanSSIDs)
         _mode = State(initialValue: config.mode)
         _bypassProxyOnLAN = State(initialValue: config.bypassProxyOnLAN)
         _attachProxyOnWAN = State(initialValue: config.attachProxyOnWAN)
@@ -1504,13 +1545,23 @@ struct ServerConnectionSettings: View {
             Text("Use a private IPv4 address (10.x, 172.16–31.x, 192.168.x) or .local name. Proxy tokens are never sent over HTTP.")
                 .font(.footnote).foregroundStyle(colors.muted)
 
-            Text("LAN Wi-Fi SSIDs (optional)").font(.subheadline.weight(.medium))
-            TextField("HomeWiFi, StudioWiFi", text: $ssidsDraft)
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .listeningInput()
-            Text("Comma-separated Wi-Fi network names. Leave blank to check LAN on any Wi-Fi or wired network.")
-                .font(.footnote).foregroundStyle(colors.muted)
+            // NWPathMonitor reports transport, not network names. Preserve restrictions from older
+            // versions without inviting new ones this build could never match.
+            if !ssidsDraft.isEmpty {
+                Text("Restricted Wi-Fi networks").font(.subheadline.weight(.medium))
+                Text(ssidsDraft.joined(separator: ", ")).foregroundStyle(colors.text)
+                Text("This app can’t read Wi-Fi names. Auto uses your remote server on Wi-Fi while this restriction is saved.")
+                    .font(.footnote).foregroundStyle(colors.muted)
+                Button("Allow any Wi-Fi network") {
+                    ssidsDraft = []
+                    savedNote = nil
+                    errorMessage = nil
+                }
+                .listeningSecondary()
+            } else if !session.routeConfig.lanSSIDs.isEmpty {
+                Text("Save LAN settings to allow automatic LAN checks on any Wi-Fi network.")
+                    .font(.footnote).foregroundStyle(colors.muted)
+            }
 
             if let errorMessage {
                 Text(errorMessage).font(.footnote).foregroundStyle(.orange)
@@ -1558,7 +1609,7 @@ struct ServerConnectionSettings: View {
             lanURL: trimmed.isEmpty ? nil : trimmed,
             allowLocalHTTP: allowLocalHTTP,
             mode: mode,
-            lanSSIDs: ServerRouteConfig.parseSSIDs(ssidsDraft),
+            lanSSIDs: ssidsDraft,
             bypassProxyOnLAN: bypassProxyOnLAN,
             attachProxyOnWAN: attachProxyOnWAN
         )
@@ -1566,7 +1617,7 @@ struct ServerConnectionSettings: View {
             try DeviceVault.saveRoute(next, for: session)
             let saved = session.routeConfig
             lanDraft = saved.lanURL ?? ""
-            ssidsDraft = saved.lanSSIDs.joined(separator: ", ")
+            ssidsDraft = saved.lanSSIDs
             routeState = session.routeState
             savedNote = saved.lanURL == nil ? "LAN URL cleared." : "Saved LAN settings. Offline library & queues stay unchanged."
             if saved.lanURL != nil && !offline {
@@ -1584,7 +1635,7 @@ struct ServerConnectionSettings: View {
     private func clearLANURL() {
         lanDraft = ""
         allowLocalHTTP = false
-        ssidsDraft = ""
+        ssidsDraft = []
         mode = .auto
         probeResult = nil
         errorMessage = nil

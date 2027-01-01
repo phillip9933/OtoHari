@@ -1,5 +1,14 @@
 import Foundation
 
+/// Explain a rejected share. Only the account snapshot authorizes starting a Jam.
+public func jamQueueHint(songs: Int, radio: Bool, partial: Bool) -> InterfaceLabel {
+    if radio { return .jamQueueRadio }
+    if songs > 500 { return .jamQueueLarge }
+    if partial { return .jamQueuePartial }
+    if songs == 0 { return .jamQueueEmpty }
+    return .jamQueueUnavailable
+}
+
 /// A review never loads the player's queue. DN receives the current occurrence
 /// and the remaining songs when changeJam(.start) is explicitly confirmed.
 public struct JamStart: Sendable {

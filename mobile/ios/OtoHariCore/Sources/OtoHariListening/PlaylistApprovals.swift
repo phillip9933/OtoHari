@@ -2,6 +2,24 @@
 import SwiftUI
 import OtoHariCore
 
+private extension PlaylistApproval {
+    var kindLabel: String {
+        if tracks { return "Songs" }
+        return items.contains(where: { $0.partialAdd }) ? "Additions" : "Albums"
+    }
+    var reviewLabel: String { "Review " + kindLabel.lowercased() }
+}
+
+private extension ApprovalItem {
+    var credit: String {
+        let count = songs.map { number in
+            if !partialAdd { return "Songs \(number)" }
+            return number == 1 ? "1 song only" : "\(number) songs only"
+        }
+        return [artist, albumTitle, count].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
 struct PlaylistApprovals: View {
     let session: DroppedNeedle.LibrarySession
     let notice: String?
@@ -61,9 +79,9 @@ struct PlaylistApprovals: View {
                             #if os(iOS)
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(card.title).font(.headline).foregroundStyle(colors.text)
-                                Text("Requested by \(card.requester) · Albums \(card.albums.count)")
+                                Text("Requested by \(card.requester) · \(card.kindLabel) \(card.items.count)")
                                     .font(.subheadline).foregroundStyle(colors.muted)
-                                Button("Review albums") { selected = card }.listeningSecondary()
+                                Button(card.reviewLabel) { selected = card }.listeningSecondary()
                             }
                             .padding(14)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -71,8 +89,8 @@ struct PlaylistApprovals: View {
                             .overlay(RoundedRectangle(cornerRadius: 14).stroke(colors.line))
                             #else
                             Text(card.title).font(.headline)
-                            Text("Requested by \(card.requester) · Albums \(card.albums.count)").foregroundStyle(.secondary)
-                            Button("Review albums") { selected = card }
+                            Text("Requested by \(card.requester) · \(card.kindLabel) \(card.items.count)").foregroundStyle(.secondary)
+                            Button(card.reviewLabel) { selected = card }
                             Divider()
                             #endif
                         }
@@ -96,17 +114,17 @@ struct PlaylistApprovals: View {
     }
 
     @ViewBuilder private func selection(_ card: PlaylistApproval) -> some View {
-        let count = card.albums.count - excluded.count
-        Text("Requested by \(card.requester) · Unselected albums will be declined.")
+        let count = card.items.count - excluded.count
+        Text("Requested by \(card.requester) · Unselected \(card.kindLabel.lowercased()) will be declined.")
             .font(television ? .body : .subheadline)
             .foregroundStyle(.secondary)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: television ? 26 : 10) {
-                ForEach(card.albums) { album in
-                    let include = !excluded.contains(album.id)
+                ForEach(card.items) { item in
+                    let include = !excluded.contains(item.id)
                     #if os(iOS)
                     Button {
-                        if include { excluded.insert(album.id) } else { excluded.remove(album.id) }
+                        if include { excluded.insert(item.id) } else { excluded.remove(item.id) }
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: include ? "checkmark.circle.fill" : "circle")
@@ -114,8 +132,8 @@ struct PlaylistApprovals: View {
                                 .foregroundStyle(include ? colors.accent : colors.muted)
                                 .accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(album.title).font(.body.weight(.semibold)).foregroundStyle(colors.text)
-                                Text(album.artist + (album.songs.map { " · Songs \($0)" } ?? ""))
+                                Text(item.title).font(.body.weight(.semibold)).foregroundStyle(colors.text)
+                                Text(item.credit)
                                     .font(.caption).foregroundStyle(colors.muted)
                             }
                             Spacer(minLength: 8)
@@ -133,10 +151,10 @@ struct PlaylistApprovals: View {
                     .accessibilityAddTraits(include ? .isSelected : [])
                     #else
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(album.title).font(.headline)
-                        Text(album.artist + (album.songs.map { " · Songs \($0)" } ?? "")).foregroundStyle(.secondary)
+                        Text(item.title).font(.headline)
+                        Text(item.credit).foregroundStyle(.secondary)
                         Button(include ? "✓ Included" : "Excluded") {
-                            if include { excluded.insert(album.id) } else { excluded.remove(album.id) }
+                            if include { excluded.insert(item.id) } else { excluded.remove(item.id) }
                         }
                     }
                     Divider()
@@ -148,13 +166,13 @@ struct PlaylistApprovals: View {
         Divider().overlay(colors.line)
         HStack(spacing: 10) {
             Button(count == 0 ? "Select all" : "Select none") {
-                excluded = count == 0 ? [] : Set(card.albums.map(\.id))
+                excluded = count == 0 ? [] : Set(card.items.map(\.id))
             }.listeningSecondary()
             Spacer(minLength: 4)
             let label = count == 0 ? "Decline all" : "Approve \(count)"
             Button(label) {
-                let approved = Set(card.albums.map(\.id)).subtracting(excluded)
-                let summary = "\(card.title) · \(card.requester)\n\nApprove \(count) and decline \(excluded.count)?"
+                let approved = Set(card.items.map(\.id)).subtracting(excluded)
+                let summary = "\(card.title) · \(card.requester) · \(card.kindLabel)\n\nApprove \(count) and decline \(excluded.count)?"
                 confirm(RequestDecision(label: label, explanation: summary) {
                     try await session.decidePlaylist(card, approved: approved)
                 })
@@ -163,12 +181,12 @@ struct PlaylistApprovals: View {
         #else
         HStack {
             Button(count == 0 ? "Select all" : "Select none") {
-                excluded = count == 0 ? [] : Set(card.albums.map(\.id))
+                excluded = count == 0 ? [] : Set(card.items.map(\.id))
             }
             let label = count == 0 ? "Decline all" : "Approve \(count)"
             Button(label) {
-                let approved = Set(card.albums.map(\.id)).subtracting(excluded)
-                let summary = "\(card.title) · \(card.requester)\n\nApprove \(count) and decline \(excluded.count)?"
+                let approved = Set(card.items.map(\.id)).subtracting(excluded)
+                let summary = "\(card.title) · \(card.requester) · \(card.kindLabel)\n\nApprove \(count) and decline \(excluded.count)?"
                 confirm(RequestDecision(label: label, explanation: summary) {
                     try await session.decidePlaylist(card, approved: approved)
                 })

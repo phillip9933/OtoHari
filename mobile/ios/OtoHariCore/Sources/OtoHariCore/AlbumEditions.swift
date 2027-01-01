@@ -9,6 +9,7 @@ public struct AlbumCopy: Sendable {
 public struct AlbumEdition: Sendable, Hashable {
     public let release, description: String
     public let owned, pinned: Bool
+    var releaseDate: String? = nil
 }
 
 public struct EditionSong: Sendable {
@@ -155,7 +156,8 @@ public extension DroppedNeedle.LibrarySession {
                          formats, row.clean("label"), catalog.isEmpty ? row.clean("barcode") : catalog, row.countLabel]
             let label = parts.filter { !$0.isEmpty }.joined(separator: " · ")
             return AlbumEdition(release: release, description: label.isEmpty ? release : label,
-                                owned: row["is_owned"] as? Bool == true, pinned: row["is_pinned"] as? Bool == true)
+                                owned: row["is_owned"] as? Bool == true, pinned: row["is_pinned"] as? Bool == true,
+                                releaseDate: row.clean("date").isEmpty ? nil : row.clean("date"))
         }
     }
 

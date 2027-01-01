@@ -192,6 +192,40 @@ final class OfflineLibraryTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
     }
 
+    func testExplicitSavePromotesExistingCopiesAndJournalsOnlyMissing() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let root = directory.appendingPathComponent("songs")
+        let store = OfflineLibrary(directory: root)
+        let file = directory.appendingPathComponent("part")
+        func item(_ id: String) -> Track {
+            Track(id: id, title: "Song", artistName: "Band", albumId: "a", albumTitle: "Album")
+        }
+        for id in ["manual", "cached", "auto"] {
+            try (Data("fLaC".utf8) + Data(count: 1024)).write(to: file)
+            _ = try await store.store(item(id), from: file, expected: 1028,
+                                      automaticBudget: id == "auto" ? 1028 : nil, cached: id == "cached")
+        }
+        let rows = await store.scan()
+        let local = Dictionary(uniqueKeysWithValues: rows.map { ($0.track.id, $0) })
+        _ = try await store.manualQueue(completed: [], adding: [item("paused")])
+        let batch = try await store.prepareManual(rows.map(\.track) + [item("new"), item("new")], local: local)
+        XCTAssertEqual(batch, [item("new")])
+        let cold = OfflineLibrary(directory: root)
+        let pending = try await cold.manualQueue(completed: Set(local.keys))
+        XCTAssertEqual(pending, [item("paused"), item("new")])
+        let retained = await cold.scan()
+        XCTAssertEqual(retained.count, 3)
+        XCTAssertTrue(retained.allSatisfy { !$0.cached && !$0.automatic })
+        do {
+            _ = try await cold.prepareManual((0...10000).map { item("large\($0)") }, local: [:])
+            XCTFail("A transfer needs a durable journal")
+        } catch {}
+        let preserved = try await cold.manualQueue(completed: Set(local.keys))
+        XCTAssertEqual(preserved, pending)
+    }
+
     func testManualRecoverySkipsCompletedFilesAfterColdStart() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

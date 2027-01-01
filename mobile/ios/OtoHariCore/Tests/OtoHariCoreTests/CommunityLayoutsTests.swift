@@ -76,9 +76,24 @@ final class CommunityLayoutsTests: XCTestCase {
             XCTAssertEqual(LayoutShelf(saved)?.copies.first?.grid, layout)
             item["style"] = "unsupported"
             XCTAssertNil(try read(revision(1, item)).first?.verified(data) { _ in digest })
-            item["formatVersion"] = 6
+            item["formatVersion"] = 7
             XCTAssertTrue(try read(revision(1, item)).isEmpty)
         }
+    }
+
+    func testStudioGalleryChecksVersionBeforePreservingRemixAndGroups() throws {
+        var grid = PlayerGrid.template(.studio, wide: true)
+        grid.studio = LayoutStudio(groups: [StyleGroup(name: "Album", items: [PlayerField.artwork.rawValue])],
+                                   remix: ["surface", "arm"], followArm: false)
+        let data = try grid.encode()
+        var item = asset(data, "tv", "record")
+        item["formatVersion"] = 5
+        XCTAssertNil(try read(revision(1, item)).first?.verified(data) { _ in digest })
+        item["formatVersion"] = 6
+        let choice = try XCTUnwrap(read(revision(1, item)).first?.verified(data) { _ in digest })
+        XCTAssertEqual(choice.grid, grid)
+        let saved = try XCTUnwrap(LayoutShelf(nil)?.adding(choice))
+        XCTAssertEqual(LayoutShelf(saved)?.copies.first?.grid, grid)
     }
 
     func testThemesKeepRevisionsAndRejectInvalidAssetsWithoutChangingLocalEdits() throws {

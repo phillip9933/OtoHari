@@ -28,7 +28,7 @@ public enum PlayerLayoutCode {
     public static func read(_ text: String) -> PlayerGrid? {
         guard text.utf8.count <= 65536 else { return nil }
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard value.hasPrefix(prefix) else { return PlayerGrid.decode(Data(text.utf8)) }
+        guard value.hasPrefix(prefix) else { return PlayerGrid.importLayout(Data(text.utf8)) }
         guard value.utf8.count <= limit else { return nil }
         let code = value.dropFirst(prefix.count)
         guard !code.isEmpty, code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else { return nil }
@@ -40,6 +40,6 @@ public enum PlayerLayoutCode {
             oh_layout_inflate(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &output, 65537)
         }
         guard count > 0, count <= 65536, let text = String(bytes: output.prefix(count), encoding: .utf8) else { return nil }
-        return PlayerGrid.decode(Data(text.utf8))
+        return PlayerGrid.importLayout(Data(text.utf8))
     }
 }

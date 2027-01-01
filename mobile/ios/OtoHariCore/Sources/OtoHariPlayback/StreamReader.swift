@@ -42,7 +42,12 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         var identity: String?
         var continuations = 0
         var retries = 0
-        var validated = false
+        // A full, untagged response may be captured but must never authorize a second response.
+        var canContinue: Bool {
+            guard let identity else { return false }
+            return identity.hasPrefix("etag:") || identity.hasPrefix("modified:")
+        }
+        var responseMime: String?
         var fillingHeader = false
         var described = false
 
@@ -365,6 +370,9 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         var query = read.request
         query.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         if let tag { query.setValue(tag, forHTTPHeaderField: "If-Match") }
+        else if let identity = read.identity, identity.hasPrefix("modified:") {
+            query.setValue(String(identity.dropFirst("modified:".count)), forHTTPHeaderField: "If-Range")
+        }
         let last = read.end.map { String($0 - 1) } ?? ""
         query.setValue("bytes=\(read.offset)-\(last)", forHTTPHeaderField: "Range")
         let task = connection.dataTask(with: query)
@@ -457,7 +465,11 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         }
         let raw = http.value(forHTTPHeaderField: "ETag")
         let strong = StreamRange.strongTag(raw)
+        // Validate each continuation before any of its bytes reach the live decoder.
+        let identity = range.cacheIdentity(tag: raw, modified: http.value(forHTTPHeaderField: "Last-Modified"),
+                                           date: http.value(forHTTPHeaderField: "Date"), request: id)
         guard tag == nil || tag == strong,
+              read.continuations == 0 || (read.canContinue && identity == read.identity && read.responseMime == mime),
               !(read.sink is Ahead || read.described) || (header ?? untagged)?.mime == mime else {
             completionHandler(.cancel)
             finish(id, URLError(.badServerResponse), problem: .range)
@@ -465,18 +477,9 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
         }
         sizeLock.withLock { total = range.total }
         tag = strong
-        let stableValidator = strong != nil || range.cacheIdentity(
-            tag: raw,
-            modified: http.value(forHTTPHeaderField: "Last-Modified"),
-            date: http.value(forHTTPHeaderField: "Date"),
-            request: id
-        )?.hasPrefix("modified:") == true
-        read.validated = stableValidator
+        read.identity = identity
+        read.responseMime = mime
         read.response = range
-        if capture != nil {
-            read.identity = range.cacheIdentity(tag: raw, modified: http.value(forHTTPHeaderField: "Last-Modified"),
-                                                date: http.value(forHTTPHeaderField: "Date"), request: id)
-        }
         read.end = min(range.total, read.end ?? range.total)
         if read.continuations == 0 {
             let seekable = http.statusCode == 206 || http.value(forHTTPHeaderField: "Accept-Ranges")?.lowercased() == "bytes"
@@ -565,7 +568,7 @@ final class StreamReader: NSObject, URLSessionDataDelegate, @unchecked Sendable 
             finish(id, URLError(.networkConnectionLost))
             return
         }
-        guard let end = read.end, read.offset < end, read.validated, read.continuations < 32 else {
+        guard let end = read.end, read.offset < end, read.canContinue, read.continuations < 32 else {
             finish(id, URLError(.badServerResponse), problem: .range)
             return
         }

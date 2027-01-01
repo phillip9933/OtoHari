@@ -29,12 +29,18 @@ struct CoverDisplay: ViewModifier {
         } else if expanded && mode.turntable {
             let progress = player.duration > 0 ? player.position / player.duration : 0
             let playing = player.rendering && !player.failed
-            content.clipShape(Circle())
-                .modifier(PaperLabel(speed: (layout ?? GridArtwork()).effectiveSpeed(.restore(speedKey)), moving: visible && playing && !reduced && phase == .active))
-                .modifier(VinylPrint(layout: layout))
-                .background { DeckSurface(mode: mode, playing: playing, layout: layout) }
-                .overlay { Pickup(progress: progress, layout: layout) }
-                .accessibilityLabel(Text(mode.title))
+            let label = content.clipShape(Circle())
+                .modifier(PaperLabel(speed: (layout ?? GridArtwork()).effectiveSpeed(.restore(speedKey)),
+                                     moving: visible && playing && !reduced && phase == .active))
+            Group {
+                if let layout, layout.classicWalnut {
+                    ClassicTurntable(layout: layout, progress: progress, playing: playing) { label }
+                } else {
+                    label.modifier(VinylPrint(layout: layout))
+                        .background { DeckSurface(mode: mode, playing: playing, layout: layout) }
+                        .overlay { Pickup(progress: progress, layout: layout) }
+                }
+            }.accessibilityLabel(Text(mode.title))
         } else {
             content.overlay { if expanded && visible { PlayerVisual(player: player) } }
         }
@@ -48,11 +54,13 @@ struct ArtworkSample: View {
         let mode = tile.artwork.mode(tile.playerFinish)
         let cover = LinearGradient(colors: [.indigo, .black, .teal], startPoint: .topLeading, endPoint: .bottomTrailing)
             .aspectRatio(1, contentMode: .fit).overlay { Image(systemName: "music.note").font(.title) }
-        if mode.turntable {
+        if tile.artwork.classicWalnut {
+            ClassicTurntable(layout: tile.artwork, progress: 0.38, playing: false) { EvergreenSample() }
+        } else if mode.turntable {
             cover.clipShape(Circle()).modifier(VinylPrint(layout: tile.artwork))
                 .background { DeckSurface(mode: mode, playing: false, layout: tile.artwork) }.overlay { Pickup(progress: 0.38, layout: tile.artwork) }
         } else if mode.disc || mode.cassette {
-            Image("skin_sample", bundle: .module).resizable().aspectRatio(1, contentMode: .fit)
+            FinishImage("skin_sample").aspectRatio(1, contentMode: .fit)
                 .modifier(MediaDeck(player: nil, mode: mode, interactive: false, animate: false, layout: tile.artwork))
         } else { cover }
     }
@@ -84,12 +92,13 @@ private func grooves(_ ctx: GraphicsContext, room: Bool) {
     }
 }
 
-private struct VinylPrint: ViewModifier {
+struct VinylPrint: ViewModifier {
     let layout: GridArtwork?
+    var studio = false
     private var full: Bool { layout?.fullRecord == true }
     func body(content: Content) -> some View {
         // Scale around the same spindle for a center label or a picture disc.
-        let diameter: CGFloat = full ? 0.738 : 0.284
+        let diameter: CGFloat = full ? 0.738 : studio ? 0.302 : 0.284
         let anchor = UnitPoint(x: (0.418 - diameter / 2) / (1 - diameter),
                                y: (0.515 - diameter / 2) / (1 - diameter))
         content.scaleEffect(diameter, anchor: anchor).overlay {
@@ -273,7 +282,7 @@ private struct Pickup: View {
 
 // With this pivot and a 22° elbow, the cartridge centre travels from radius
 // 334 to 201. The whole 46 × 70 head stays between the label and rim.
-private func roomArm(_ context: GraphicsContext, progress: Double, light: Color) {
+func roomArm(_ context: GraphicsContext, progress: Double, light: Color) {
     var base = context
     base.translateBy(x: 910, y: 116)
     base.fill(ring(CGPoint(x: 2, y: 7), 57), with: .color(.black.opacity(0.4)))

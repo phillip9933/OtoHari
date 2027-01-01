@@ -33,6 +33,53 @@ final class ViewedMediaTests: XCTestCase {
 
     override func tearDown() async throws { await cache().forget() }
 
+    func testAlbumVersionsReplaceOnlyTheChangedCoverAndRetainOfflineAccess() async throws {
+        var version = "42"
+        var versions: [String?] = []
+        let store = cache()
+        let client = try DroppedNeedle(address: "https://music.example/dn", clientID: "client", fetch: { request, _ in
+            let url = try XCTUnwrap(request.url)
+            if url.path.hasSuffix("/library/albums") {
+                let rows = #"{"items":[{"id":"a","cover_version":\#(version)},{"id":"other","cover_version":"bad"}]}"#
+                return Reply(status: 200, data: Data(rows.utf8))
+            }
+            XCTAssertEqual(url.path, "/dn/api/v3/covers/album/a")
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            XCTAssertEqual(query.first { $0.name == "size" }?.value, "500")
+            versions.append(query.first { $0.name == "v" }?.value)
+            return Reply(status: 200, data: self.gif + Data([UInt8(versions.count)]))
+        }, now: { 0 }, wait: { _ in })
+        let api = DroppedNeedle.LibrarySession(client: client, token: "test", device: "TV")
+        api.policy.viewedMedia = store
+        _ = try await api.cover(albumId: "a") // DN 3.5
+        _ = try await api.read("library/albums")
+        XCTAssertNil(api.coverVersion("other"))
+        let first = try await api.cover(albumId: "a")
+        let same = try await api.cover(song)
+        XCTAssertEqual(first, same)
+        version = "9007199254740993"
+        _ = try await api.read("library/albums")
+        let latest = try await api.cover(song)
+        XCTAssertNotEqual(first, latest)
+        XCTAssertEqual(versions, [nil, "42", version])
+        let cached = await api.cachedArtwork("a", artist: nil, tile: nil)
+        XCTAssertEqual(cached, latest)
+        let usage = await store.usage(.artwork)
+        XCTAssertEqual(usage.count, 1)
+    }
+
+    func testRechecksUnversionedLyricCacheOnce() async throws {
+        let store = cache()
+        let ticket = await store.lookup(.lyrics, "library/tracks/private-track/lyrics")!
+        await store.store(ticket, text)
+        let api = try account(store) { Reply(status: 200, data: Data(#"{"text":"updated"}"#.utf8)) }
+        for _ in 0..<2 {
+            let lines = try await api.lyrics(song)
+            XCTAssertEqual(lines.first?.text, "updated")
+        }
+        XCTAssertEqual(requests, 1)
+    }
+
     func testArchiveRefreshChecksAdminAndAlbumThenReplacesOnlyOneCachedImage() async throws {
         let group = "11111111-1111-4111-8111-111111111111"
         let record = #"{"id":"a","release_group_mbid":"\#(group)"}"#

@@ -34,6 +34,7 @@ private func recording(_ row: Row, _ field: String = "recording_mbid") -> String
 public struct HeldFile: Identifiable, Equatable, Sendable {
     public let id: Int
     public let name, title, detail, reason: String
+    private let originalName: String
     fileprivate let stamp, disc, number: Int
     fileprivate let source, task, cause: String
     fileprivate let trackID: String?
@@ -41,8 +42,10 @@ public struct HeldFile: Identifiable, Equatable, Sendable {
 
     fileprivate init(_ row: Row) throws {
         id = try heldID(row["id"])
-        name = row.text("original_name")
-        guard !name.isEmpty, let date = requestCount(row["created_at"]), let keys = row["actions"] as? [String]
+        originalName = row.text("original_name")
+        let display = row.text("display_name")
+        name = display.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? originalName : display
+        guard !originalName.isEmpty, let date = requestCount(row["created_at"]), let keys = row["actions"] as? [String]
         else { throw RequestChanged() }
         stamp = date
         actions = Set(keys)
@@ -58,7 +61,12 @@ public struct HeldFile: Identifiable, Equatable, Sendable {
             guard let value = row[key] as? Double, (0...604800).contains(value) else { return "" }
             return prefix + String(Int(value.rounded())) + " s"
         }
-        detail = [row.text("file_format"), duration("duration_seconds", "Length "), duration("expected_duration_seconds", "Expected "),
+        func spec(_ key: String, _ maxValue: Int, _ unit: String) -> String {
+            guard let n = requestCount(row[key]), (1...maxValue).contains(n) else { return "" }
+            return String(n) + unit
+        }
+        detail = [row.text("file_format"), spec("bit_depth", 64, "-bit"), spec("sample_rate", 1_536_000, " Hz"),
+                  spec("bit_rate", 100_000, " kbps"), duration("duration_seconds", "Length "), duration("expected_duration_seconds", "Expected "),
                   row.text("evidence_title"), row.text("evidence_artist"), row.text("reason_detail")]
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
@@ -71,12 +79,14 @@ public struct HeldFile: Identifiable, Equatable, Sendable {
 public struct HeldEntry: Identifiable, Equatable, Sendable {
     public let id: Int
     public let title, artist, origin, state: String
+    public let ownerName: String
     public let expires: Date?
     public let files: [HeldFile]
     public let checkAlbum: String?
     fileprivate let stamp: Int
     let trackID, group: String?
     fileprivate let curator: Bool
+    fileprivate let ownerID: String
 
     public func editionFiles(_ ids: Set<Int>) -> [HeldFile] {
         guard curator, state == "held", checkAlbum != nil, ["download", "upload", "import_folder"].contains(origin) else { return [] }
@@ -120,6 +130,11 @@ public struct HeldReview: Sendable {
     public let entries: [HeldEntry]
     let task: String?
     fileprivate let viewer, role: String
+    fileprivate let owner: UUID
+    fileprivate let cursors: Set<String>
+    fileprivate let nextCursor: String?
+    public let total: Int?
+    public var hasMore: Bool { nextCursor != nil }
     public var scope: String { role == "admin" ? "All listeners" : "Your files" }
     public var rechecks: [HeldEntry] {
         guard task == nil else { return [] }
@@ -127,12 +142,29 @@ public struct HeldReview: Sendable {
     }
 
     func matches(_ other: HeldReview) -> Bool {
-        viewer == other.viewer && role == other.role && task == other.task
+        owner == other.owner && viewer == other.viewer && role == other.role && task == other.task
     }
 }
 
 public extension DroppedNeedle.LibrarySession {
     func heldReview(task: String? = nil) async throws -> HeldReview {
+        try await heldPages(task: task)
+    }
+
+    func moreHeld(_ review: HeldReview) async throws -> HeldReview {
+        try await heldPages(task: review.task, previous: review)
+    }
+
+    // Revalidate only as far as the listener browsed, using fresh cursors.
+    internal func refreshHeld(_ review: HeldReview) async throws -> HeldReview {
+        guard review.owner == sessionScope else { throw RequestChanged() }
+        return try await heldPages(task: review.task, pages: review.cursors.count + 1)
+    }
+
+    private func heldPages(task: String?, previous: HeldReview? = nil, pages: Int = 1) async throws -> HeldReview {
+        if let previous {
+            guard previous.owner == sessionScope, previous.hasMore else { throw RequestChanged() }
+        }
         let me = try await read("me")
         let viewer = me.text("id"), role = me.text("role")
         guard !viewer.isEmpty, ["admin", "trusted", "user"].contains(role) else { throw RequestChanged() }
@@ -142,30 +174,61 @@ public extension DroppedNeedle.LibrarySession {
             params.append(.init(name: "task_id", value: task))
         }
         if role == "admin" { params.append(.init(name: "all", value: "true")) }
-        let page = try await read("held", query: params)
-        guard let rows = page["entries"] as? [Row] else { throw RequestChanged() }
-        var seen = Set<Int>(), fileIDs = Set<Int>(), entries = [HeldEntry]()
-        for row in rows {
-            let id = try heldID(row["id"])
-            guard seen.insert(id).inserted, let raw = row["files"] as? [Row],
-                  let stamp = requestCount(row["created_at"]) else { throw RequestChanged() }
-            var files = [HeldFile]()
-            for wire in raw {
-                let file = try HeldFile(wire)
-                guard fileIDs.insert(file.id).inserted else { throw RequestChanged() }
-                if task == nil || task == file.task { files.append(file) }
-            }
-            files.sort { ($0.disc, $0.number, $0.id) < ($1.disc, $1.number, $1.id) }
-            guard let first = files.first else { continue }
-            let album = row.text("album_title"), check = row.text("check_album_id")
-            let fallback = first.name.components(separatedBy: CharacterSet(charactersIn: "/\\")).last ?? first.name
-            let expires = requestCount(row["expires_at"]).map { Date(timeIntervalSince1970: Double($0) / 1000) }
-            entries.append(HeldEntry(id: id, title: album.isEmpty ? fallback : album, artist: row.text("artist_name"),
-                origin: row.text("origin"), state: row.text("state"), expires: expires, files: files,
-                checkAlbum: check.isEmpty ? nil : check, stamp: stamp, trackID: recording(row),
-                group: recording(row, "release_group_mbid"), curator: role != "user"))
+        if let previous {
+            guard previous.viewer == viewer, previous.role == role else { throw RequestChanged() }
         }
-        return HeldReview(entries: entries, task: task, viewer: viewer, role: role)
+        var entries = previous?.entries ?? []
+        var seen = Set(entries.map(\.id)), fileIDs = Set(entries.flatMap { $0.files.map(\.id) })
+        var cursors = previous?.cursors ?? []
+        var cursor = previous?.nextCursor
+        var total = previous?.total
+        for _ in 0..<pages {
+            var query = params
+            if let cursor {
+                guard cursors.insert(cursor).inserted else { throw RequestChanged() }
+                query.append(.init(name: "cursor", value: cursor))
+            }
+            let page = try await read("held", query: query)
+            let paged = page["items"] != nil
+            guard paged != (page["entries"] != nil), paged || cursor == nil,
+                  let rows = page[paged ? "items" : "entries"] as? [Row] else { throw RequestChanged() }
+            if paged, let raw = page["total"], !(raw is NSNull) {
+                guard let count = requestCount(raw) else { throw RequestChanged() }
+                total = count
+            }
+            cursor = nil
+            if let raw = page["next_cursor"], !(raw is NSNull) {
+                guard paged, !rows.isEmpty, let next = raw as? String, next.utf8.count <= 8192,
+                      !next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !cursors.contains(next)
+                else { throw RequestChanged() }
+                cursor = next
+            }
+            for row in rows {
+                let id = try heldID(row["id"])
+                guard seen.insert(id).inserted, let raw = row["files"] as? [Row],
+                      let stamp = requestCount(row["created_at"]) else { throw RequestChanged() }
+                var files = [HeldFile]()
+                for wire in raw {
+                    let file = try HeldFile(wire)
+                    guard fileIDs.insert(file.id).inserted else { throw RequestChanged() }
+                    if task == nil || task == file.task { files.append(file) }
+                }
+                files.sort { ($0.disc, $0.number, $0.id) < ($1.disc, $1.number, $1.id) }
+                guard let first = files.first else { continue }
+                let album = row.text("album_title"), check = row.text("check_album_id")
+                let fallback = first.name.components(separatedBy: CharacterSet(charactersIn: "/\\")).last ?? first.name
+                let expires = requestCount(row["expires_at"]).map { Date(timeIntervalSince1970: Double($0) / 1000) }
+                entries.append(HeldEntry(id: id, title: album.isEmpty ? fallback : album, artist: row.text("artist_name"),
+                    origin: row.text("origin"), state: row.text("state"),
+                    ownerName: role == "admin" && !row.text("user_id").isEmpty && row.text("user_id") != viewer
+                        ? String(row.text("user_name").prefix(128)) : "", expires: expires, files: files,
+                    checkAlbum: check.isEmpty ? nil : check, stamp: stamp, trackID: recording(row),
+                    group: recording(row, "release_group_mbid"), curator: role != "user", ownerID: row.text("user_id")))
+            }
+            if cursor == nil { break }
+        }
+        return HeldReview(entries: entries, task: task, viewer: viewer, role: role,
+                          owner: sessionScope, cursors: cursors, nextCursor: cursor, total: total)
     }
 
     func heldAlbums(query: String) async throws -> [HeldAlbum] {
@@ -187,7 +250,7 @@ public extension DroppedNeedle.LibrarySession {
         let files = entry.eligible(ids, action)
         guard review.entries.contains(entry), !files.isEmpty, files.count == ids.count, (action == .match) == (album != nil)
         else { throw RequestChanged() }
-        let now = try await heldReview(task: review.task)
+        let now = try await refreshHeld(review)
         guard review.matches(now), now.entries.contains(entry) else { throw RequestChanged() }
         if action == .album {
             guard let id = files.first?.trackID ?? entry.trackID else { throw RequestChanged() }
@@ -215,7 +278,7 @@ public extension DroppedNeedle.LibrarySession {
     func recheckHeld(_ review: HeldReview) async throws -> String {
         let targets = review.rechecks
         guard !targets.isEmpty else { throw RequestChanged() }
-        let now = try await heldReview()
+        let now = try await refreshHeld(review)
         guard review.matches(now), targets == now.rechecks else { throw RequestChanged() }
         let body = try JSONSerialization.data(withJSONObject: ["entry_ids": targets.map(\.id)])
         let answer = try await submitRequest("held/recheck", body: body)

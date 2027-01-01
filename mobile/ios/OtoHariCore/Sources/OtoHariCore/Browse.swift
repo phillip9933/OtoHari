@@ -369,8 +369,8 @@ public extension DroppedNeedle.LibrarySession {
         return Array(songs.prefix(25))
     }
 
-    internal func similar(_ id: String, limit: Int, allowMissing: Bool = false) async throws -> [Track] {
-        try await soundMatches(id, limit: limit, allowMissing: allowMissing).map { $0.track }
+    internal func similar(_ id: String, limit: Int, allowMissing: Bool = false, place: AlbumPlace? = nil) async throws -> [Track] {
+        try await soundMatches(id, limit: limit, allowMissing: allowMissing, place: place).map { $0.track }
     }
 
     func soundSeeds(_ text: String) async throws -> [Track] {
@@ -381,9 +381,14 @@ public extension DroppedNeedle.LibrarySession {
         return Array(page.items.filter { seen.insert($0.id).inserted }.prefix(12))
     }
 
-    func soundMatches(_ id: String, limit: Int = 10, allowMissing: Bool = false) async throws -> [SoundMatch] {
+    func soundMatches(_ id: String, limit: Int = 10, allowMissing: Bool = false, place: AlbumPlace? = nil) async throws -> [SoundMatch] {
         guard validID(id), (1...50).contains(limit) else { throw DNError.invalidResponse }
-        let call = request("library/tracks/" + id + "/similar", query: [.init(name: "limit", value: String(limit))])
+        // Preserve the 3.5 query for personal seeds and when access is unknown.
+        var query = [URLQueryItem(name: "limit", value: String(limit))]
+        if place == .server, libraryAccess?.restricted == false {
+            query.append(URLQueryItem(name: "view", value: "server"))
+        }
+        let call = request("library/tracks/" + id + "/similar", query: query)
         let reply = try await client.fetch(call, 1_048_576)
         if reply.status == 404 {
             if allowMissing { return [] }
@@ -486,7 +491,8 @@ public struct QueueExtent: Codable, Equatable, Sendable {
 
 /// The queue retains this snapshot when the listener browses another screen.
 public struct QueueContinuation: Codable, Equatable, Sendable {
-    public let extent: QueueExtent?
+    public private(set) var extent: QueueExtent?
+    private var ownedAlbumOnly: Bool?
     let cursor: String
     let favorites, recent: Bool
     let source: Pin?
@@ -527,14 +533,31 @@ public struct QueueContinuation: Codable, Equatable, Sendable {
         account = try fields.decodeIfPresent(AccountRules.self, forKey: .account)
         serverOrder = try fields.decodeIfPresent(ServerOrder.self, forKey: .serverOrder)
         view = try fields.decodeIfPresent(AlbumView.self, forKey: .view)
+        ownedAlbumOnly = try fields.decodeIfPresent(Bool.self, forKey: .ownedAlbumOnly)
+        if ownedAlbumOnly == true && source?.kind != .album { throw DNError.invalidResponse }
+    }
+
+    public func forAlbum(partial: Bool) -> Self {
+        guard partial else { return self }
+        var result = self
+        result.ownedAlbumOnly = true
+        result.extent = nil
+        return result
     }
 
     public func advanced(to cursor: String, fetched: QueueExtent? = nil) -> Self {
         Self(cursor: cursor, favorites: favorites, recent: recent, source: source, term: term, shuffle: shuffle, filter: filter, account: account, serverOrder: serverOrder, view: view ?? .mine, extent: extent?.appending(fetched))
+            .forAlbum(partial: ownedAlbumOnly == true)
     }
 
     public func load(_ session: DroppedNeedle.LibrarySession, limit: Int = 40) async throws -> TrackPage {
-        try await session.tracks(favorites: favorites, cursor: cursor, source: source, recent: recent, term: term, shuffle: shuffle, filter: filter ?? TrackFilter(), limit: limit, account: account, serverOrder: serverOrder, view: view ?? .mine)
+        if ownedAlbumOnly == true && source?.kind != .album { throw DNError.invalidResponse }
+        let page = try await session.tracks(favorites: favorites, cursor: cursor, source: source, recent: recent, term: term,
+                                            shuffle: shuffle, filter: filter ?? TrackFilter(), limit: limit,
+                                            account: account, serverOrder: serverOrder, view: view ?? .mine)
+        // Preserve the server cursor even if this page has no owned songs.
+        guard ownedAlbumOnly == true else { return page }
+        return TrackPage(items: page.items.albumPlayback(partial: true), next: page.next)
     }
 }
 

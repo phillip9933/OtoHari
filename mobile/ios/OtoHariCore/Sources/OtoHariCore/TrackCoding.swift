@@ -23,7 +23,7 @@ extension Track {
     private enum Keys: String, CodingKey {
         case id, title, artistName, albumId, albumTitle, loudness, seed, durationSeconds
         case artistId, dateAdded, albumArtistId, albumArtistName, year, format, coverTile, coverUrl
-        case sourceAudio, sampleRate, bitDepth, bitRate, channels, fileSizeBytes
+        case sourceAudio, sampleRate, bitDepth, bitRate, channels, fileSizeBytes, place, membership
         case artistMbid, releaseGroupMbid, recordingMbid, genre, trackNumber, discNumber
         case replaygainTrackGain, replaygainTrackPeak, replaygainAlbumGain, replaygainAlbumPeak
     }
@@ -63,7 +63,9 @@ extension Track {
                   format: sourceFormatLabel(try? values.decode(String.self, forKey: .format)),
                   coverTile: (try? values.decode(String.self, forKey: .coverTile)).flatMap(CollectionArt.trackTile)
                     ?? (try? values.decode(String.self, forKey: .coverUrl)).flatMap(CollectionArt.trackCover),
-                  sourceAudio: source)
+                  sourceAudio: source,
+                  membership: (try? values.decode(AlbumPlace.self, forKey: .place)) ??
+                      (try? values.decode(AlbumPlace.self, forKey: .membership)))
     }
 }
 

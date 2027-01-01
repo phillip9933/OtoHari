@@ -50,6 +50,7 @@ extension Library {
             switch destination {
             case .visual(let style): fullVisual = style
             case .dismiss: break
+            case .membershipChanged: libraryChanged()
             case .close: collapsePlayer()
             case .player: playerPane(.playing)
             case .queue: playerPane(.queue)
@@ -84,7 +85,7 @@ extension Library {
                        actions = player.current
                    },
                    showRating: { ratingTrack = player.current }, feedbackChanged: feedbackChanged, showQueue: { playerPane(.queue) },
-                   grid: layout ?? target.resolve(player.preferences.grids), artworkOpen: artwork, follow: follow, showSettings: { settings = true }, showSleep: { timerOpen = true },
+                   grid: layout ?? target.resolve(player.preferences.grids), artworkOpen: artwork, follow: follow, showSettings: { settings = true }, showSleep: { timerOpen = true }, expired: forget,
                    playlist: { playlistTool = .add([$0]) }, soundMix: { radioTrack = $0 },
                    fullVisual: { fullVisual = $0 }, feedbackRevision: revision)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -111,6 +112,7 @@ extension Library {
             actions = nil
             switch action {
             case .dismiss, .close: break
+            case .membershipChanged: libraryChanged()
             case .mix: radioTrack = track
             case .playlist: playlistTool = .add([track])
             case .visual(let style):
@@ -213,10 +215,71 @@ extension Library {
     }
 
 
+    private var phoneTrackCollection: Bool {
+        guard !television, let kind = detail?.kind else { return false }
+        return kind == .genre || kind == .similar || kind == .customMix
+    }
+
+    #if os(iOS)
+    private func trackCollectionHeader(_ pin: Pin) -> some View {
+        SubpageHeader(title: pin.title, eyebrow: pin.label(language),
+                      subtitle: pin.detail.isEmpty ? nil : pin.caption(language),
+                      backLabel: language[.back], back: backToList) {
+            CatalogPinAction(pin: pin)
+            if pin.kind == .genre { genreActions(pin) }
+        }
+    }
+
+    @ViewBuilder private func genreActions(_ pin: Pin) -> some View {
+        let station = pin.libraryRadio
+        let target = genreGuide(pin.key)
+        let songs = tracks
+        if station != nil || target != nil || !songs.isEmpty {
+            Menu {
+                if station != nil || target != nil {
+                    Section {
+                        if let station {
+                            Button { go(tab, station) } label: {
+                                Label(language[.exploreGenreRadio], systemImage: "radio")
+                            }
+                        }
+                        if let target {
+                            Button { guide = target } label: {
+                                Label(language[.exploreGenre], systemImage: "safari")
+                            }
+                        }
+                    }
+                }
+                if !songs.isEmpty {
+                    let scope = language[songs.count == 1 ? .sortLoadedTrack : .sortLoadedTracks]
+                        .replacingOccurrences(of: "{n}", with: String(songs.count))
+                    Section(scope) { phoneLoadedTrackActions(songs) }
+                }
+            } label: {
+                SubpageIconBadge(icon: "ellipsis_vertical")
+            }.accessibilityLabel(Text(language[.more]))
+        }
+    }
+
+    @ViewBuilder func phoneLoadedTrackActions(_ songs: [Track]) -> some View {
+        Button(language[.queueSelectTracks]) {
+            shuffling = nil
+            phoneSelection.activate(songs, local: tab == .downloads && detail == nil)
+        }
+        Button(language[.albumNext]) { shuffling = nil; player.enqueue(songs, placement: .next, session: session) }
+        Button(language[.addToUpNext]) { shuffling = nil; player.enqueue(songs, placement: .upNext, session: session) }
+        Button(language[.albumQueueEnd]) { shuffling = nil; player.enqueue(songs, placement: .end, session: session) }
+        if !session.offlineOnly {
+            Button(language[.queueToPlaylist]) { shuffling = nil; playlistTool = .add(songs) }
+        }
+    }
+    #endif
+
     @ViewBuilder var resultDetail: some View {
         if let detail {
             let candidate = player.downloads != nil && !loading && !failed ? detail.remembering(tracks) : detail
-            if !phoneArtist && !phonePlaylistDetail && (television || (detail.kind != .album && detail.kind != .mix && detail.kind != .radio)) {
+            if phoneArtistPin == nil && !phonePlaylistDetail && !phoneTrackCollection &&
+                (television || (detail.kind != .album && detail.kind != .mix && detail.kind != .radio)) {
                 HStack {
                     Button("Back", action: backToList)
                     Text(detail.title).lineLimit(1).foregroundStyle(.tint)
@@ -236,7 +299,9 @@ extension Library {
             }
             #endif
             #if os(iOS)
-            if detail.kind == .mix || detail.kind == .radio {
+            if phoneTrackCollection {
+                trackCollectionHeader(candidate)
+            } else if detail.kind == .mix || detail.kind == .radio {
                 let parts = daily.map { CollectionArt(mix: $0).parts } ?? []
                 PhonePlaylistTitle(session: session, pin: candidate,
                                    parts: parts.isEmpty ? model.gallery.art(detail.id).parts : parts,
@@ -272,10 +337,10 @@ extension Library {
                 #endif
             } else if detail.kind == .artist {
                 LibraryContent { self.artistHeader(detail) }
-            } else if !phonePlaylistDetail, let station = detail.libraryRadio {
+            } else if !phonePlaylistDetail && !phoneTrackCollection, let station = detail.libraryRadio {
                 Button(detail.kind == .genre ? language[.exploreGenreRadio] : detail.label + " radio") { go(tab, station) }
             }
-            if detail.kind == .genre, let target = genreGuide(detail.key) {
+            if !phoneTrackCollection && detail.kind == .genre, let target = genreGuide(detail.key) {
                 Button(language[.exploreGenre]) { guide = target }
             }
             if detail.kind == .radio && (!loading || reloadingBoard) && !failed {
@@ -344,11 +409,11 @@ extension Library {
             guard !session.offlineOnly, album.profileLoaded else { return nil }
             let place = album.profile?.place
             return AlbumMembership(session: session, access: permissions, pin: pin, place: place, expired: forget,
-                                   changed: libraryChanged, inMenu: place == .yours)
+                                   changed: libraryChanged, inMenu: place == .yours, mine: album.profile?.mineTrackCount)
         }
         return PhoneAlbumHeader(session: session, pin: pin, state: album, model: model, player: player,
                          turnCover: account.albumTurn.cover(for: pin, revision: revision), tracks: tracks, paged: next != nil, serverPlays: serverPlays,
-                         membership: membership, missingTracksExpired: missingTracksExpiration,
+                         membership: membership, serverView: serverAlbum, missingTracksExpired: missingTracksExpiration,
                          shuffle: { songs, natural in
             shuffleButton(songs, query: natural && more != nil && !home ? source : nil, albumStyle: true)
         }, action: { action in
@@ -361,7 +426,9 @@ extension Library {
             case .open(let target): go(tab, target)
             case .song(let track): actions = track
             case .play(let songs, let position, let natural):
-                player.play(songs, at: position, session: session, next: natural ? more : nil)
+                let partial = !serverAlbum && (album.profile?.mineTrackCount != nil || songs.count != tracks.count)
+                let next = natural ? more?.forAlbum(partial: partial) : nil
+                player.play(songs, at: position, session: session, next: next)
             case .select(let songs): phoneSelection.activate(songs)
             case .playlist(let songs): playlistTool = .add(songs)
             case .downloads(let draft): downloadDraft = draft
@@ -382,8 +449,12 @@ extension Library {
     }
 
     @ViewBuilder var playlistOptions: some View {
-        if model.canEdit && model.library.pages[.playlists].grid {
-            gridColumnPicker(.playlists)
+        if canOrganizePlaylists {
+            Button { playlistFolderPanel = .create } label: { Label("New folder", systemImage: "folder.badge.plus") }
+        }
+        if model.canEdit {
+            if model.library.pages[.playlists].grid { gridColumnPicker(.playlists) }
+            compactRowsOption(.playlists)
         }
         Button("Mix Builder") { builder = .library }
         if player.downloads != nil {
@@ -403,7 +474,8 @@ extension Library {
         return PhonePlaylistGrid(session: session, model: model, picks: picks, display: display,
                           remember: player.downloads != nil, open: { pick, rows in
             openCollection(pick, shelf: "item:rows:Playlists", neighbors: rows)
-        }, editSmart: editSmartPlaylist, player: player, expired: forget, page: page)
+        }, editSmart: editSmartPlaylist, file: canOrganizePlaylists ? { playlistFolderPanel = .file([$0]) } : nil,
+                          player: player, expired: forget, page: page)
     }
 
     func smartEditor(_ pin: Pin, close: @escaping () -> Void) -> SmartPlaylists {
@@ -414,6 +486,9 @@ extension Library {
 
     @ViewBuilder private func playlistActions(_ pin: Pin, shown: [Track], open: Binding<Bool>,
                                                editingSmart: Binding<Bool>) -> some View {
+        if model.canPin || currentPlaylist?.canEdit == true || pin.kind == .smart || pin.kind == .localSmart {
+            CollectionActionHeading(title: language[.signalLibraryActions])
+        }
         if model.canPin {
             Button { model.toggle(pin) } label: {
                 Label(language[model.layout.contains(pin) ? .unpinHome : .pinHome], systemImage: "pin")
@@ -429,6 +504,32 @@ extension Library {
                 Label("Edit smart playlist", systemImage: "pencil")
             }
         }
+        if !shown.isEmpty || pin.libraryRadio != nil {
+            Divider()
+            CollectionActionHeading(title: language[.signalPlayback])
+            if let radio = pin.libraryRadio {
+                Button { open.wrappedValue = false; go(tab, radio) } label: { Label("Playlist radio", systemImage: "radio") }
+            }
+            if !shown.isEmpty {
+                PhonePlaylistQueueActions(online: !session.offlineOnly) { action in
+                    open.wrappedValue = false
+                    shuffling = nil
+                    switch action {
+                    case .select: phoneSelection.activate(shown)
+                    case .next: player.enqueue(shown, placement: .next, session: session)
+                    case .upNext: player.enqueue(shown, placement: .upNext, session: session)
+                    case .end: player.enqueue(shown, placement: .end, session: session)
+                    case .playlist: playlistTool = .add(shown)
+                    }
+                }
+            }
+            Divider()
+        }
+        if pin.kind == .playlist, canOrganizePlaylists {
+            PhoneFolderAction(label: "Move to folder", icon: "folder", sheet: folderSheet(.file([pin])) {
+                open.wrappedValue = false
+            })
+        }
         WebDetail(url: session.webPage(pin), label: "Open playlist in web app") { open.wrappedValue = false }
         PlaylistCoverButton(session: session, pin: pin, tracks: tracks, expired: forget, changed: applyCover)
         if currentPlaylist?.canShare == true {
@@ -443,22 +544,6 @@ extension Library {
         }
         if account.remembered, let owner = model.storageKey {
             PlaylistActionButton(owner: owner, pin: pin)
-        }
-        if let radio = pin.libraryRadio {
-            Button { open.wrappedValue = false; go(tab, radio) } label: { Label("Playlist radio", systemImage: "radio") }
-        }
-        if !shown.isEmpty {
-            PhonePlaylistQueueActions(online: !session.offlineOnly) { action in
-                open.wrappedValue = false
-                shuffling = nil
-                switch action {
-                case .select: phoneSelection.activate(shown)
-                case .next: player.enqueue(shown, placement: .next, session: session)
-                case .upNext: player.enqueue(shown, placement: .upNext, session: session)
-                case .end: player.enqueue(shown, placement: .end, session: session)
-                case .playlist: playlistTool = .add(shown)
-                }
-            }
         }
         if let store = player.downloads, !tracks.isEmpty {
             if !shown.isEmpty { DownloadControl(store: store, tracks: shown, browseAction: true) }
@@ -538,31 +623,45 @@ extension Library {
         }.buttonStyle(.plain)
     }
 
-    private func phoneTransport(_ tracks: [Track], actionsLabel: String) -> some View {
-        ViewThatFits(in: .horizontal) {
+    private func phoneTransport(_ tracks: [Track], actionsLabel: String?, next: QueueContinuation? = nil) -> some View {
+        let play: () -> Void = {
+            shuffling = nil
+            player.play(tracks, at: 0, session: session, next: next)
+        }
+        let moreButton = actionsLabel.map { label in
+            PageAction(label: label, icon: "ellipsis_vertical") { offerTracks(tracks) }
+        }
+        return ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
-                PlaylistPlayButton { shuffling = nil; player.play(tracks, at: 0, session: session) }
-                playlistShuffle(tracks)
+                PlaylistPlayButton { play() }
+                if next != nil { shuffleButton(tracks, query: source, albumStyle: true) }
+                else { playlistShuffle(tracks) }
                 Spacer(minLength: 0)
-                PageAction(label: actionsLabel, icon: "ellipsis_vertical") { offerTracks(tracks) }
+                moreButton
             }
             HStack {
-                PhoneAlbumButton(label: "Play", icon: "play", active: true) {
-                    shuffling = nil; player.play(tracks, at: 0, session: session)
-                }
-                shuffleButton(tracks, query: nil, albumStyle: true)
+                PhoneAlbumButton(label: language[.play], icon: "play", active: true, action: play)
+                shuffleButton(tracks, query: next == nil ? nil : source, albumStyle: true)
                 Spacer()
-                PageAction(label: actionsLabel, icon: "ellipsis_vertical") { offerTracks(tracks) }
+                moreButton
             }
         }
     }
     #endif
 
-    private func songTransport(_ tracks: [Track]) -> some View {
-        HStack {
-            if !phoneArtist {
-                Button("Play") { shuffling = nil; player.play(tracks, at: 0, session: session, next: more) }
-                shuffleButton(tracks, query: more != nil && !home ? source : nil)
+    private var serverAlbum: Bool {
+        history.last?.source.albumView == .server && session.libraryAccess?.restricted == false
+    }
+
+    private func songTransport(_ rows: [Track]) -> some View {
+        let partial = detail?.kind == .album && !serverAlbum && album.profile?.mineTrackCount != nil
+        let tracks = detail?.kind == .album ? rows.albumPlayback(partial: partial, serverView: serverAlbum) : rows
+        let ownedOnly = partial || tracks.count != rows.count
+        let next = more?.forAlbum(partial: ownedOnly)
+        return HStack {
+            if !phoneArtist && !tracks.isEmpty {
+                Button("Play") { shuffling = nil; player.play(tracks, at: 0, session: session, next: next) }
+                shuffleButton(tracks, query: next != nil && !ownedOnly && !home ? source : nil)
             }
             Button { offerTracks(tracks) } label: {
                 Label("More for \(tracks.count) tracks", systemImage: "ellipsis.circle")
@@ -579,6 +678,9 @@ extension Library {
         if (!phoneSearch || searchSongActions) && !tracks.isEmpty && (television || albumPin == nil) {
             #if os(iOS)
             if detail?.kind == .mix, daily != nil { phoneTransport(tracks, actionsLabel: "Mix actions") }
+            else if phoneTrackCollection {
+                phoneTransport(tracks, actionsLabel: detail?.kind == .genre ? nil : "More for \(tracks.count) tracks", next: more)
+            }
             else if tab == .downloads && detail == nil { phoneTransport(tracks, actionsLabel: "More for \(tracks.count) tracks") }
             else if !phoneCategory && detail?.kind != .radio { songTransport(tracks) }
             #else
@@ -613,7 +715,7 @@ extension Library {
                         }, more: { shuffling = nil; actions = track }
                     ).selectSong(tracks, at: index)
                 }
-            } else if detail?.kind == .radio || (phoneSearch && tab == .all) {
+            } else if phoneTrackCollection || detail?.kind == .radio || (phoneSearch && tab == .all) {
                 phoneLibraryTracks(tracks, page: .tracks, metrics: metrics, split: split)
             } else if let page = phoneLibraryPage ?? searchPage, page == .tracks || page == .favorites {
                 phoneLibraryTracks(tracks, page: page, metrics: metrics, split: split)
@@ -622,7 +724,15 @@ extension Library {
             regularSongRows(tracks)
             #endif
         }
-        if next != nil && !loading && !failed { Button("Load more") { refresh() } }
+        if next != nil && !loading && !failed {
+            #if os(iOS)
+            Button(language[.loadMore]) { refresh() }
+                .listeningSecondary()
+                .accessibilityIdentifier("library-results-load-more")
+            #else
+            Button("Load more") { refresh() }
+            #endif
+        }
     }
 
     @ViewBuilder private func regularSongRows(_ tracks: [Track]) -> some View {
@@ -770,6 +880,9 @@ extension Library {
 
     func heading(_ title: String) -> some View {
         Text(title).font(.headline).foregroundStyle(uiColors.heading).frame(maxWidth: .infinity, alignment: .leading)
+            #if os(iOS)
+            .needleHeading(title)
+            #endif
     }
 
     func musicRow(_ title: String, _ subtitle: String, active: Bool = false,
@@ -805,6 +918,13 @@ extension Library {
             go(.playlists, target, replaceCopy: true)
         }
         .background { widgetActionTarget }
+        .background {
+            RequestAlertTarget(session: session, ready: phase == .active && model.storageKey != nil &&
+                !settings && !requests && !session.offlineOnly && pendingSong == nil && actions == nil) { _ in
+                expanded = false
+                openRequestsTab()
+            }
+        }
         .task(id: phase == .active && model.storageKey != nil && !session.offlineOnly &&
               pendingSong == nil && !libraryOnly && actions == nil && !catalog) {
             guard phase == .active, model.storageKey != nil, !session.offlineOnly,

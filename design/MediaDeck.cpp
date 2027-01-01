@@ -106,8 +106,16 @@ Color chassis(Model model, double x, double y, double n) {
     Color c = base * film + gray((model == HiFi ? line * 1.65 : line * .45) + n * 3.8);
     if (model == Portable || model == Blue)
         c = c + gray(39 * gauss((e - 190) / 203) + 17 * gauss(y / 81) - 9 * gauss((x - 612) / 196));
-    double d = box(x - 500, y - 500, 499, 499, model == Portable ? 69 : 37);
-    double a = bevel(x - 500, y - 500, 499, 499, model == Portable ? 69 : 37);
+    if (model == Portable) {
+        // Edge-to-edge graphite body and closely spaced horizontal machining.
+        // Keep the lid seam, key centre lines and spindle in legacy coordinates.
+        double sheen = 22 * gauss((e - 213) / 248) + 33 * gauss(y / 195) +
+                       7 * gauss((e - 839) / 120) - 6 * gauss((x - 590) / 194);
+        double milling = 2.6 * cos(y * 1.55) + 2.4 * n + .63 * line;
+        return Color(0x303235) * (1.08 - .21 * y / 1000) + gray(sheen + milling);
+    }
+    double d = box(x - 500, y - 500, 499, 499, 37);
+    double a = bevel(x - 500, y - 500, 499, 499, 37);
     double l = step((d + 25) / 23);
     c = c * (1 - l * .38) + gray(l * (a * 82 + 17) + (99 + 65 * a) * gauss((d + 6) / 2.1));
     if (d > -3)
@@ -174,11 +182,18 @@ void keyboard(Pixel &p, Model model, double x, double y, double n) {
             gray(9 * gauss((d - 4) / 2) + n * 2);
     else {
         Color base = amber ? Color(0xf67929) : Color(0x353432);
+        if (model == Portable)
+            base = amber ? Color(0xf16519) : Color(0x232427);
         double k = (v + 5) / 55;
         c = base * (1 - .14 * k - .16 * sq(k) + .05 * cos(.025 * u)) +
             gray(38 * gauss((k + .68) / .35) + 13 * gauss((u + 32) / 38) + n * 4 - 9 * gauss((k - .58) / .21));
         // Polished top lip and a fine witness line along the skirt of each key.
         c = c + gray(34 * gauss((k + .85) / .052) + 17 * gauss((k - .83) / .046));
+        if (model == Portable) {
+            // Glazed keys, with a warm line on the return edge of the orange rocker.
+            c = c + gray(34 * gauss((k + .96) / .39) + 13 * gauss((k - .95) / .23));
+            if (amber) c = c + Color(31, -9, -2) * gauss((k - .58) / .35);
+        }
         double edge = step((d + 10) / 10);
         c = c * (1 - edge * .34) +
             gray((41 + 73 * light) * edge + (29 + 55 * max(0., light)) * gauss((d + 2.4) / 1.38));
@@ -342,11 +357,11 @@ Pixel disc(Model m, double x, double y, double n) {
     // Iridescent data layer and clear spindle. Leave enough glass transparent
     // for the rotating cover or printed label underneath to remain legible.
     p = {0, 0};
-    if (r > 305) {
+    if (r > (dark ? 311 : 305)) {
         if (r > 337)
             p.solid(gray(23 + 34 * gauss((r - 339) / .75) + 62 * gauss((r - 343) / 1.4)));
         else if (r > 319)
-            p.solid(prism(a, r) + gray(n * 4 + 32 * gauss((r - 335) / 1.1)));
+            p.solid(mix(prism(a, r), steel(a + .34, n), dark ? .75 : .0) + gray(n * 4 + 32 * gauss((r - 335) / 1.1)));
         else if (r > 316)
             p.solid(steel(a) * .64);
         else
@@ -468,7 +483,7 @@ void lettering(Map &map, int rgb, double x, double y, double size, const char *t
 }
 void print(Map &main, Map &paint, Model m) {
     bool dark = m == Blue || m == Portable;
-    const int pen = m == Portable ? 0xecdcb7 : dark ? 0xf3ede1 : 0x292624;
+    const int pen = m == Portable ? 0xf3d797 : dark ? 0xf3ede1 : 0x292624;
     auto stamp = [&](double x, double y, double size, const char *text, double anchor = 0,
                      const char *face = "DejaVu Sans") {
         lettering(main, pen, x, y, size, text, anchor, face);
@@ -494,11 +509,11 @@ void print(Map &main, Map &paint, Model m) {
         cairo_stroke(c);
     } else {
         if (dark)
-            stamp(500, 87, 53, "オトハリ", .5, "Noto Sans CJK JP");
+            stamp(500, 86, 56, "オトハリ", .5, "Noto Sans CJK JP");
         else
             stamp(65, 130, 33, "オトハリ", 0, "Noto Sans CJK JP");
-        stamp(927, 556, 22, "D A C", 1);
-        stamp(927, 585, 17, "1 BIT", 1);
+        stamp(dark ? 951 : 927, 556, 22, "D A C", 1);
+        stamp(dark ? 951 : 927, 585, 17, "1 BIT", 1);
         auto logo = cairo_image_surface_create_from_png("cd-logo.png");
         if (cairo_surface_status(logo) != CAIRO_STATUS_SUCCESS)
             std::abort();
@@ -526,7 +541,7 @@ void plate(Model m, const std::string &name) {
             double x = (i + .5) * 1000 / edge, y = (j + .5) * 1000 / edge, n = grain(i % 47, j % 29);
             Pixel p = m <= HiFi ? cassette(m, x, y, n) : disc(m, x, y, n);
             double d = box(x - 500, y - 500, 499, 499, m == Portable ? 69 : 37);
-            double alpha = clamp(.5 - d);
+            double alpha = m == Portable ? 1 : clamp(.5 - d);
             a[i] = raster(p.c, p.alpha * alpha);
             b[i] = raster(0xffffff, p.paint * alpha);
             c[i] = raster(0xffffff, p.shell);

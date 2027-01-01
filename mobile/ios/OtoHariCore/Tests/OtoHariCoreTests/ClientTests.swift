@@ -1514,6 +1514,29 @@ extension ClientTests {
         XCTAssertTrue(calls.last?.url?.path.hasSuffix("/albums/track-popularity") == true)
     }
 
+    func testAlbumCountAvailabilityDistinguishesPendingAndUnreportedTracks() {
+        let tracks = ["a", "b", "c"].map { Track(id: $0, title: $0, artistName: "Artist", albumId: "record01", albumTitle: "Album") }
+        let partial = ["a": 0, "c": 4]
+        func status(offline: Bool = false, paged: Bool = false, loading: Bool = false,
+                    counts: [String: Int]? = nil) -> AlbumListenStatus {
+            .resolve(offline: offline, paged: paged, loading: loading, tracks: tracks, listens: counts ?? partial)
+        }
+        XCTAssertEqual(status(offline: true, paged: true), .offline)
+        XCTAssertEqual(status(paged: true, loading: true), .paged)
+        XCTAssertEqual(status(loading: true), .loading)
+        XCTAssertEqual(status(counts: ["other": 45]), .missing)
+        XCTAssertEqual(status(), .partial)
+        XCTAssertEqual(status(counts: ["a": 0, "b": 5, "c": 4]), .ready)
+        XCTAssertEqual(AlbumTrackOrder.most.ordered([0, 1, 2], tracks: tracks, listens: partial), [2, 0, 1])
+        XCTAssertEqual(AlbumTrackOrder.fewest.ordered([0, 1, 2], tracks: tracks, listens: partial), [0, 2, 1])
+        let states: [AlbumListenStatus] = [.offline, .paged, .loading, .missing, .partial, .ready]
+        XCTAssertEqual(states.filter(\.canSort), [.partial, .ready])
+        for language in AppLanguage.allCases {
+            XCTAssertEqual(Set(states.map { language[$0.label] }).count, 6)
+            XCTAssertEqual(Set(AlbumTrackOrder.allCases.map { language[$0.title] }).count, 4)
+        }
+    }
+
     func testAlbumTiersDistinguishStandoutsFromListenerOutliers() {
         let counts: Row = ["a": ["listens": 80000, "listeners": 12000], "b": ["listens": 90000, "listeners": 100],
                            "c": ["listens": 12, "listeners": 10], "d": ["listens": -1, "listeners": 50000]]

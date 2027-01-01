@@ -23,7 +23,7 @@ final class ByEarVisit: ObservableObject {
     init(seed: Track?) { self.seed = seed }
 }
 
-struct ByEar<Dock: View>: View {
+struct ByEar: View {
     @Environment(\.appLanguage) private var language
     @Environment(\.listeningColors) private var colors
     let session: DroppedNeedle.LibrarySession
@@ -33,7 +33,6 @@ struct ByEar<Dock: View>: View {
     let play: ([Track], Int) -> Void
     let station: (Pin) -> Void
     let close: () -> Void
-    let dock: Dock
     let inset: CGFloat
     let interactive: Bool
     @State private var choosing = false
@@ -54,14 +53,49 @@ struct ByEar<Dock: View>: View {
         choosing = true
     }
 
+    @State private var status: SoundStatus?
+    @State private var tool: SoundTool?
+
     var body: some View {
+        bench
+            .task(id: session.offlineOnly) {
+                status = nil
+                guard !session.offlineOnly, player.downloads?.online != false else { return }
+                do {
+                    let available = try await session.soundStatus()
+                    try Task.checkCancellation()
+                    if available.enabled { status = available }
+                } catch {
+                    if !Task.isCancelled, case DNError.signedOut = error { expired() }
+                }
+            }
+            .fullScreenCover(item: $tool) { selected in
+                SoundExplorer(session: session, tool: selected, seed: seed, expired: expired,
+                    play: { tracks, index in tool = nil; play(tracks, index) }, close: { tool = nil })
+                    .padding(inset)
+                    .background(colors.canvas.ignoresSafeArea())
+            }
+    }
+
+    @ViewBuilder private var tools: some View {
+        if let status, !session.offlineOnly {
+            HStack {
+                ForEach(SoundTool.allCases.filter { $0 != .map || status.mapped > 0 }) { choice in
+                    Button(language[choice.title]) { starting = nil; tool = choice }.listeningSecondary()
+                }
+            }
+            if status.indexing { Text(language[.earPending]).font(.caption).foregroundStyle(colors.muted) }
+        }
+    }
+
+    @ViewBuilder private var bench: some View {
         #if os(iOS)
         Group {
             if let seed {
                 VStack(alignment: .leading, spacing: 12) {
                     byEarHeader(allowChange: true)
+                    tools
                     results(seed)
-                        .modifier(PhoneDock(controls: dock, inset: inset))
                 }
                 .navigationDestination(isPresented: $choosing) {
                     VStack(alignment: .leading, spacing: 12) {
@@ -69,7 +103,7 @@ struct ByEar<Dock: View>: View {
                         seedPickerContent
                     }
                     .padding(inset)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .modifier(PhoneDockPage())
                     .background(colors.canvas.ignoresSafeArea())
                     .toolbar(.hidden, for: .navigationBar)
                     .interactivePop(enabled: interactive)
@@ -77,6 +111,7 @@ struct ByEar<Dock: View>: View {
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     byEarHeader(allowChange: false)
+                    tools
                     seedPickerContent
                 }
             }
@@ -101,6 +136,7 @@ struct ByEar<Dock: View>: View {
                     }
                 }
             }
+            if !choosing { tools }
             if search {
                 seedPickerContent
             } else if let seed {
@@ -315,7 +351,7 @@ struct ByEar<Dock: View>: View {
     private func load() async {
         guard let seed, visit.matches.isEmpty else { return }
         do {
-            let rows = try await session.soundMatches(seed.id)
+            let rows = try await session.soundMatches(seed.id, place: seed.membership)
             try Task.checkCancellation()
             visit.matches = rows
             selectMatch(rows.first?.track.id)
@@ -329,7 +365,7 @@ struct ByEar<Dock: View>: View {
 }
 
 // Dismissing this picker cancels its lookup without reloading the current sound matches.
-private struct SoundSeedPicker<ResultRow: View>: View {
+struct SoundSeedPicker<ResultRow: View>: View {
     @Environment(\.appLanguage) private var language
     private struct Lookup: Equatable {
         let term: String

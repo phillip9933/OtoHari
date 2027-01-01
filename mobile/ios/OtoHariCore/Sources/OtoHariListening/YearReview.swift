@@ -5,7 +5,6 @@ import OtoHariHome
 import OtoHariPlayback
 
 struct YearActions {
-    let settings: () -> Void
     let selectYear: (Int) -> Void
 }
 
@@ -51,9 +50,6 @@ struct YearReview: View {
                 Text(year == 0 ? "Your Year" : String(year)).font(.title2.bold()).foregroundStyle(uiColors.accent)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                if let phone {
-                    PageAction(label: language[.settings], icon: "menu", action: phone.settings)
-                }
             }
             #else
             HStack {

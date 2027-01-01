@@ -4,19 +4,15 @@ import OtoHariCore
 import OtoHariHome
 import OtoHariPlayback
 
-enum PhoneSurfaceRole { case panel, control, action, dock }
+enum PhoneSurfaceRole { case panel, control, action, dock, toolbar }
 
 extension View {
     @ViewBuilder func phoneSurface<S: InsettableShape>(_ color: Color, in shape: S, role: PhoneSurfaceRole = .panel,
                                                        visible: Bool = true, preview: PanelSurface? = nil,
                                                        extendBelow: Bool = false) -> some View {
         #if os(iOS)
-        background {
-            if visible {
-                PhoneSurface(fill: color, shape: shape, role: role, preview: preview)
-                    .ignoresSafeArea(.container, edges: extendBelow ? .bottom : [])
-            }
-        }
+        modifier(PhoneSurfaceMaterial(fill: color, shape: shape, role: role, visible: visible,
+                                      preview: preview, extendBelow: extendBelow))
         #else
         background(visible ? color : .clear, in: shape)
         #endif
@@ -45,6 +41,47 @@ struct PhoneInterfaceScope: ViewModifier {
     }
 }
 
+/// Glass belongs on floating controls. Keep content cards, the tablet rail and
+/// primary action fills legible without stacking glass surfaces inside them.
+private struct PhoneSurfaceMaterial<S: InsettableShape>: ViewModifier {
+    @Environment(\.phoneAppearance) private var appearance
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+    let fill: Color
+    let shape: S
+    let role: PhoneSurfaceRole
+    let visible: Bool
+    let preview: PanelSurface?
+    let extendBelow: Bool
+
+    func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), visible, !reduceTransparency, contrast == .standard,
+           (preview ?? appearance.surface) == .glass,
+           role == .toolbar || (role == .dock && appearance.floating && !extendBelow) || preview == .glass {
+            let glass = Glass.regular.tint(fill.opacity(0.46))
+            content.glassEffect(role == .toolbar ? glass.interactive() : glass, in: shape)
+                .environment(\.colorScheme, colors.dark ? .dark : .light)
+        } else {
+            fallback(content)
+        }
+        #else
+        fallback(content)
+        #endif
+    }
+
+    private func fallback(_ content: Content) -> some View {
+        content.background {
+            if visible {
+                PhoneSurface(fill: fill, shape: shape, role: role, preview: preview)
+                    .ignoresSafeArea(.container, edges: extendBelow ? .bottom : [])
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
 // System materials survive scene suspension without retaining a paused
 // UIViewPropertyAnimator in each scrolling cell.
 private struct PhoneBackdrop: View {
@@ -68,15 +105,24 @@ private struct PhoneSurface<S: InsettableShape>: View {
     @Environment(\.phoneAppearance) private var appearance
     @Environment(\.listeningColors) private var colors
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     let fill: Color
     let shape: S
     let role: PhoneSurfaceRole
     let preview: PanelSurface?
 
     var body: some View {
-        let style = reduceTransparency ? PanelSurface.solid : preview ?? appearance.surface
+        let style = reduceTransparency || contrast == .increased ? PanelSurface.solid : preview ?? appearance.surface
         if style == .solid {
             shape.fill(fill)
+        } else if style == .glass && PhoneChrome.supportsGlass {
+            if role == .dock {
+                // Edge-attached bars and the tablet rail need a continuous
+                // background all the way through the system safe area.
+                shape.fill(.regularMaterial).overlay(shape.fill(fill.opacity(0.78)))
+            } else {
+                shape.fill(fill)
+            }
         } else {
             let glass = style == .glass
             let alpha = role == .action ? 0.90 : glass ? 0.82 : 0.77 + Double(appearance.blur) * 0.005
@@ -189,7 +235,7 @@ struct PhoneInterfaceSettings: View {
                     }.clipped()
                     .overlay {
                         HStack(spacing: 5) {
-                            AppGlyph(name: "play_filled").frame(width: 13, height: 13)
+                            Image(systemName: "play.fill").font(.system(size: 13, weight: .semibold))
                             VStack(alignment: .leading, spacing: 3) {
                                 Capsule().frame(height: 2)
                                 Capsule().frame(height: 2).padding(.trailing, 12).opacity(0.55)
@@ -246,7 +292,7 @@ struct PhoneInterfaceSettings: View {
                 Text(language[.transitionGuide]).font(.footnote).foregroundStyle(colors.muted)
             }.padding(.horizontal, 16).padding(.vertical, 12)
                 .phoneSurface(colors.surface, in: shape)
-            Button { update { $0.resetStyle() } } label: {
+            Button { update { $0.resetStyle(surface: PhoneChrome.supportsGlass ? .glass : .solid) } } label: {
                 Text(language[.restoreStyle]).font(.body.weight(.semibold))
                     .foregroundStyle(colors.text).padding(.horizontal, 16).frame(minHeight: 44)
                     .phoneSurface(colors.raised, in: shape, role: .control)

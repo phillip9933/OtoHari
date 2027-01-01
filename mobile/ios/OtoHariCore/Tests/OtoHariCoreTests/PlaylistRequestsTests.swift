@@ -24,6 +24,8 @@ final class PlaylistRequestsTests: XCTestCase {
             guard self.calls.count <= replies.count else { throw DNError.invalidResponse }
             let body = replies[self.calls.count - 1]
             if body == "gone" { return Reply(status: 404, data: Data()) }
+            if body == "busy" { return Reply(status: 409, data: Data()) }
+            if body == "invalid" { return Reply(status: 400, data: Data()) }
             if body == "lost" { throw DNError.invalidResponse }
             return Reply(status: request.httpMethod == "POST" ? 202 : 200, data: Data(body.utf8))
         }, now: { 0 }, wait: { _ in })
@@ -31,6 +33,61 @@ final class PlaylistRequestsTests: XCTestCase {
     }
     private func payload(_ index: Int) throws -> [String:String] {
         try JSONDecoder().decode([String:String].self, from: XCTUnwrap(calls[index].httpBody))
+    }
+
+    private var modern: String { state.replacingOccurrences(of: #""entries""#, with: #""requestable_songs":2,"entries""#) }
+    private var running: String {
+        modern.replacingOccurrences(of: #""entries""#, with: #""track_request_job":{"state":"running","resolved":1,"total":2},"entries""#)
+    }
+
+    func testBulkSongsKeepTheirKeyAcrossRetriesAndReportQueuedOrCompleted() async throws {
+        let completed = #"{"state":"completed","unresolved":1,"# + String(result.dropFirst())
+        let api = try session(doc, modern, doc, modern, "lost", doc, modern, #"{"state":"queued","total":2}"#,
+                              doc, modern, completed)
+        let snapshot = try await api.reviewPlaylistRequests("p")
+        let review = try XCTUnwrap(snapshot)
+        XCTAssertEqual(review.songs, 2)
+        let ask = try XCTUnwrap(PlaylistAsk(review, song: true))
+        do { _ = try await api.requestMissing(ask); XCTFail() } catch DNError.invalidResponse {}
+        let progress = try await api.requestMissing(ask)
+        XCTAssertEqual(progress, "DN is checking songs (2). Refresh to see progress.")
+        XCTAssertEqual(calls[4].url?.path, "/dn/api/v3/playlists/p/request-tracks")
+        XCTAssertEqual(try payload(4).count, 1)
+        XCTAssertEqual(try payload(4)["idempotency_key"], try payload(7)["idempotency_key"])
+        let receipt = try await api.requestMissing(XCTUnwrap(PlaylistAsk(review, song: true)))
+        XCTAssertEqual(receipt, "1 song requested · 1 unmatched · Awaiting approval · 1 over quota")
+        XCTAssertNotEqual(try payload(4)["idempotency_key"], try payload(10)["idempotency_key"])
+    }
+
+    func testCompetingBatchReportsProgressAndInvalidKeyRequiresFreshReview() async throws {
+        let api = try session(doc, modern, doc, modern, "busy", doc, modern, "invalid")
+        let snapshot = try await api.reviewPlaylistRequests("p")
+        let ask = try XCTUnwrap(PlaylistAsk(try XCTUnwrap(snapshot), song: true))
+        let response = try await api.requestMissing(ask)
+        XCTAssertEqual(response, "DN is already checking songs for this playlist. Refresh to see progress.")
+        do { _ = try await api.requestMissing(ask); XCTFail() } catch is PlaylistChanged {}
+    }
+
+    func testLegacyOrRunningOrChangedSongBatchNeverPosts() async throws {
+        let failed = modern.replacingOccurrences(of: #""entries""#, with: #""track_request_job":{"state":"failed","reason":"private"},"entries""#)
+        let api = try session(doc, state, doc, modern, doc, state, doc, running, doc, running, doc, failed,
+                              doc, modern.replacingOccurrences(of: #"songs":2"#, with: #"songs":3"#))
+        let legacy = try await api.reviewPlaylistRequests("p")
+        XCTAssertNil(PlaylistAsk(try XCTUnwrap(legacy), song: true))
+        let snapshot = try await api.reviewPlaylistRequests("p")
+        let ask = try XCTUnwrap(PlaylistAsk(try XCTUnwrap(snapshot), song: true))
+        do { _ = try await session().requestMissing(ask); XCTFail() } catch is PlaylistChanged {}
+        for _ in 0..<2 {
+            do { _ = try await api.requestMissing(ask); XCTFail() } catch is PlaylistChanged {}
+        }
+        let progress = try await api.reviewPlaylistRequests("p")
+        XCTAssertEqual(progress?.songNotice, "Checked 1 of 2 songs. Refresh to see progress.")
+        XCTAssertNil(PlaylistAsk(try XCTUnwrap(progress), song: true))
+        let failure = try await api.reviewPlaylistRequests("p")
+        XCTAssertEqual(failure?.songNotice, "Couldn’t finish checking the songs.")
+        XCTAssertNotNil(PlaylistAsk(try XCTUnwrap(failure), song: true))
+        do { _ = try await api.reviewPlaylistRequests("p"); XCTFail() } catch is PlaylistChanged {}
+        XCTAssertTrue(calls.allSatisfy { $0.httpMethod == "GET" })
     }
 
     func testEntryIdentityAndAlbumRetryKeys() async throws {
