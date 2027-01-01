@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import app.otohari.playback.LibraryPlayer
 import java.text.DateFormat
@@ -38,8 +39,13 @@ internal class Decision(val label: String, val effect: String, val send: suspend
 
 @Composable
 internal fun ColumnScope.RequestList(account: DroppedNeedle.Session, player: app.otohari.playback.LibraryPlayer, television: Boolean, foreground: Boolean,
-                                     expired: () -> Unit, close: () -> Unit) {
-    var lane by remember { mutableStateOf(RequestLane.Mine) }
+                                     expired: () -> Unit, close: () -> Unit) =
+    RequestList(account, player, television, foreground, expired, null, close)
+
+@Composable
+internal fun ColumnScope.RequestList(account: DroppedNeedle.Session, player: app.otohari.playback.LibraryPlayer, television: Boolean,
+                                     foreground: Boolean, expired: () -> Unit, launch: PlaylistLaunch?, close: () -> Unit) {
+    var lane by remember { mutableStateOf(launch?.requestLane ?: RequestLane.Mine) }
     var page by remember { mutableIntStateOf(1) }
     var refresh by remember { mutableIntStateOf(0) }
     var entry by remember { mutableStateOf<RequestEntry?>(null) }
@@ -53,6 +59,18 @@ internal fun ColumnScope.RequestList(account: DroppedNeedle.Session, player: app
     var historyPage by remember { mutableIntStateOf(1) }
     var filter by remember { mutableStateOf(RequestHistoryFilter()) }
     var expanded by remember { mutableStateOf(false) }
+    if (RequestAlerts.preview && !television && launch != null) LaunchedEffect(launch.requestLane) {
+        val destination = launch.requestLane ?: return@LaunchedEffect
+        launch.dismiss()
+        downloads = false
+        playlists = false
+        wanted = false
+        lane = destination
+        page = 1
+        historyPage = 1
+        filter = RequestHistoryFilter()
+        refresh++
+    }
     if (downloads) {
         ServerDownloadList(account, player, television, foreground, expired) { downloads = false; refresh++ }
         return
@@ -161,20 +179,27 @@ internal fun ColumnScope.RequestList(account: DroppedNeedle.Session, player: app
                 }
                 if (lane == RequestLane.Approvals) Key("Playlist and library approvals") { playlists = true; message = "" }
             } else PhoneRequestHeader(false, close, ::showDownloads)
-            if (message.isNotEmpty()) Text(message, color = muted)
-            if (failed) {
-                Text("Couldn’t load requests. Check your connection, access or server version.", color = muted)
-                if (page > 1) Key("First page") { page = 1 }
-            } else if (activity == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (television && message.isNotEmpty()) Text(message, color = muted)
+            if (failed && television) {
+                val language = LocalLanguage.current.active
+                Text(language[InterfaceLabel.RequestLoadFailed], color = muted)
+                if (page > 1) Key(language[InterfaceLabel.FirstRequestPage]) { page = 1 }
+            } else if (!failed && activity == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (!television || activity != null) {
                 val empty = if (lane == RequestLane.Approvals) "No individual approvals." else "No requests here."
                 if (television && activity?.items?.isEmpty() == true) Text(empty, color = muted)
                 BrowseViewport(!television, activity == null && !failed && refresh > 0, ::reload) {
+                    val showAlerts = RequestAlerts.preview && inlineHistory && player.downloads != null
+                    val showMessage = !television && message.isNotEmpty()
                     LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(
                         top = if (television) 14.dp else 0.dp,
-                        bottom = if (activity != null && activity.pages > 1) 14.dp else 14.dp + LocalDockInset.current)) {
+                        bottom = 14.dp + LocalDockInset.current)) {
                         if (!television) {
-                            item { RequestLink("Wanted watches", R.drawable.oh_eye) { wanted = true; message = "" } }
+                            if (showMessage) item { Text(message, color = muted) }
+                            if (showAlerts) item { RequestAlertSwitch(account) }
+                            if (lane != RequestLane.History) item {
+                                RequestLink("Wanted watches", R.drawable.oh_eye) { wanted = true; message = "" }
+                            }
                             if (lane == RequestLane.Approvals) item {
                                 RequestLink("Playlist and library approvals", R.drawable.oh_list_music) { playlists = true; message = "" }
                             }
@@ -199,7 +224,16 @@ internal fun ColumnScope.RequestList(account: DroppedNeedle.Session, player: app
                                     }
                                 }
                             }
-                            if (activity?.items?.isEmpty() == true) item { Text(empty, color = muted) }
+                            if (failed) item {
+                                val language = LocalLanguage.current.active
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(language[InterfaceLabel.RequestLoadFailed], color = muted)
+                                    SecondaryButton(onClick = ::reload) { Text(language[InterfaceLabel.Retry]) }
+                                    if (page > 1) TextButton(onClick = { page = 1 }) {
+                                        Text(language[InterfaceLabel.FirstRequestPage])
+                                    }
+                                }
+                            } else if (activity?.items?.isEmpty() == true) item { Text(empty, color = muted) }
                         }
                         items(activity?.items.orEmpty()) { row ->
                             val handle = row.request
@@ -249,21 +283,27 @@ internal fun ColumnScope.RequestList(account: DroppedNeedle.Session, player: app
                             if (past != null && past.pages > 1) item {
                                 fun go(number: Int) {
                                     historyPage = number
-                                    scope.launch { scroll.scrollToItem(2 + (activity?.items?.size ?: 0)) }
+                                    // Wanted, Active and its rows precede History, plus optional notices.
+                                    val header = 2 + (activity?.items?.size ?: 0) + listOf(showAlerts, showMessage).count { it }
+                                    scope.launch { scroll.scrollToItem(header) }
                                 }
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween) {
-                                    TextButton({ go(past.page - 1) }, enabled = past.page > 1) { Text("Previous") }
-                                    Text(past.page.toString() + " / " + past.pages)
-                                    TextButton({ go(past.page + 1) }, enabled = past.page < past.pages) { Text("Next") }
+                                RequestPages(past.page, "${past.page} / ${past.pages}", past.page < past.pages, ::go)
+                            }
+                        } else if (!television) {
+                            if (activity != null && activity.pages > 1) item {
+                                RequestPages(page, "$page / ${activity.pages}", page < activity.pages) {
+                                    page = it
+                                    message = ""
                                 }
                             }
-                        } else if (!television) item {
-                            RequestLink("My active", R.drawable.oh_list_checks) { select(RequestLane.Mine) }
+                            if (lane == RequestLane.History) item {
+                                RequestLink("Wanted watches", R.drawable.oh_eye) { wanted = true; message = "" }
+                            }
+                            item { RequestLink("My active", R.drawable.oh_list_checks) { select(RequestLane.Mine) } }
                         }
                     }
                 }
-                if (activity != null && activity.pages > 1) Row(Modifier.padding(bottom = LocalDockInset.current),
+                if (television && activity != null && activity.pages > 1) Row(
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (page > 1) Key("Previous") { page--; message = "" }
                     Text("$page / " + activity.pages)
@@ -274,28 +314,73 @@ internal fun ColumnScope.RequestList(account: DroppedNeedle.Session, player: app
     }
 }
 
+/** On a phone the pager scrolls with its rows. A fixed footer can consume the
+ * entire space between the header and the player in a short window. */
+@Composable
+internal fun RequestPages(page: Int, label: String, more: Boolean, go: (Int) -> Unit) {
+    val language = LocalLanguage.current.active
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            TextButton({ go(page - 1) }, enabled = page > 1) { Text(language[InterfaceLabel.Previous]) }
+        }
+        Text(label, style = MaterialTheme.typography.labelLarge, color = muted)
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+            TextButton({ go(page + 1) }, enabled = more) { Text(language[InterfaceLabel.Next]) }
+        }
+    }
+}
+
 @Composable
 internal fun PhoneRequestHeader(downloads: Boolean, back: () -> Unit, switchTab: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val corners = RoundedCornerShape((LocalDeviceStyle.current?.corners ?: 12).dp)
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = back) {
-            Icon(painterResource(R.drawable.oh_arrow_left), LocalLanguage.current.active[InterfaceLabel.Back], tint = lettering)
+    val language = LocalLanguage.current.active
+    val title = language[InterfaceLabel.Requests]
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxHeight - LocalDockInset.current < 300.dp
+        val showTitle = maxWidth >= 500.dp
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().then(if (compact) Modifier.semantics { paneTitle = title }
+                else Modifier.padding(top = 8.dp, bottom = 16.dp)), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = back) {
+                    Icon(painterResource(R.drawable.oh_arrow_left), language[InterfaceLabel.Back], tint = lettering)
+                }
+                if (!compact) Box(Modifier.weight(1f)) { PageTitle(false, title) }
+                else {
+                    if (showTitle) Text(title, Modifier.weight(1f).semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = lime)
+                    Box(Modifier.weight(2f)) { RequestTabs(downloads, switchTab) }
+                }
+            }
+            if (!compact) RequestTabs(downloads, switchTab)
         }
-        Box(Modifier.weight(1f)) { PageTitle(false, LocalLanguage.current.active[InterfaceLabel.Requests]) }
     }
-    Row(Modifier.fillMaxWidth().selectableGroup().background(panel, corners)
-        .padding(3.dp)) {
-        for (tab in listOf(false, true)) {
-            val active = tab == downloads
-            Box(Modifier.weight(1f).heightIn(min = 44.dp).clip(corners)
-                .background(if (active) actionFill else Color.Transparent)
-                .selectable(active, role = Role.Tab) { if (!active) switchTab() },
-                contentAlignment = Alignment.Center) {
-                Text(if (tab) LocalLanguage.current.active[InterfaceLabel.Downloads] else "Activity",
-                    color = if (active) actionInk else lettering,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+}
+
+@Composable
+private fun RequestTabs(downloads: Boolean, switchTab: () -> Unit) {
+    val language = LocalLanguage.current.active
+    val corners = RoundedCornerShape((LocalDeviceStyle.current?.corners ?: 12).dp)
+    val labels = listOf(language[InterfaceLabel.RequestActivityTab], language[InterfaceLabel.Downloads])
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup().background(panel, corners).padding(3.dp)) {
+        // Keep equal tabs when possible. Reserve both bold widths so switching
+        // tabs never shifts the labels or splits words like Téléchargements.
+        val style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+        val gutter = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.roundToPx() }
+        val widths = labels.map { measurer.measure(it, style, maxLines = 1).size.width + gutter }
+        val equal = widths.max() * 2 <= constraints.maxWidth
+        val textStyle = if (widths.sum() <= constraints.maxWidth) style else MaterialTheme.typography.labelMedium
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+            labels.forEachIndexed { index, label ->
+                val active = (index == 1) == downloads
+                Box(Modifier.weight(if (equal) 1f else widths[index].toFloat()).fillMaxHeight().heightIn(min = 44.dp)
+                    .clip(corners).background(if (active) actionFill else Color.Transparent)
+                    .selectable(active, role = Role.Tab) { if (!active) switchTab() },
+                    contentAlignment = Alignment.Center) {
+                    Text(label, Modifier.fillMaxWidth(), color = if (active) actionInk else lettering, style = textStyle,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                }
             }
         }
     }
@@ -372,13 +457,13 @@ private fun RequestStatusChip(row: RequestEntry, television: Boolean) {
         RequestStatus.Completed, RequestStatus.Fulfilled, RequestStatus.Imported -> R.drawable.oh_check
         RequestStatus.Failed, RequestStatus.Rejected, RequestStatus.AwaitingReview, RequestStatus.AwaitingApproval,
         RequestStatus.Incomplete, RequestStatus.Partial, RequestStatus.HeldForReview, RequestStatus.NoDownloadSource,
-        RequestStatus.RequestQuotaFull, RequestStatus.StorageFull -> R.drawable.oh_info
+        RequestStatus.RequestQuotaFull, RequestStatus.StorageFull, RequestStatus.SettingsUnreadable -> R.drawable.oh_info
         RequestStatus.Processing, RequestStatus.Downloading, RequestStatus.Importing -> R.drawable.oh_download
         RequestStatus.Watching -> R.drawable.oh_eye
         RequestStatus.Searching -> R.drawable.oh_search
         RequestStatus.Retrying -> R.drawable.oh_refresh_cw
         RequestStatus.Cancelled, RequestStatus.Cancelling, RequestStatus.Stopped -> R.drawable.oh_minus
-        RequestStatus.Pending, RequestStatus.Queued, RequestStatus.WaitingToStart, RequestStatus.Unknown -> R.drawable.oh_timer
+        RequestStatus.Pending, RequestStatus.Queued, RequestStatus.Scheduled, RequestStatus.WaitingToStart, RequestStatus.Unknown -> R.drawable.oh_timer
     }
     val glyph = pair?.second ?: tint
     val size = if (television) 22.dp else 14.dp
@@ -460,6 +545,7 @@ private fun PhoneRequestRow(account: DroppedNeedle.Session, player: LibraryPlaye
                     for (action in actions) DropdownMenuItem(text = { Text(action.label) }, leadingIcon = {
                         val icon = when (action) {
                             RequestAction.Approve -> R.drawable.oh_check
+                            RequestAction.SearchNow -> R.drawable.oh_search
                             RequestAction.Retry -> R.drawable.oh_refresh_cw
                             else -> R.drawable.oh_x
                         }

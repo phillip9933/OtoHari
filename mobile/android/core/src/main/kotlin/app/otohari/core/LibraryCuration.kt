@@ -187,17 +187,40 @@ suspend fun DroppedNeedle.Session.resetAlbumEdition(status: LibraryEditionStatus
     return parseEditionStatus(id, json.optJSONObject("status") ?: json)
 }
 
-suspend fun DroppedNeedle.Session.removeLibraryTrack(track: Track): RemovalReceipt {
-    if (!libraryPermissions().canCurate) throw IOException("Curator permission required")
+// Only a conflict on the exact reviewed item can lead to a second, admin-only prompt.
+// Bind the confirmation to this login, the revisions and all deletion options.
+class SharedRemoval internal constructor(
+    internal val session: DroppedNeedle.Session, internal val path: List<String>,
+    internal val options: Map<String, String>, val canConfirm: Boolean
+) : IOException() {
+    private val used = java.util.concurrent.atomic.AtomicBoolean()
+    internal fun claim() = used.compareAndSet(false, true)
+}
+
+private suspend fun DroppedNeedle.Session.removeFile(
+    path: List<String>, options: Map<String, String>, admin: Boolean, confirmation: SharedRemoval?
+): Reply {
+    if (offlineOnly) throw RequestChanged()
+    if (confirmation != null && (!admin || !confirmation.canConfirm || confirmation.session !== this ||
+            confirmation.path != path || confirmation.options != options || !confirmation.claim())) throw RequestChanged()
+    val query = if (confirmation == null) options else options + ("for_everyone" to "true")
+    val reply = mutate("DELETE", path, query = query)
+    if (reply.status == 409) {
+        val code = runCatching { reply.json().optJSONObject("error")?.optString("code") }.getOrNull()
+        if (code == "OTHERS_HAVE_IT" && confirmation == null) throw SharedRemoval(this, path, options, admin)
+        throw RequestChanged()
+    }
+    return reply
+}
+
+suspend fun DroppedNeedle.Session.removeLibraryTrack(track: Track, confirmation: SharedRemoval? = null): RemovalReceipt {
+    val permissions = libraryPermissions()
+    if (!permissions.canCurate) throw IOException("Curator permission required")
     val id = identifier(track.id)
     val detail = read("library/tracks/$id")
     val revision = detail.revisionString("row_revision") ?: throw RequestChanged()
-    val reply = mutate(
-        "DELETE",
-        listOf("library", "tracks", id),
-        query = mapOf("expected_revision" to revision, "delete_file" to "true"),
-    )
-    if (reply.status == 409) throw RequestChanged()
+    val reply = removeFile(listOf("library", "tracks", id),
+        mapOf("expected_revision" to revision, "delete_file" to "true"), permissions.isAdmin, confirmation)
     if (reply.status !in 200..204) throw IOException("Remove track failed (${reply.status})")
     val json = if (reply.bytes.isNotEmpty()) runCatching { reply.json() }.getOrNull() else null
     val removalId = json?.revisionString("removal_id")
@@ -221,23 +244,17 @@ suspend fun DroppedNeedle.Session.removeLibraryAlbum(
     albumId: String,
     title: String,
     stopWanted: Boolean,
+    confirmation: SharedRemoval? = null,
 ): RemovalReceipt {
     if (!libraryPermissions().isAdmin) throw IOException("Admin permission required")
     val id = identifier(albumId)
     val detail = read("library/albums/$id")
     val rowRev = detail.revisionString("row_revision") ?: throw RequestChanged()
     val listRev = detail.revisionString("listing_revision") ?: throw RequestChanged()
-    val reply = mutate(
-        "DELETE",
-        listOf("library", "albums", id),
-        query = mapOf(
-            "expected_revision" to rowRev,
-            "expected_listing_revision" to listRev,
-            "delete_files" to "true",
-            "stop_wanted" to stopWanted.toString(),
-        ),
-    )
-    if (reply.status == 409) throw RequestChanged()
+    val reply = removeFile(listOf("library", "albums", id), mapOf(
+        "expected_revision" to rowRev, "expected_listing_revision" to listRev,
+        "delete_files" to "true", "stop_wanted" to stopWanted.toString(),
+    ), admin = true, confirmation = confirmation)
     if (reply.status !in 200..204) throw IOException("Remove album failed (${reply.status})")
     val json = if (reply.bytes.isNotEmpty()) runCatching { reply.json() }.getOrNull() else null
     val removalId = json?.revisionString("removal_id")

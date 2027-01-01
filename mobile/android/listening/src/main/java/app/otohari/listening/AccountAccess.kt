@@ -375,7 +375,7 @@ internal fun AutomationSettings(host: TaskerHost) {
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("Allow automation on this phone?") },
-        text = { Text("Any app on this phone can send playback commands, change favorites and ratings, and receive your listening activity. Only enable this if you trust your installed apps.") },
+        text = { Text("Any app on this phone can send playback commands, change music EQ, favorites and ratings, and receive your listening activity. Only enable this if you trust your installed apps.") },
         confirmButton = { PrimaryButton(onClick = { change(true) }) { Text("Allow automation") } },
         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
     )

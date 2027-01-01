@@ -1,0 +1,62 @@
+import java.security.MessageDigest
+
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply from: rootProject.file('gradle/android-updater.gradle')
+
+// Direct only. Build the verified 1.0.0 sources instead of editing the vendored AAR.
+// The same feed runs for foreground checks and the WorkManager background jobs.
+def archive = rootProject.file('third_party/android-updater/android-app-updater-1.0.0-source.zip')
+def extracted = layout.buildDirectory.dir('generated/updater')
+def updaterSources = extracted.get().dir('android-app-updater-1.0.0/updater/src/main').asFile
+def prepare = tasks.register('prepareDirectUpdater', Sync) {
+    from zipTree(archive)
+    include 'android-app-updater-1.0.0/updater/src/main/**'
+    into extracted
+    doLast {
+        def source = new File(updaterSources, 'kotlin/io/github/phillip9933/appupdater/AndroidUpdateFeed.kt')
+        // Count destinations before validating the single match. Reject case variants
+        // alongside an exact name. Legacy single-APK releases may lack GitHub digests.
+        def patched = source.getText('UTF-8')
+            .replace('''val apkAssets = assets.filter { it.string("name")?.endsWith(".apk", ignoreCase = true) == true }''',
+                     '''val expected = config.assetName(tag) ?: return null
+            val apks = assets.filter { it.string("name")?.endsWith(".apk", ignoreCase = true) == true }
+            val apkAssets = apks.filter { it.string("name")?.equals(expected, ignoreCase = true) == true }''')
+            .replace('return ReleaseAsset(name, url, size, digest)',
+                     '''if (apks.size > 1 && digest == null) return null
+            return ReleaseAsset(name, url, size, digest)''')
+        def hash = MessageDigest.getInstance('SHA-256').digest(patched.getBytes('UTF-8')).encodeHex().toString()
+        if (hash != 'c040233b3e1b3bd2b80a8fc1474e58b3bd88b80d671f3ea2223f55515e36aa3a') {
+            throw new GradleException('The Direct updater feed no longer matches the reviewed patch.')
+        }
+        source.setText(patched, 'UTF-8')
+    }
+}
+tasks.named('preBuild').configure { dependsOn prepare }
+
+android {
+    namespace = 'io.github.phillip9933.appupdater'
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig { minSdk = 26 }
+    sourceSets {
+        main.manifest.srcFile new File(updaterSources, 'AndroidManifest.xml')
+        main.java.srcDir new File(updaterSources, 'kotlin')
+        main.res.srcDir new File(updaterSources, 'res')
+        main.assets.srcDir new File(updaterSources, 'assets')
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+
+// As pinned by the 1.0.0 source release.
+dependencies {
+    implementation 'androidx.core:core:1.16.0'
+    implementation 'androidx.work:work-runtime:2.11.2'
+    api 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
+    api 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-serialization-json:1.8.1'
+}

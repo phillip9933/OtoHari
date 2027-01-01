@@ -296,7 +296,15 @@ class OfflineLibrary(private val root: File) {
     fun saveLyrics(song: SavedTrack, lines: List<LyricLine>) {
         require(lines.size in 1..10000)
         val json = JSONArray()
-        lines.forEach { json.put(JSONObject().put("text", it.text).put("start", it.startMs)) }
+        for (line in lines) {
+            val row = JSONObject().put("text", line.text).put("start", line.startMs).put("end", line.endMs)
+            if (line.words.isNotEmpty()) {
+                val words = JSONArray()
+                line.words.forEach { words.put(JSONArray().put(it.text).put(it.startMs).put(it.endMs)) }
+                row.put("words", words)
+            }
+            json.put(row)
+        }
         write(companion(song, "lyrics.json"), json.toString().toByteArray(), 524288)
     }
 
@@ -309,7 +317,21 @@ class OfflineLibrary(private val root: File) {
             val row = json.getJSONObject(it)
             val start = if (row.has("start")) row.getLong("start") else null
             require(start == null || start in 0..86400000L)
-            LyricLine(row.getString("text"), start)
+            val end = if (row.has("end")) row.getLong("end") else null
+            require(end == null || (start != null && end in (start + 1)..86400000L))
+            val text = row.getString("text")
+            val words = row.optJSONArray("words")?.let { parts ->
+                List(parts.length()) { i ->
+                    val part = parts.getJSONArray(i)
+                    val from = if (part.isNull(1)) null else part.getLong(1)
+                    val to = if (part.isNull(2)) null else part.getLong(2)
+                    require(from == null && to == null || from != null && from in 0..86400000L &&
+                        to != null && to in from..86400000L)
+                    LyricPhrase(part.getString(0), from, to)
+                }
+            }.orEmpty()
+            require(words.isEmpty() || words.joinToString("") { it.text } == text)
+            LyricLine(text, start, end, words)
         }
     }.getOrNull()
 
@@ -327,6 +349,20 @@ class OfflineLibrary(private val root: File) {
         link(original.path, companion(to, "cover").path)
         true
     }.getOrDefault(false)
+
+    /** Called under the storage lock. Return only new transfers, never older paused work. */
+    suspend fun prepareManual(tracks: List<Track>, local: Map<String, SavedTrack>): List<Track> {
+        val requested = tracks.distinctBy { it.id }
+        val missing = requested.filterNot { it.id in local }
+        // Reject an oversized or damaged journal before changing any retention markers.
+        currentCoroutineContext().ensureActive()
+        if (missing.isNotEmpty()) manualQueue(local.keys, missing)
+        for (track in requested) {
+            currentCoroutineContext().ensureActive()
+            local[track.id]?.takeIf { it.cached || it.automatic }?.let(::makeManual)
+        }
+        return missing
+    }
 
     fun makeManual(song: SavedTrack) {
         require(song.automatic || song.cached)

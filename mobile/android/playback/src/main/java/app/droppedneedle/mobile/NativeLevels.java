@@ -9,6 +9,13 @@ public final class NativeLevels {
 
     public AudioSink observe(AudioSink sink) { return meter.observe(sink); }
 
+    // A passive meter can be on screen alongside an FFT visualizer. Unlike
+    // switching the visualizer mode, sampling must leave its FFT lease alone.
+    public double[] stereo() {
+        long pair = meter.read(System.nanoTime());
+        return pair == -1 ? null : new double[]{DecodedLevelMeter.left(pair), DecodedLevelMeter.right(pair)};
+    }
+
     public double[] read(boolean spectrum) {
         long now = System.nanoTime();
         long pair = meter.read(now);

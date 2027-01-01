@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import app.otohari.core.SoundSettings
+import app.otohari.core.ParametricEQ
+import app.otohari.core.HeadphoneEQ
 import app.otohari.core.FadeProfile
 import app.otohari.core.TrackFades
 import org.json.JSONObject
@@ -193,14 +195,58 @@ class PlaybackPreferences internal constructor(
         dspState.value = clean
     }
 
-    fun effectiveSound(): SoundSettings = dspState.value.applyTo(soundState.value.effective)
+    private val measureGain = MutableStateFlow(false)
+    val measureMissing = measureGain.asStateFlow()
+
+    internal fun measureMissing(enabled: Boolean) {
+        val key = owner ?: return
+        prefs.edit().putBoolean("$key.measureMissing", enabled).apply()
+        measureGain.value = enabled
+    }
+
+    private val peq = MutableStateFlow<Pair<ParametricEQ?, Boolean>>(null to false)
+    val parametric = peq.asStateFlow()
+
+    internal fun profile(value: ParametricEQ?, enabled: Boolean) {
+        val key = owner ?: return
+        val active = enabled && value != null
+        prefs.edit().putString("$key.peakEQ", value?.exportAPO()).putBoolean("$key.peakOn", active).apply()
+        peq.value = value to active
+    }
+
+    fun effectiveSound(
+        equalizer: Equalization = soundState.value,
+        dsp: AudioDspConfig = dspState.value,
+        parametric: Pair<ParametricEQ?, Boolean> = peq.value
+    ): SoundSettings {
+        val (profile, enabled) = parametric
+        return dsp.applyTo(equalizer.effective).copy(parametric = equalizer.headphone?.profile ?: profile.takeIf { enabled })
+    }
+
+    private fun correction(device: AudioOutput) = correction(device.key)
+
+    private fun correction(id: String): HeadphoneEQ? {
+        val prefix = (owner ?: return null) + ".headphone." + id
+        val name = prefs.getString("$prefix.model", null) ?: return null
+        val text = prefs.getString("$prefix.apo", null) ?: return null
+        return runCatching { HeadphoneEQ(name, ParametricEQ.importAPO(text)) }.getOrNull()
+    }
+
+    internal fun setCorrection(expected: AudioOutput, value: HeadphoneEQ?): Boolean {
+        val prefix = (owner ?: return false) + ".headphone." + expected.key
+        val previous = soundState.value
+        if (expected.key != previous.output?.key) return false
+        prefs.edit().putString("$prefix.model", value?.model).putString("$prefix.apo", value?.profile?.exportAPO()).apply()
+        soundState.value = previous.correct(expected, value)
+        return true
+    }
 
     internal fun output(device: AudioOutput) {
         val previous = soundState.value
         if (previous.output == device) return
         val prefix = "output.${device.key}."
         val curve = if (prefs.contains(prefix + "eq")) loadCurve(prefix) else null
-        soundState.value = previous.route(device, curve)
+        soundState.value = previous.route(device, curve, correction(device))
     }
 
     internal fun music(preset: String?) {
@@ -230,7 +276,11 @@ class PlaybackPreferences internal constructor(
     }
 
     private fun storeCurve(prefix: String, value: SoundSettings?) {
-        val edit = prefs.edit()
+        prefs.edit().apply { putCurve(prefix, value) }.apply()
+    }
+
+    private fun SharedPreferences.Editor.putCurve(prefix: String, value: SoundSettings?) {
+        val edit = this
         if (value == null) {
             edit.remove(prefix + "eq")
             repeat(10) { edit.remove(prefix + "level.$it") }
@@ -238,7 +288,71 @@ class PlaybackPreferences internal constructor(
             edit.putBoolean(prefix + "eq", value.enabled)
             value.levels.forEachIndexed { i, level -> edit.putInt(prefix + "level.$i", level) }
         }
+    }
+
+    // Read only on entry to the picker. Existing output keys predate aliases.
+    fun outputProfiles(): List<OutputProfile> {
+        val current = soundState.value.output
+        val keys = prefs.all.keys
+        val ids = mutableSetOf<String>()
+        val named = "$owner.outputPreset."
+        val filters = "$owner.headphone."
+        for (key in keys) {
+            val id = when {
+                key.startsWith("output.") && (key.endsWith(".eq") || key.endsWith(".alias")) ->
+                    key.removePrefix("output.").substringBeforeLast('.')
+                owner != null && key.startsWith(named) && key.endsWith(".eq") ->
+                    key.removePrefix(named).removeSuffix(".eq")
+                owner != null && key.startsWith(filters) && key.endsWith(".model") ->
+                    key.removePrefix(filters).removeSuffix(".model")
+                else -> continue
+            }
+            if (id.matches(Regex("[A-Za-z0-9_-]{1,100}"))) ids.add(id)
+        }
+        val rows = ids.sorted().mapNotNull { id ->
+            val prefix = curvePrefix(id)
+            val alias = prefs.getString(prefix + "alias", null).orEmpty()
+            val curve = if (prefix + "eq" in keys) runCatching { loadCurve(prefix) }.getOrNull() else null
+            val filter = correction(id)
+            if (curve == null && filter == null && alias.isEmpty()) null
+            else OutputProfile(id, alias, curve, filter, saved = true)
+        }
+        val device = current?.let { route ->
+            rows.find { it.id == route.key } ?: OutputProfile(route.key)
+        }
+        return listOfNotNull(OutputProfile("", curve = soundState.value.defaults), device) +
+            rows.filterNot { it.id == current?.key }.sortedWith(compareBy({ it.preset }, { it.title.lowercase() }))
+    }
+
+    private fun curvePrefix(id: String) = when {
+        id.isEmpty() -> ""
+        id.startsWith("preset-") -> "$owner.outputPreset.$id."
+        else -> "output.$id."
+    }
+
+    /** A sheet retains its opening destination even if the route changes while it is open. */
+    internal fun saveOutput(row: OutputProfile) {
+        val id = row.id
+        val prefix = curvePrefix(id)
+        val name = row.alias.trim().take(48)
+        val edit = prefs.edit()
+        edit.putCurve(prefix, row.curve)
+        if (id.isNotEmpty()) {
+            if (name.isEmpty()) edit.remove(prefix + "alias") else edit.putString(prefix + "alias", name)
+            owner?.let { listener ->
+                val key = "$listener.headphone.$id"
+                if (row.correction == null) edit.remove("$key.model").remove("$key.apo")
+                else edit.putString("$key.model", row.correction.model).putString("$key.apo", row.correction.profile.exportAPO())
+            }
+        }
         edit.apply()
+        val previous = soundState.value
+        val active = previous.output
+        if (id.isEmpty()) {
+            soundState.value = previous.copy(defaults = loadCurve(""))
+        } else if (active?.key == id) {
+            soundState.value = previous.route(active, row.curve, row.correction)
+        }
     }
 
     private val mobileBuffer = MutableStateFlow(false)
@@ -326,6 +440,14 @@ class PlaybackPreferences internal constructor(
     val profileTheme = imported.asStateFlow()
     private val custom = MutableStateFlow<DeviceTheme?>(null)
     val customTheme = custom.asStateFlow()
+
+    private val needle = MutableStateFlow(false)
+    val needleStyle = needle.asStateFlow()
+    fun setNeedleStyle(enabled: Boolean) {
+        val key = owner ?: return
+        prefs.edit().putBoolean("$key.needleStyle", enabled).apply()
+        needle.value = enabled
+    }
 
     private val artScope = MutableStateFlow(ArtworkScope.Off)
     val artworkScope = artScope.asStateFlow()
@@ -461,6 +583,13 @@ class PlaybackPreferences internal constructor(
     internal fun connect(key: String) {
         if (owner != null) return
         owner = key
+        soundState.value.output?.let { device ->
+            soundState.value = soundState.value.correct(device, correction(device))
+        }
+        val restored = prefs.getString("$key.peakEQ", null)?.let { runCatching { ParametricEQ.importAPO(it) }.getOrNull() }
+        measureGain.value = prefs.getBoolean("$key.measureMissing", false)
+        peq.value = restored to (restored != null && prefs.getBoolean("$key.peakOn", false))
+        needle.value = prefs.getBoolean("$key.needleStyle", false)
         artScope.value = ArtworkScope.restore(prefs.getString("$key.artworkColors", null))
         following.value = prefs.getBoolean("$key.followTheme", false)
         appearance.value = resolvedTheme(key)

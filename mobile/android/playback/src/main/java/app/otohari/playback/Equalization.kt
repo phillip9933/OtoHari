@@ -13,7 +13,8 @@ data class Equalization internal constructor(
     val defaults: SoundSettings = SoundSettings(),
     val output: AudioOutput? = null,
     internal val calibration: SoundSettings? = null,
-    val music: String? = null
+    val music: String? = null,
+    val headphone: app.otohari.core.HeadphoneEQ? = null
 ) {
     val assigned get() = calibration != null
     val curve get() = calibration?.copy(gain = defaults.gain) ?: defaults
@@ -26,8 +27,11 @@ data class Equalization internal constructor(
         return base.copy(levels = combined.map { maxOf(-12, it - headroom) })
     }
 
-    internal fun route(next: AudioOutput?, saved: SoundSettings?) =
-        copy(output = next, calibration = if (next == null) null else saved)
+    internal fun route(next: AudioOutput?, saved: SoundSettings?, correction: app.otohari.core.HeadphoneEQ? = null) =
+        copy(output = next, calibration = if (next == null) null else saved, headphone = correction.takeIf { next != null })
+
+    internal fun correct(expected: AudioOutput, correction: app.otohari.core.HeadphoneEQ?) =
+        if (expected.key == output?.key) copy(headphone = correction) else this
 
     internal fun listener(preset: String?) = copy(music = preset?.takeIf { it in SoundSettings.presets })
 

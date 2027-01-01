@@ -74,10 +74,51 @@ class EqualizationTest {
         assertTrue(StreamInfo.from(mp3, null, true).converted)
     }
 
+    @Test fun signalIgnoresFlatOrInaudibleGraphicBandsWithoutChangingSavedSettings() {
+        val song = StreamInfo("Playback cache", "FLAC", sampleRate = 44100, channels = 2)
+        val flat = Equalization().listener("Flat").effective
+        assertTrue(flat.enabled)
+        assertFalse(flat.hasActiveDsp)
+        assertFalse(song.signalSettings(flat).enabled)
+        val mono = song.signalSettings(flat.copy(monoDownmix = true))
+        assertTrue(mono.hasActiveDsp)
+        assertFalse(mono.hasActiveEqualizer)
+
+        val high = flat.adjust(9, 1)
+        val lowRate = song.copy(sampleRate = 32000)
+        assertFalse(lowRate.signalSettings(high).hasActiveDsp)
+        assertTrue(lowRate.signalSettings(high.adjust(8, -1)).hasActiveEqualizer)
+        assertFalse(song.signalSettings(high.copy(enabled = false)).hasActiveDsp)
+        assertFalse(song.copy(sampleRate = 0).signalSettings(high).hasActiveEqualizer)
+        assertTrue(song.signalSettings(high).hasActiveEqualizer)
+        assertEquals(1, high.levels.last())
+        assertTrue(high.enabled)
+
+        val mixed = flat.copy(parametric = ParametricEQ.importAPO("Filter 1: ON PK Fc 16000 Hz Gain 3 dB Q 1"))
+        assertFalse(lowRate.signalSettings(mixed).hasActiveDsp)
+        assertTrue(lowRate.signalSettings(mixed.adjust(0, 1)).hasActiveEqualizer)
+        assertFalse(song.signalSettings(mixed).enabled)
+        assertTrue(song.signalSettings(mixed).hasActiveEqualizer)
+    }
+
+    @Test fun signalOnlyCountsParametricWhenTheDecoderSupportsIt() {
+        val options = SoundSettings().copy(parametric = ParametricEQ.importAPO("Filter 1: ON PK Fc 9000 Hz Gain 3 dB Q 1"))
+        fun decoded(rate: Int, channels: Int = 2) = StreamInfo.from(
+            Format.Builder().setSampleRate(rate).setChannelCount(channels).build(), null, false)
+        assertTrue(decoded(44100).signalSettings(options).hasActiveDsp)
+        assertFalse(decoded(16000).signalSettings(options).hasActiveDsp)
+        assertFalse(decoded(44100, 9).signalSettings(options).hasActiveDsp)
+        assertFalse(StreamInfo("Playback cache", "").signalSettings(options).hasActiveDsp)
+        val flat = options.copy(parametric = ParametricEQ.importAPO("Filter 1: ON PK Fc 9000 Hz Gain 0 dB Q 1"))
+        assertFalse(decoded(44100).signalSettings(flat).hasActiveDsp)
+        assertNotNull(options.parametric)
+        assertTrue(decoded(16000).signalSettings(options.copy(monoDownmix = true)).hasActiveDsp)
+    }
+
     @Test fun signalReflectsDecoderAndOpenedSource() {
         val track = Format.Builder().setSampleMimeType("audio/mpeg").setChannelCount(2)
             .setSampleRate(44100).setAverageBitrate(192000).build()
-        assertEquals(StreamInfo("Converted stream", "MP3 · 44100 Hz · Stereo · 192 kbps", fidelity = SignalFidelity.Standard),
+        assertEquals(StreamInfo("Converted stream", "MP3 · 44100 Hz · Stereo · 192 kbps", fidelity = SignalFidelity.Standard, sampleRate = 44100, channels = 2),
             StreamInfo.from(track, null, true))
         assertEquals("Manual download", StreamInfo.from(track, manual, false).source)
         assertEquals("Automatic download", StreamInfo.from(track, manual.copy(automatic = true), false).source)

@@ -13,13 +13,16 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,12 +49,13 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextGeometricTransform
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -90,6 +94,30 @@ internal fun tileFontWeight(key: String?, fallback: FontWeight): FontWeight = wh
     else -> fallback
 }
 
+// Keep the same family, metrics and lighting on the song title, a wrapped caption and a vinyl rim.
+// Explicit weight and tracking still take precedence over the material's defaults.
+internal data class ArtLettering(
+    val family: FontFamily, val weight: FontWeight, val spacing: Float,
+    val transform: TextGeometricTransform? = null, val shadow: Shadow? = null
+)
+
+private fun letteringFor(name: String, ink: Color, dp: Float): ArtLettering? {
+    val edge = if (ink.luminance() > .4f) Color.Black else Color.White
+    return when (name) {
+        "engraved" -> ArtLettering(FontFamily.SansSerif, FontWeight.SemiBold, 1.5f,
+            shadow = Shadow(edge.copy(alpha = .83f), Offset(0f, dp), dp * .45f))
+        "slab" -> ArtLettering(FontFamily.Serif, FontWeight.Black, -.18f,
+            TextGeometricTransform(scaleX = 1.08f), Shadow(edge.copy(alpha = .46f), Offset(dp, dp), 0f))
+        "neon" -> ArtLettering(FontFamily.SansSerif, FontWeight.Medium, .8f,
+            shadow = Shadow(ink.copy(alpha = .95f), Offset.Zero, dp * 4.5f))
+        "poster" -> ArtLettering(anton, FontWeight.Normal, .38f, TextGeometricTransform(skewX = -.14f))
+        "typewriter" -> ArtLettering(plexMono, FontWeight.Normal, .28f)
+        "pixel" -> ArtLettering(FontFamily.Monospace, FontWeight.Black, 1f,
+            TextGeometricTransform(scaleX = 1.2f), Shadow(edge.copy(alpha = .8f), Offset(dp, dp * 1.5f), 0f))
+        else -> null
+    }
+}
+
 private fun nativeTypeface(fontFamily: FontFamily?, fontWeight: FontWeight): Typeface {
     val base = when (fontFamily) {
         FontFamily.Serif -> Typeface.SERIF
@@ -124,13 +152,17 @@ internal fun CurvedText(
     letterSpacingSp: Float = 0f,
     align: TileAlign = TileAlign.Center,
     textShadow: Boolean = false,
-    textOutline: Boolean = false
+    textOutline: Boolean = false,
+    verticalAlign: String? = null,
+    art: ArtLettering? = null,
+    rim: Boolean = false
 ) {
     val density = LocalDensity.current
     val fontSizePx = with(density) { fontSizeSp.sp.toPx() }
     val strokePx = with(density) { 2.5.dp.toPx() }
     val shadowOffsetPx = with(density) { 1.5.dp.toPx() }
-    val typeface = remember(fontFamily, fontWeight) { nativeTypeface(fontFamily, fontWeight) }
+    val resolved = if (art == null) null else LocalFontFamilyResolver.current.resolve(fontFamily, fontWeight).value as? Typeface
+    val typeface = resolved ?: remember(fontFamily, fontWeight) { nativeTypeface(fontFamily, fontWeight) }
     val fillPaint = remember { TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG) }
     val strokePaint = remember { TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG) }
     val shadowPaint = remember { TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG) }
@@ -155,18 +187,23 @@ internal fun CurvedText(
         fillPaint.isAntiAlias = true
         fillPaint.isSubpixelText = true
         fillPaint.color = color.toArgb()
-        fillPaint.textSize = fontSizePx
+        // A short record can be much smaller than the editor's text size. Leave room for
+        // descenders and the contrasting stroke on both sides of the outermost baseline.
+        fillPaint.textSize = if (rim) min(fontSizePx, size.width * .087f) else fontSizePx
         fillPaint.typeface = typeface
+        fillPaint.textScaleX = art?.transform?.scaleX ?: 1f
+        fillPaint.textSkewX = art?.transform?.skewX ?: 0f
         fillPaint.letterSpacing = letterSpacingEm
         fillPaint.textAlign = Paint.Align.LEFT
 
         val absAngle = abs(clampedAngle).coerceAtLeast(1f)
         val halfAngleRad = (absAngle / 2f) * (PI.toFloat() / 180f)
         val baseRadius = max(size.width * 0.44f, min(size.width, size.height) * 0.45f)
-        val radius = (baseRadius * clampedRadius).coerceAtLeast(fontSizePx * 1.25f)
+        // The rim frame is already sized by the artwork and the radius control.
+        val radius = if (rim) size.width * .44f else (baseRadius * clampedRadius).coerceAtLeast(fontSizePx * 1.25f)
         val cx = size.width / 2f
         val topArc = clampedAngle >= 0f
-        val cy = if (topArc) {
+        val cy = if (rim) size.height / 2f else if (topArc) {
             size.height / 2f + radius * (1f + cos(halfAngleRad)) / 2f
         } else {
             size.height / 2f - radius * (1f + cos(halfAngleRad)) / 2f
@@ -196,6 +233,24 @@ internal fun CurvedText(
         val metrics = fillPaint.fontMetrics
         val vOffset = -(metrics.ascent + metrics.descent) / 2f
 
+        if (verticalAlign == "start" || verticalAlign == "end") {
+            // Align the occupied part of the arc, not the empty ends of the path.
+            // Curves span at most 180°, so the crest and far endpoint bound this run.
+            val first = hOffset / radius - halfAngleRad
+            val last = first + textWidth / radius
+            val near = if (first <= 0f && last >= 0f) 0f else min(abs(first), abs(last))
+            val far = max(abs(first), abs(last))
+            val crest = radius * cos(near)
+            val edge = radius * cos(far)
+            val inset = (metrics.descent - metrics.ascent) / 2f + if (textOutline) strokePx / 2f else 0f
+            val top = cy + (if (topArc) -crest else edge) - inset
+            val bottom = cy + (if (topArc) -edge else crest) + inset + if (textShadow) shadowOffsetPx else 0f
+            val room = size.height - (bottom - top)
+            // If the arc is too tall, center the overflow instead of clipping just one end.
+            val shift = if (room < 0f) room / 2f - top else if (verticalAlign == "start") -top else size.height - bottom
+            arcPath.offset(0f, shift)
+        }
+
         drawIntoCanvas { canvas ->
             val native = canvas.nativeCanvas
             if (textShadow) {
@@ -214,11 +269,15 @@ internal fun CurvedText(
                 strokePaint.color = outlineColor.toArgb()
                 native.drawTextOnPath(fitted, arcPath, hOffset, vOffset, strokePaint)
             }
+            art?.shadow?.let {
+                fillPaint.setShadowLayer(it.blurRadius.coerceAtLeast(.5f), it.offset.x, it.offset.y, it.color.toArgb())
+            }
             native.drawTextOnPath(fitted, arcPath, hOffset, vOffset, fillPaint)
         }
     }
 }
 
+// Wrap and reserve lines before rotating, keeping the original right-to-left column order.
 private fun Modifier.verticalCaptionLayout(vertical: Boolean): Modifier = if (!vertical) this else
     layout { measurable, bounds ->
         val content = measurable.measure(
@@ -233,10 +292,7 @@ private fun Modifier.verticalCaptionLayout(vertical: Boolean): Modifier = if (!v
         }
     }
 
-/**
- * Renders player metadata captions using [DeckCaption] when unmodified or the expanded 4.7
- * typography, marquee, shadow/outline, and [CurvedText] features when configured.
- */
+/** The editor, compact sample and live player share one text layout for plain and styled tiles. */
 @Composable
 internal fun StyledPlayerCaption(
     tile: PlayerTile,
@@ -246,18 +302,8 @@ internal fun StyledPlayerCaption(
     hearth: Boolean = false,
     animateMarquee: Boolean = true
 ) {
-    val curved = abs(tile.clampedCurveAngle) >= 1f
-    val hasExpandedTypography = tile.fontWeight != null ||
-        tile.clampedLetterSpacing != null ||
-        tile.textShadow == true ||
-        tile.textOutline == true ||
-        tile.marquee == true ||
-        curved
-    if (!hasExpandedTypography) {
-        DeckCaption(tile, text, television, modifier, hearth)
-        return
-    }
-
+    val rim = tile.rim != null
+    val curved = rim || abs(tile.clampedCurveAngle) >= 1f
     val style = tile.infoStyle ?: InfoStyle.Plain
     val isTitle = tile.field == PlayerField.Title
     val base = if (television) (if (isTitle) 27 else 18) else if (isTitle) 18 else 14
@@ -266,31 +312,35 @@ internal fun StyledPlayerCaption(
         "small" -> base - 2
         else -> base
     }
-    val face = when (style) {
-        InfoStyle.Display -> Color(0xff0f1919)
+    val face = if (rim) Color.Transparent else when (style) {
+        InfoStyle.Display -> if (tile.appearance.lcdPanel != null) Color.Transparent else Color(0xff0f1919)
         InfoStyle.Label -> Color(0xffece5d3)
         else -> Color.Transparent
     }
-    val fg = when (style) {
-        InfoStyle.Display -> Color(0xffaefcde)
+    val fg = if (rim) Color(0xfffff9ea) else when (style) {
+        InfoStyle.Display -> if (tile.appearance.lcdPanel != null) lettering else Color(0xffaefcde)
         InfoStyle.Label -> Color(0xff262323)
         InfoStyle.Engraved -> lettering
         else -> if (hearth) Color(0xfffff3dc) else if (isTitle) lime else muted
     }
-    val family = when (style) {
+    val art = tile.typeArt?.let { name ->
+        val dp = LocalDensity.current.density
+        remember(name, fg, dp) { letteringFor(name, fg, dp) }
+    }
+    val family = art?.family ?: when (style) {
         InfoStyle.Sleeve -> FontFamily.Serif
         InfoStyle.Display, InfoStyle.Label -> FontFamily.Monospace
         else -> null
     }
     val inset = if (face == Color.Transparent) 0.dp else 8.dp
-    val vertical = tile.appearance.textOrientation == "vertical"
-    val weight = tileFontWeight(tile.fontWeight, if (isTitle) FontWeight.Bold else FontWeight.Normal)
-    val spacingSp = tile.clampedLetterSpacing ?: if (style == InfoStyle.Engraved) 1f else 0f
+    val vertical = !rim && tile.appearance.textOrientation == "vertical"
+    val weight = tileFontWeight(tile.fontWeight, art?.weight ?: if (isTitle) FontWeight.Bold else FontWeight.Normal)
+    val spacingSp = tile.clampedLetterSpacing ?: art?.spacing ?: if (style == InfoStyle.Engraved) 1f else 0f
 
-    Box(
+    BoxWithConstraints(
         modifier
             .fillMaxSize()
-            .padding(2.dp)
+            .padding(if (rim) 0.dp else 2.dp)
             .background(face, RoundedCornerShape(5.dp))
             .clipToBounds()
             .verticalCaptionLayout(vertical)
@@ -306,17 +356,36 @@ internal fun StyledPlayerCaption(
                 text = text,
                 color = fg,
                 fontSizeSp = font.toFloat(),
-                curveAngle = tile.clampedCurveAngle,
+                curveAngle = if (rim && abs(tile.clampedCurveAngle) < 1f)
+                    (if (tile.rim == "above") 120f else -120f) else tile.clampedCurveAngle,
                 curveRadius = tile.clampedCurveRadius,
                 fontFamily = family,
                 fontWeight = weight,
                 letterSpacingSp = spacingSp,
-                align = tile.align,
+                align = if (rim) TileAlign.Center else tile.align,
                 textShadow = tile.textShadow == true,
-                textOutline = tile.textOutline == true
+                textOutline = rim || tile.textOutline == true,
+                verticalAlign = if (rim) null else tile.appearance.vAlign,
+                art = art,
+                rim = rim
             )
         } else {
+            // A fixed grid cell can be shorter than one accessibility-sized line. Fit
+            // just the height, leaving headroom for glyph descenders and pixel rounding.
+            // Long titles still wrap, scroll or ellipsize as requested.
+            val density = LocalDensity.current
+            val room = constraints.maxHeight
+            val fit = !television && constraints.hasBoundedHeight && room > 0 &&
+                with(density) { max((font + 2).sp.toPx(), font.sp.toPx() * 1.2f) > room }
+            val lineHeight = if (fit) with(density) { (room * .93f).toSp() } else (font + 2).sp
+            val fontSize = if (fit) with(density) { min(font.sp.toPx(), room * .80f).toSp() } else font.sp
             val useMarquee = tile.marquee == true && animateMarquee
+            // The narrow landscape sleeve can fit a medium title by trading a
+            // few points of type. Keep marquee, custom lettering and long-title overflow.
+            val fitTitle = if (LocalLandscapeDeck.current && isTitle && style == InfoStyle.Sleeve &&
+                !useMarquee && art == null && tile.maxLines == 1 && fontSize.value > 15f)
+                TextAutoSize.StepBased(minFontSize = 15.sp, maxFontSize = fontSize, stepSize = .5.sp)
+            else null
             val textAlign = when (tile.align) {
                 TileAlign.Start -> TextAlign.Start
                 TileAlign.Center -> TextAlign.Center
@@ -328,11 +397,13 @@ internal fun StyledPlayerCaption(
                 else -> tile.maxLines
             }
             val minLines = if (useMarquee) 1 else if (tile.appearance.reserveLines == true) tile.maxLines.coerceAtLeast(1) else 1
-            val shadow = if (tile.textShadow == true) Shadow(Color.Black.copy(alpha = 0.6f), Offset(0f, 2f), 4f) else null
+            val shadow = art?.shadow ?: if (tile.textShadow == true) Shadow(Color.Black.copy(alpha = 0.6f), Offset(0f, 2f), 4f) else null
             val textModifier = if (useMarquee) Modifier.fillMaxWidth().basicMarquee() else Modifier.fillMaxWidth()
             val outlineColor = if (fg.luminance() > 0.35f) Color(0xcc090e0b) else Color(0xccfffdf5)
             val strokePx = with(LocalDensity.current) { 3.dp.toPx() }
-            val fillStyle = TextStyle(shadow = shadow)
+            val baseStyle = if (art == null) LocalTextStyle.current else
+                LocalTextStyle.current.copy(textGeometricTransform = art.transform)
+            val fillStyle = baseStyle.copy(shadow = shadow)
 
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (tile.textOutline == true) {
@@ -345,12 +416,13 @@ internal fun StyledPlayerCaption(
                         minLines = minLines,
                         maxLines = maxLines,
                         softWrap = !useMarquee,
-                        fontSize = font.sp,
-                        lineHeight = (font + 2).sp,
+                        fontSize = fontSize,
+                        autoSize = fitTitle,
+                        lineHeight = lineHeight,
                         letterSpacing = spacingSp.sp,
                         fontWeight = weight,
                         overflow = TextOverflow.Ellipsis,
-                        style = TextStyle(drawStyle = Stroke(width = strokePx, join = StrokeJoin.Round))
+                        style = baseStyle.copy(drawStyle = Stroke(width = strokePx, join = StrokeJoin.Round))
                     )
                 }
                 Text(
@@ -362,8 +434,9 @@ internal fun StyledPlayerCaption(
                     minLines = minLines,
                     maxLines = maxLines,
                     softWrap = !useMarquee,
-                    fontSize = font.sp,
-                    lineHeight = (font + 2).sp,
+                    fontSize = fontSize,
+                    autoSize = fitTitle,
+                    lineHeight = lineHeight,
                     letterSpacing = spacingSp.sp,
                     fontWeight = weight,
                     overflow = TextOverflow.Ellipsis,

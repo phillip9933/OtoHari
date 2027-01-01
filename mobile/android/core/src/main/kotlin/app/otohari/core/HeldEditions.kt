@@ -97,7 +97,7 @@ suspend fun DroppedNeedle.Session.applyHeldPlan(review: HeldReview, plan: HeldPl
     val entry = plan.entry
     val targets = entry.editionFiles(ids)
     if (targets.isEmpty() || targets.size != ids.size || entry !in review.entries || useAnyway != plan.overrideNeeded) throw RequestChanged()
-    val latest = heldReview(review.task)
+    val latest = refreshHeld(review)
     if (!review.matches(latest) || entry !in latest.entries || identity(entry).first != plan.snapshot ||
         heldPlanFor(entry, plan.snapshot, plan.release) != plan) throw RequestChanged()
     if (!plan.saved) {

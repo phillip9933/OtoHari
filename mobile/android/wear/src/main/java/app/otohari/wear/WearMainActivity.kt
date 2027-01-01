@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import android.os.Handler
 import android.os.Looper
+import app.otohari.core.WearLibrary
 import app.otohari.core.WearCodec
 import app.otohari.core.WearCommand
 import com.google.android.gms.wearable.MessageClient
@@ -31,6 +32,10 @@ class WearMainActivity : ComponentActivity() {
         client.setConnected(false)
     }
     private val listener = MessageClient.OnMessageReceivedListener { event ->
+        if (active && event.sourceNodeId == peer && event.path.startsWith(WearLibrary.RESPONSE) &&
+            event.data.size <= WearLibrary.MAX_BYTES) {
+            client.onLibraryResponse(event.path.removePrefix(WearLibrary.RESPONSE), event.data.decodeToString())
+        }
         if (active && event.path == WearCodec.SNAPSHOT_PATH && event.data.size <= 100_000 &&
             (peer == null || peer == event.sourceNodeId)) {
             val json = event.data.decodeToString()
@@ -61,6 +66,14 @@ class WearMainActivity : ComponentActivity() {
         client.setOutgoingCommandSender { command ->
             peer?.let { node -> messages.sendMessage(node, WearCodec.COMMAND_PATH, command.encodeToByteArray()) }
         }
+        client.sendLibrary = { id, command ->
+            val failed = Runnable { client.onLibraryResponse(id, WearLibrary.UNAVAILABLE) }
+            handler.postDelayed(failed, 12_000L)
+            peer?.let { node ->
+                messages.sendMessage(node, WearLibrary.REQUEST + id, command.encodeToByteArray())
+                    .addOnFailureListener { failed.run() }
+            } ?: failed.run()
+        }
         messages.addListener(listener).addOnSuccessListener {
             if (active && generation == current) sync()
         }
@@ -72,6 +85,7 @@ class WearMainActivity : ComponentActivity() {
         handler.removeCallbacksAndMessages(null)
         messages.removeListener(listener)
         client.setOutgoingCommandSender(null)
+        client.sendLibrary = null
         timeout.run()
         super.onStop()
     }

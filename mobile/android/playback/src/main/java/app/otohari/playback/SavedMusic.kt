@@ -47,7 +47,7 @@ class SavedMusic internal constructor(private val context: android.content.Conte
     private var pending: Job? = null
     private val failures = ManualDownloadFailures()
     private var usesNetwork = false
-    private var index: DownloadIndex? = null
+    @Volatile private var index: DownloadIndex? = null
     private var pauseUntil = network.downloadPause(session.offlineScope)
     private var backgroundPolicy: ((DownloadPolicy?) -> Boolean)? = null
     private val schedulingFailed = MutableStateFlow(false)
@@ -270,13 +270,21 @@ class SavedMusic internal constructor(private val context: android.content.Conte
         }
     }
 
+    internal val localGain = LocalGain { network.measureMissing.value }
+
+    internal fun measuredGain(song: SavedTrack): LocalLoudness.Measurement? =
+        localGain.lookup(song)
+
+    internal fun beginMeasurement(song: SavedTrack): LocalGain.Scan? =
+        localGain.begin(song, network.equalizer.value.curve.gain)
+
     internal fun waveform(id: String) = local[id]?.let(disk::savedWaveform)
 
     private suspend fun prepareWaveform(song: SavedTrack) {
         if (index?.policy?.waveforms != true) return
         val duration = song.track.durationSeconds?.takeIf { it > 0 && it <= 3600 } ?: return
         // This decoder can only open the completed file. Never retry the stream for a download companion.
-        val reader = WaveformReader { _, ms, job -> decodeWaveform(song.file, ms, job) }
+        val reader = WaveformReader { _, ms, job -> decodeWaveform(song.file, ms, job, beginMeasurement(song)) }
         val peaks = reader.read(song.track, (duration * 1000).toLong())
         if (peaks.isNotEmpty()) withContext(Dispatchers.IO) {
             ensureActive()
@@ -300,6 +308,25 @@ class SavedMusic internal constructor(private val context: android.content.Conte
 
     suspend fun lyrics(track: Track): List<LyricLine>? = withContext(Dispatchers.IO) {
         local[track.id]?.let(disk::savedLyrics)
+    }
+
+    // Show downloaded lyrics first. A newer server may now have word timing for
+    // the same text. Never delete a companion or replace it with another edition.
+    suspend fun upgradeLyrics(track: Track, previous: List<LyricLine>): List<LyricLine>? {
+        val saved = local[track.id] ?: return null
+        if (!online || offlineOnly || !scope.isActive) return null
+        val lines = try { session.lyrics(track) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { return null }
+        if (lines.size != previous.size || lines.none { it.words.isNotEmpty() } ||
+            lines.indices.any { lines[it].text != previous[it].text ||
+                (previous[it].startMs != null && lines[it].startMs == null) }) return null
+        return withContext(Dispatchers.IO) {
+            ensureActive()
+            if (!scope.isActive || local[track.id]?.file != saved.file || disk.savedLyrics(saved) != previous) return@withContext null
+            runCatching { disk.saveLyrics(saved, lines) }
+            lines
+        }
     }
 
     suspend fun cover(track: Track): ByteArray? = withContext(Dispatchers.IO) {
@@ -484,21 +511,11 @@ class SavedMusic internal constructor(private val context: android.content.Conte
     fun save(tracks: List<Track>) = runBatch(network = tracks.any { it.id !in local }) { saveManual(tracks) }
 
     private suspend fun saveManual(tracks: List<Track>): String? {
-        val requested = tracks.distinctBy { it.id }
-        val batch = requested.filterNot { local.containsKey(it.id) }
-        if (batch.isNotEmpty() && offlineOnly) return "Turn off offline mode to download."
-        withContext(Dispatchers.IO) {
-            for (track in requested) {
-                ensureActive()
-                local[track.id]?.takeIf { it.cached }?.let(disk::makeManual)
-            }
-        }
+        val inventory = local
+        if (offlineOnly && tracks.any { it.id !in inventory }) return "Turn off offline mode to download."
+        val batch = withContext(Dispatchers.IO) { disk.prepareManual(tracks, inventory) }
         if (batch.isEmpty()) return "Available offline."
-        // Persist the request before the first network call. Older paused requests stay paused.
-        val resumable = withContext(Dispatchers.IO) {
-            runCatching { disk.manualQueue(local.keys, batch) }.isSuccess
-        }
-        state.value = state.value.copy(manual = resumable)
+        state.value = state.value.copy(manual = true)
         currentCoroutineContext().ensureActive()
         failures.begin()
         lastManualFailures = 0
@@ -507,7 +524,7 @@ class SavedMusic internal constructor(private val context: android.content.Conte
             val updated = old.allowing(local.keys)
             if (updated != old) persist(updated)
         }
-        return if (result == Transfer.Failed && resumable) "Some songs couldn’t be saved. Resume from Downloads."
+        return if (result == Transfer.Failed) "Some songs couldn’t be saved. Resume from Downloads."
         else result.message
     }
 
@@ -663,6 +680,7 @@ class SavedMusic internal constructor(private val context: android.content.Conte
     }
 
     internal fun close(forget: Boolean) {
+        localGain.clear()
         if (forget) {
             backgroundPolicy?.invoke(null)
             network.pauseDownloads(session.offlineScope, 0)

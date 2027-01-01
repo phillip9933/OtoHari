@@ -22,15 +22,3 @@ fileTree(bundle).matching { include 'maven/**' }.visit { entry ->
 if (bundledMavenPaths != mavenPaths) {
     throw new GradleException('The Android App Updater repository contains files outside the pinned release.')
 }
-
-repositories {
-    exclusiveContent {
-        forRepository {
-            maven {
-                name = 'AndroidAppUpdater'
-                url = uri(new File(bundle, 'maven'))
-            }
-        }
-        filter { includeModule('io.github.phillip9933', 'android-updater') }
-    }
-}

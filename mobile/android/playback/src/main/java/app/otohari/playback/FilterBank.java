@@ -1,6 +1,7 @@
 package app.otohari.playback;
 
 import app.otohari.core.SoundSettings;
+import app.otohari.core.ParametricEQ;
 
 /** Render-thread only. Same octave filters as DNFilterBank on Apple. */
 final class FilterBank {
@@ -28,6 +29,9 @@ final class FilterBank {
     private FilterSettings previous;
     private int channels, rate, channel, count, remaining;
     private double gain, step;
+    private ParametricEQ.Processor peaks, fading;
+    private double trim = 1, priorTrim = 1;
+    private int ramp, duration;
 
     void reset() { previous = null; }
 
@@ -69,14 +73,31 @@ final class FilterBank {
                     count++;
                 }
             }
+            if (reset || !java.util.Objects.equals(previous.parametric, value.parametric)) {
+                fading = reset ? null : peaks;
+                priorTrim = trim;
+                ParametricEQ.Plan plan = value.parametric == null || channels > 8 || channels < 1
+                        ? null : value.parametric.plan(rate, true);
+                peaks = plan == null || plan.getBypass() != null ? null : new ParametricEQ.Processor(plan, channels);
+                trim = peaks == null ? 1 : Math.pow(10, -plan.getPossibleBoostDB() / 20.0);
+                duration = Math.max(1, rate / 50);
+                ramp = !reset && (peaks != null || fading != null) ? duration : 0;
+            }
             previous = value;
         }
-        return count != 0 || gain != 1 || remaining > 0;
+        return count != 0 || gain != 1 || remaining > 0 || peaks != null || ramp > 0;
     }
 
     float sample(double value) {
         if (!Double.isFinite(value)) value = 0;
         for (int i = 0; i < count; i++) value = bands[i].sample(channel, value);
+        double input = value;
+        if (peaks != null) value = peaks.sample(channel, input) * trim;
+        if (ramp > 0) {
+            double prior = fading == null ? input : fading.sample(channel, input) * priorTrim;
+            value += (prior - value) * ((double)ramp / duration);
+            if (channel == channels - 1 && --ramp == 0) fading = null;
+        }
         value *= gain;
         if (++channel == channels) {
             channel = 0;

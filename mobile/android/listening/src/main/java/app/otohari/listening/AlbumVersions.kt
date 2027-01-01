@@ -15,6 +15,7 @@ import androidx.compose.foundation.verticalScroll
 import app.otohari.playback.LibraryPlayer
 import androidx.compose.foundation.lazy.rememberLazyListState
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,6 +51,7 @@ internal fun ColumnScope.AlbumVersions(account: DroppedNeedle.Session, player: L
     var editionStatus by remember(account, pin) { mutableStateOf<LibraryEditionStatus?>(null) }
     var pendingPlan by remember(account, pin) { mutableStateOf<LibraryEditionPlan?>(null) }
     var useAnyway by remember(pendingPlan) { mutableStateOf(false) }
+    var sharedRemoval by remember(account, pin) { mutableStateOf<SharedRemoval?>(null) }
     var confirmDeleteAlbum by remember(account, pin) { mutableStateOf(false) }
     var stopWantedOnDelete by remember(account, pin) { mutableStateOf(true) }
     var albumRemoval by remember(account, pin) { mutableStateOf<RemovalReceipt?>(null) }
@@ -256,11 +258,12 @@ internal fun ColumnScope.AlbumVersions(account: DroppedNeedle.Session, player: L
     if (confirmDeleteAlbum && pin != null) {
         AlertDialog(
             onDismissRequest = { if (!sending) confirmDeleteAlbum = false },
-            title = { Text("Remove album from DN library?") },
+            title = { Text(if (sharedRemoval == null) "Remove album from DN library?" else "Remove from other people’s libraries?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (sharedRemoval != null) Text("Other listeners have this music. Removing it also takes it out of their libraries.", color = warning)
                     Text("Moves “${pin.title}” files to DroppedNeedle’s recycle bin for everyone on this server. You can put them back right after or from DroppedNeedle.")
-                    if (showRequests) {
+                    if (showRequests && sharedRemoval == null) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             DraftCheck(stopWantedOnDelete, { stopWantedOnDelete = it })
                             Text("Stop Wanted watcher for this album")
@@ -270,24 +273,27 @@ internal fun ColumnScope.AlbumVersions(account: DroppedNeedle.Session, player: L
             },
             dismissButton = { Key("Cancel") { confirmDeleteAlbum = false } },
             confirmButton = {
-                Key("Move to recycle bin") {
+                Key(if (sharedRemoval == null) "Move to recycle bin" else "Remove for everyone") {
                     if (!sending) {
+                        val confirmation = sharedRemoval
+                        sharedRemoval = null
                         confirmDeleteAlbum = false
                         sending = true
                         receipt = ""
                         scope.launch {
                             try {
-                                val removed = optional(expired) {
-                                    account.removeLibraryAlbum(pin.id, pin.title, showRequests && stopWantedOnDelete)
-                                }
-                                if (removed != null) {
-                                    albumRemoval = removed
-                                    receipt = removed.message
-                                    copyAttempt++
-                                } else {
-                                    receipt = "Album changed elsewhere or couldn’t be removed. Reopen to check."
-                                }
-                            } finally { sending = false }
+                                val removed = account.removeLibraryAlbum(pin.id, pin.title, showRequests && stopWantedOnDelete, confirmation)
+                                albumRemoval = removed
+                                receipt = removed.message
+                                copyAttempt++
+                            } catch (e: CancellationException) { throw e }
+                              catch (_: SessionExpired) { expired() }
+                              catch (e: SharedRemoval) {
+                                  if (e.canConfirm) { sharedRemoval = e; confirmDeleteAlbum = true }
+                                  else receipt = "Other listeners have this album. Only an administrator can remove it."
+                              }
+                              catch (_: Exception) { receipt = "Album changed elsewhere or couldn’t be removed. Reopen to check." }
+                            finally { sending = false }
                         }
                     }
                 }
@@ -299,7 +305,7 @@ internal fun ColumnScope.AlbumVersions(account: DroppedNeedle.Session, player: L
             text = { Text(notes!!.summary, Modifier.verticalScroll(rememberScrollState())) },
             confirmButton = { Key("Close") { readingAbout = false } })
     }
-    if (phoneRemote && item != null) {
+    if (phoneRemote) {
         val language = LocalLanguage.current.active
         val statusParts = remember(item, editions, showRequests) {
             buildList {
@@ -606,7 +612,7 @@ internal fun ColumnScope.AlbumVersions(account: DroppedNeedle.Session, player: L
                                     horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("Library file management", color = muted, style = MaterialTheme.typography.bodySmall)
                                 }
-                                TextButton(onClick = { confirmDeleteAlbum = true },
+                                TextButton(onClick = { sharedRemoval = null; confirmDeleteAlbum = true },
                                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)) {
                                     Icon(painterResource(R.drawable.oh_trash), null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
                                     Spacer(Modifier.width(6.dp))

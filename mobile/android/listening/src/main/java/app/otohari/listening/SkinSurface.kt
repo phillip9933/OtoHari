@@ -19,7 +19,7 @@ import app.otohari.core.*
 internal val LocalPlayerSkin = compositionLocalOf<PlayerSkin?> { null }
 internal val LocalSkinPlaying = compositionLocalOf { true }
 internal val LocalSkinCover = compositionLocalOf<@Composable (Modifier) -> Unit> {
-    { modifier -> Image(painterResource(R.drawable.skin_sample), null, modifier, contentScale = ContentScale.Crop) }
+    { modifier -> Image(finishPainter(R.drawable.skin_sample), null, modifier, contentScale = ContentScale.Crop) }
 }
 
 private val darkSkin = Palette(0x111815, 0x182324, 0xfff4e4, 0xf4e6ce, 0xffebbe)
@@ -44,7 +44,7 @@ internal fun SkinTexture(surface: String, modifier: Modifier = Modifier.fillMaxS
         "paper" -> R.drawable.skin_paper
         else -> null
     }
-    if (image != null) Image(painterResource(image), null, modifier, contentScale = ContentScale.Crop)
+    if (image != null) Image(finishPainter(image), null, modifier, contentScale = ContentScale.Crop)
     else {
         val colors = when (surface) {
             "petrol" -> listOf(Color(0xff204849), Color(0xff09242b), Color(0xff03191d))
@@ -58,6 +58,24 @@ internal fun SkinTexture(surface: String, modifier: Modifier = Modifier.fillMaxS
 
 @Composable
 internal fun CardSample(card: String, modifier: Modifier) {
+    val lcd = LcdPanel.entries.firstOrNull { card == "lcd-" + it.name.lowercase() }
+    if (lcd != null) {
+        val shape = RoundedCornerShape(6.dp)
+        val base = rgb(lcd.surface)
+        val light = rgb(lcd.ink)
+        Canvas(modifier.clip(shape).border(1.dp, Color.Black.copy(.7f), shape)) {
+            drawRect(Brush.verticalGradient(0f to lerp(base, Color.Black, .62f),
+                .065f to base, .62f to lerp(base, light, .07f), 1f to base))
+            val step = maxOf(2f, 3.dp.toPx())
+            var y = 0f
+            while (y < size.height) {
+                drawLine(light.copy(.04f), androidx.compose.ui.geometry.Offset(0f, y),
+                    androidx.compose.ui.geometry.Offset(size.width, y), 1f)
+                y += step
+            }
+        }
+        return
+    }
     val edge = RoundedCornerShape(if (card == "paper") 4.dp else 14.dp)
     val shine = when (card) {
         "paper" -> listOf(Color(0x45000000), Color(0x00ffffff), Color(0x24a35003))
@@ -76,16 +94,16 @@ internal fun CardSample(card: String, modifier: Modifier) {
 @Composable
 internal fun BoxWithConstraintsScope.SkinCard(tiles: List<PlayerTile>, card: String): Dp {
     if (card == "none") return 0.dp
-    val parts = tiles.filter { it.field.skinLayer == "card" }
-    if (parts.isEmpty()) return 0.dp
+    val (l, t, r, b) = TrackCardBounds.of(tiles) ?: return 0.dp
     val dx = maxWidth / 30
     val dy = maxHeight / 40
-    val l = parts.minOf { it.x }
-    val t = parts.minOf { it.y }
-    val r = parts.maxOf { it.x + it.w }
-    val b = parts.maxOf { it.y + it.h }
     fun place(x: Int, y: Int, w: Int, h: Int) = Modifier.absoluteOffset(dx * x, dy * y)
         .size(dx * w, dy * h).zIndex(-50.5f)
+    if (card.startsWith("lcd-")) {
+        CardSample(card, place(l, t, r - l, b - t))
+        return 0.dp
+    }
+    val parts = tiles.filter { it.field.skinLayer == "card" }
     if (tiles.any { !it.backdrop && it.field.skinLayer != "card" && it.x < r && it.x + it.w > l && it.y < b && it.y + it.h > t }) {
         parts.forEach { CardSample(card, place(it.x, it.y, it.w, it.h)) }
         return 0.dp
@@ -94,7 +112,7 @@ internal fun BoxWithConstraintsScope.SkinCard(tiles: List<PlayerTile>, card: Str
     val title = parts.firstOrNull { it.field == PlayerField.Title } ?: return 0.dp
     val artist = parts.firstOrNull { it.field == PlayerField.Artist } ?: return 0.dp
     // Only reserve space when the two captions are stacked in a contiguous column.
-    if (title.x != l || artist.x != l || title.y + title.h != artist.y ||
+    if (title.lcd != null || artist.lcd != null || title.x != l || artist.x != l || title.y + title.h != artist.y ||
         minOf(title.w, artist.w) * dx.value < 220f || title.heading != null || artist.heading != null) return 0.dp
     val height = dy * (title.h + artist.h)
     val side = minOf(64.dp, height - 18.dp)
@@ -105,8 +123,24 @@ internal fun BoxWithConstraintsScope.SkinCard(tiles: List<PlayerTile>, card: Str
 }
 
 @Composable
-internal fun SkinTile(tile: PlayerTile, coverInset: Dp, draw: @Composable (PlayerTile) -> Unit) {
+internal fun SkinTile(tile: PlayerTile, coverInset: Dp, panelTint: LcdPanel?, draw: @Composable (PlayerTile) -> Unit) {
     val skin = LocalPlayerSkin.current
+    val lcd = tile.lcd ?: panelTint
+    if (lcd != null) {
+        val face = when {
+            tile.field.supportsLcd && tile.rotary != true ->
+                tile.copy(appearance = tile.appearance.copy(lcdPanel = lcd)).lcdFace()
+            tile.field.button -> tile.copy(buttonStyle = null, buttonFinish = null, keyArt = null,
+                backgroundTint = null, backgroundOpacity = null, borderHalfSteps = null,
+                appearance = tile.appearance.copy(buttonColor = null, buttonIconColor = null))
+            else -> tile
+        }
+        WithPalette(lcd.palette) {
+            val inset = if (face.field.supportsLcd) 6.dp else 0.dp
+            Box(Modifier.fillMaxSize().padding(horizontal = inset), contentAlignment = Alignment.Center) { draw(face) }
+        }
+        return
+    }
     if (skin == null || skin.card == "none" || tile.field.skinLayer != "card") {
         draw(tile)
         return
@@ -126,11 +160,19 @@ internal fun SkinTile(tile: PlayerTile, coverInset: Dp, draw: @Composable (Playe
 }
 
 internal fun PlayerTile.skinDeckKey(art: GridArtwork?, skin: PlayerSkin?): DeckKey? {
+    if (field.button && keyArt != null) return DeckKey(buttonStyle ?: DeckKeyStyle.Push, buttonFinish, this)
     val material = skin?.keyFor(field)
-    if (material != null && material != "original" && appearance.buttonColor == null) {
+    if (skin != null && inheritsFinish(skin)) {
         return DeckKey(buttonStyle ?: DeckKeyStyle.Round, buttonFinish, this, material, skin.depth, skin.lamp)
     }
-    return keyStyle(art)?.let { DeckKey(it, buttonFinish, this) }
+    return keyStyle(art)?.let { style ->
+        // A different key style, material, custom paint or label keeps its own face.
+        val classicPush = art?.classicWalnut == true && style == DeckKeyStyle.Push &&
+            (buttonFinish == null || buttonFinish == DeckKeyFinish.Silver) &&
+            appearance.buttonColor == null && appearance.buttonIconColor == null &&
+            appearance.buttonOrientation == null && buttonLabel == null
+        DeckKey(style, buttonFinish, this, classicPush = classicPush)
+    }
 }
 
 @Composable
@@ -172,7 +214,16 @@ internal fun SkinKeyFace(key: DeckKey, pressed: Boolean, focused: Boolean, conte
                     listOf(Color.White, Color(0xffd7c7a7)))).border(2.dp, Color(0xff736859), shape))
             }
             if (pressed) Spacer(Modifier.fillMaxSize().background(Color(0x29000000)))
-            Box(Modifier.fillMaxSize(.78f), contentAlignment = Alignment.Center) { content(foreground) }
+            if (key.tile?.buttonLabel == null) {
+                Box(Modifier.fillMaxSize(.78f), contentAlignment = Alignment.Center) { content(foreground) }
+            } else BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                // Test the full key height for label fit, then keep both lines inside the bezel.
+                val faceWidth = maxWidth * .78f
+                val faceHeight = maxHeight
+                Box(Modifier.fillMaxSize(.78f), contentAlignment = Alignment.Center) {
+                    KeyLegend(key.tile, faceWidth, faceHeight, foreground, content)
+                }
+            }
         }
         if (indicator) {
             val lamp = if (LocalSkinPlaying.current || pressed) listOf(Color.White, Color(0xffffa114), Color(0xff642100))

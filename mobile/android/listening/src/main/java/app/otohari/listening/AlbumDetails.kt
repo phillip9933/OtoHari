@@ -44,6 +44,7 @@ internal class AlbumDetails {
     var profile by mutableStateOf<AlbumProfile?>(null)
     var profileLoaded by mutableStateOf(false)
     var notes by mutableStateOf<AlbumNotes?>(null)
+    var loadingListens by mutableStateOf(false)
     var popularity by mutableStateOf(AlbumPopularity())
     val flames get() = popularity.flames
     val listens get() = popularity.listens
@@ -82,10 +83,16 @@ internal fun rememberAlbumDetails(session: DroppedNeedle.Session, source: Browse
         LaunchedEffect(state, group) {
             state.notes = group?.let { optional(expired) { session.albumNotes(it) } }
         }
-        LaunchedEffect(state, tracks, complete) {
-            state.popularity = if (complete && !session.offlineOnly)
-                optional(expired) { session.albumPopularity(tracks, includeListens = !television) } ?: AlbumPopularity()
-            else AlbumPopularity()
+        LaunchedEffect(state, tracks, complete, session.offlineOnly, television) {
+            val fetch = complete && !session.offlineOnly && tracks.isNotEmpty()
+            state.loadingListens = fetch && !television
+            state.popularity = AlbumPopularity()
+            if (fetch) {
+                state.popularity = optional(expired) {
+                    session.albumPopularity(tracks, includeListens = !television)
+                } ?: AlbumPopularity()
+            }
+            state.loadingListens = false
             if (state.order.byListens && state.listens.isEmpty()) state.order = AlbumTrackOrder.Number
         }
     }
@@ -118,10 +125,21 @@ internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: A
     val stats = remember(profile, pin.year, tracks, language, loadedOnly) {
         val year = profile?.stats?.substringBefore(" · ")?.toIntOrNull() ?: pin.year ?: tracks.firstNotNullOfOrNull { it.year }
         val quality = albumQuality(tracks, language, loadedOnly, profile?.trackCount)
-        listOfNotNull(year?.toString(), quality?.takeIf { it.isNotBlank() }).joinToString(" · ")
+        listOfNotNull(year?.toString(), quality?.takeIf { it.isNotBlank() }, profile?.ownershipLabel).joinToString(" · ")
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+        if (LocalNeedleStyle.current) {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                VinylSleeve(Modifier.padding(horizontal = 46.dp, vertical = 12.dp).widthIn(max = 352.dp).fillMaxWidth()) {
+                    Cover(session, pin.id, Modifier.fillMaxSize(), turn = artwork, group = pin.seed?.album)
+                }
+                Box(Modifier.align(Alignment.TopStart)) {
+                    SubpageBackButton(language[InterfaceLabel.Back], back)
+                }
+            }
+            MonoLabel("Album")
+            DisplayTitle(pin.title, 28.sp, color = lettering, maxLines = 3)
+        } else BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.requiredWidth(minOf(maxWidth + 32.dp, 520.dp)).aspectRatio(1.22f)) {
                 Cover(session, pin.id, Modifier.fillMaxSize(), turn = artwork, group = pin.seed?.album)
                 Box(Modifier.matchParentSize().background(Brush.verticalGradient(
@@ -165,22 +183,29 @@ internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: A
                 itemVerticalAlignment = Alignment.CenterVertically) {
                 Box {
                     var expanded by remember(pin.key) { mutableStateOf(false) }
-                    TextButton(onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 4.dp)) {
-                        Text(state.order.label, color = lettering)
+                    TextButton(onClick = { expanded = true }, contentPadding = PaddingValues(horizontal = 4.dp),
+                        modifier = Modifier.semantics {
+                            contentDescription = language[InterfaceLabel.AlbumSort]
+                            stateDescription = language[state.order.title]
+                        }) {
+                        Text(language[state.order.title], Modifier.weight(1f, fill = false), color = lettering)
                         Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.padding(start = 6.dp).size(16.dp), tint = muted)
                     }
                     ListeningMenu(expanded, { expanded = false }) {
+                        val status = AlbumListenStatus.resolve(
+                            session.offlineOnly, loadedOnly, state.loadingListens, tracks, state.listens
+                        )
                         for (option in AlbumTrackOrder.entries) {
-                            val enabled = !option.byListens || state.listens.isNotEmpty()
+                            val enabled = !option.byListens || status.canSort
                             DropdownMenuItem(
-                                text = { Text(option.label) },
+                                text = { Text(language[option.title]) },
                                 trailingIcon = {
                                     if (state.order == option) Icon(painterResource(R.drawable.oh_check), "Selected", tint = lime)
                                 },
                                 enabled = enabled, onClick = { expanded = false; sort(option) }
                             )
                         }
-                        Text(if (state.listens.isEmpty()) "ListenBrainz counts unavailable" else "Listen counts from ListenBrainz",
+                        Text(language[status.label],
                             Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = muted, style = MaterialTheme.typography.bodySmall)
                     }
                 }
@@ -194,22 +219,29 @@ internal fun PhoneAlbumHeader(session: DroppedNeedle.Session, pin: Pin, state: A
                         val color = if (savedOnly) lime else muted
                         Icon(painterResource(if (savedOnly) R.drawable.oh_check else R.drawable.oh_download),
                             null, Modifier.size(18.dp), tint = color)
-                        Text("Offline only", Modifier.padding(start = 6.dp), color = color)
+                        Text(language[InterfaceLabel.AlbumSavedOnly], Modifier.padding(start = 6.dp), color = color)
                     }
                 }
             }
-            if (count == 0) Text("No tracks match this availability.", color = muted)
+            if (count == 0) Text(language[InterfaceLabel.AlbumNoMatches], color = muted)
         }
     }
     AlbumLegend(state)
 }
 
-internal fun AlbumDetails.trackInfo(track: Track, pin: Pin, plays: Long?) = buildList {
+internal fun AlbumDetails.trackInfo(track: Track, pin: Pin, plays: Long?, language: AppLanguage) = buildList {
+    track.membership?.takeUnless { it == AlbumPlace.Yours }?.let { add(it.label) }
     track.durationSeconds?.let { add(clockText((it * 1000).toLong())) }
     ratings[track.id]?.takeIf { it in 1..5 }?.let { add("★".repeat(it)) }
-    if (order.byListens) listens[track.id]?.let { add(if (it == 1L) "1 listen" else "%,d listens".format(it)) }
+    if (order.byListens) listens[track.id]?.let {
+        add(if (it == 1L) language[InterfaceLabel.AlbumOneListen]
+        else language[InterfaceLabel.AlbumListens].replace("{count}", "%,d".format(it)))
+    }
     if (track.artist != (profile?.artist?.title ?: pin.detail)) add(track.artist)
-    plays?.let { add(if (it == 1L) "1 server play" else "$it server plays") }
+    plays?.let {
+        add(if (it == 1L) language[InterfaceLabel.AlbumServerPlay]
+        else language[InterfaceLabel.AlbumServerPlays].replace("{count}", "%,d".format(it)))
+    }
 }.joinToString("  ")
 
 @Composable
@@ -221,7 +253,8 @@ internal fun PhoneAlbumTrack(song: Track, position: Int, active: Boolean, info: 
             if (state.flames.isNotEmpty()) FlameIcon(state.flames[song.id])
             val disc = song.discNumber?.takeIf { it > 1 }?.let { "$it." }.orEmpty()
             Text(disc + (song.trackNumber ?: position), Modifier.widthIn(min = 27.dp).padding(end = 8.dp),
-                textAlign = TextAlign.Center, color = muted, style = MaterialTheme.typography.bodyMedium)
+                textAlign = TextAlign.Center, color = muted, style = MaterialTheme.typography.bodyMedium,
+                fontFamily = if (LocalNeedleStyle.current) plexMono else MaterialTheme.typography.bodyMedium.fontFamily)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(song.title, fontSize = 16.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium,
                     color = if (active) lime else lettering, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -229,23 +262,6 @@ internal fun PhoneAlbumTrack(song: Track, position: Int, active: Boolean, info: 
             }
         }
         AlbumIcon("More for " + song.title, R.drawable.oh_ellipsis_vertical, raised = false, click = more)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun PhoneAlbumActions(close: () -> Unit, rows: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onDismissRequest = close, containerColor = panel,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
-            Text("Album actions", Modifier.padding(vertical = 12.dp), color = lettering,
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            rows()
-        }
-        HorizontalDivider()
-        Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.End) {
-            Key("Close", click = close)
-        }
     }
 }
 

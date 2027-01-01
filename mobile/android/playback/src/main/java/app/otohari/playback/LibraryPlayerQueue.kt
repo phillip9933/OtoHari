@@ -201,6 +201,7 @@ internal fun LibraryPlayer.performForgetQueue() {
     guestDjState.value = GuestDJMode.Off
     guestDjPrefs.edit().remove("${session.offlineScope}.guestDJ").apply()
     guestDjInjectedIds.clear()
+    guestDjAnchor = null
     guestDjRecentIds.clear()
     guestDjStreak = 0
     if (downloads != null) preferences.forgetMode(session)
@@ -342,6 +343,7 @@ internal fun LibraryPlayer.replace(state: QueueSnapshot, label: QueueName?, play
         guestDjJob = null
         if (!temporary) {
             guestDjInjectedIds.clear()
+            guestDjAnchor = null
             guestDjStreak = 0
         }
         smart.cancel(clearCache = true)

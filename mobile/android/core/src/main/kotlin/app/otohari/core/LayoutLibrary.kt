@@ -35,22 +35,27 @@ data class LayoutChoice(val id: String, val name: String, val target: LayoutTarg
                 add(LayoutChoice("preset:$name", name, target, grid, "Built-in"))
             }
             preset("Starter", PlayerGrid.starter(wide))
-            preset("Artwork focus", PlayerGrid.starter(wide, focus = true))
-            preset("Dials", PlayerGrid.dials(wide))
-            preset("Separate keys", PlayerGrid.separateKeys(wide))
-            for (deck in MediaPreset.entries) preset(deck.title, PlayerGrid.deck(wide, deck))
-            preset("Record player", PlayerGrid.record(wide, halo = false))
-            preset("Halo turntable", PlayerGrid.record(wide, halo = true))
+            for (skin in SkinPreset.offered) preset(skin.title, skin.create(wide))
+            // The gallery is curated separately from legacy decoders and saved copies.
+            for (deck in listOf(MediaPreset.Recorder, MediaPreset.Studio, MediaPreset.Clear, MediaPreset.Disc))
+                preset(deck.title, PlayerGrid.deck(wide, deck))
+            preset("Record player", PlayerGrid.classicRecord(wide))
+            preset("Halo turntable", PlayerGrid.deck(wide, MediaPreset.Halo))
             preset("Fireplace", PlayerGrid.fireplace(wide))
         }
 
         fun local(target: LayoutTarget, grids: Map<LayoutTarget, PlayerGrid>, copies: List<LayoutChoice>): List<LayoutChoice> =
             buildList {
+                val presets = builtIns(target)
                 target.source(grids)?.let { source ->
-                    add(LayoutChoice("active", "Saved player", source, grids.getValue(source), "In use"))
+                    val active = grids.getValue(source)
+                    // An unchanged preset already gets an In use badge. Keep
+                    // custom and scaled players, even when a preset retires.
+                    if (source != target || presets.none { it.grid == active })
+                        add(LayoutChoice("active", "Saved player", source, active, "In use"))
                 }
                 addAll(copies.filter { it.target == target || it.target == target.fallback })
-                addAll(builtIns(target))
+                addAll(presets)
             }
 
         fun saved(name: String, target: LayoutTarget, grid: PlayerGrid): LayoutChoice? {
@@ -77,7 +82,7 @@ class LayoutShelf private constructor(private val data: JSONObject) {
     fun adding(item: LayoutChoice): String? {
         if (!item.removable || data.has(item.id) || data.length() >= 100) return null
         val payload = DeviceLayout.encode(item.grid, compact = true)
-        if (DeviceLayout.read(payload)?.tiles != item.grid.tiles) return null
+        if (DeviceLayout.read(payload) != item.grid) return null
         val row = JSONObject().put("version", 1).put("name", item.name).put("subtitle", item.subtitle)
             .put("target", item.target.id).put("payload", payload)
         return JSONObject(data.toString()).put(item.id, row).toString().takeIf { it.toByteArray().size <= 262144 }

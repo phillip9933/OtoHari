@@ -20,6 +20,7 @@ A destination answers “Where am I going?” A button answers “What will happ
 ### Navigation and layers
 
 - **Roots.** The normal phone defaults are Home, Library, Search, Discover and Requests. Respect the listener's order, hidden tabs, start screen, available capabilities and configured shortcuts. A dock tap opens the section root. Keep the Search draft and result context across tabs. Back within a section restores the parent list, filters and scroll anchor. Re-selecting a root must never start playback.
+- **Section swipes.** Slide the page and its header together. Keep one live mini-player and navigation bar in place. Change the selected tab only when the swipe completes.
 - **Details.** Push stable content such as an album or artist. Keep the parent tab selected. Back retraces the actual path, even when an artist was opened from Search. Expanding the player leaves that path intact.
 - **Menu.** Offer a short list of immediate, object-specific verbs. Put frequent actions first, related actions together and destructive ones last. If options need explanations or a preview, open a titled sheet. Do not bury a frequent command in successive More menus.
 - **Sheet.** Give one choice or short task its own title and exit. A picker can apply immediately and close. A draft gets Cancel and Save. Use a full page for long forms, multi-step editing or comparison. A confirmation names the object and consequence.
@@ -44,7 +45,9 @@ A destination answers “Where am I going?” A button answers “What will happ
 | Settings | Topic, grouped rows, current value, appropriate control | Chevron for another page, switch for immediate change, check for an exclusive choice. Avoid a switch plus chevron on the same target. |
 | Theme / layout editor | Current target and orientation, preview, controls, reset, Cancel and Save | Label draft changes. Keep reset scoped to the selected variant. Make the last working selection recoverable. |
 
-### Three examples to use in review
+### Examples to use in review
+
+**Short phone windows.** Pause a song, rotate to landscape and increase text size. In Requests, Back and the Activity and Downloads tabs share a row. Scroll to Previous and Next in History and in server downloads. Each page control must settle fully above the mini-player. Keep recovery actions in the scrolling content when a failed refresh would hide the list. In Find in queue, make sure the keyboard leaves a way to reach matches, load more songs and close without changing playback.
 
 **Library → Albums → Signals → Northbound.** Tap the cover to open Signals. Tap Play to start the album. Tap the song's ⋮ to open commands headed “Northbound”. Choose Play next to insert one occurrence without interrupting the current song. Acknowledge the change. Returning from the album reveals the same cover in the same sort order.
 
@@ -97,19 +100,43 @@ Allow an icon alone for familiar, frequent actions such as Play/Pause, Next, Bac
 
 Use the closest implementation in the current branch. If two screens need the same new behavior, define the variant alongside the shared component, document where it belongs and add an example. Keep component parameters about purpose and state. Avoid per-screen fill, radius and padding overrides.
 
+## Output EQ on phones
+
+Show **Output EQ** under both **Equalizer** and **Audio output**, including while idle. **Shared default** controls the curve for outputs without their own. Keep saved devices and named profiles available while disconnected. Store only listener-entered nicknames for identifying devices offline.
+
+Open one sheet per output. Save applies only to the device the listener opened, even after a route change. Cancel or dismiss discards the draft. **This output** allows an independent curve, including a deliberate off setting. Switching back to **Shared default** removes the separate curve on Save. A headphone correction stays specific to the output. **New profile** creates a reusable copy. Copying to the shared default uses just its 10-band curve.
+
 ## Skin editing in Now Playing
 
-Open **Skin** from the layout editor for a specific screen. Keep the player visible above **Designs**, **Layers** and **Style**. Show the active design with the same playback renderer, materials, track labels and action targets as the player. Keep selection marks out of the full preview. Preview controls must never affect playback.
+On Android, **Edit player layout** opens the current screen in the grid editor. **Buttons** edits shortcut slots. **Layout library** browses built-in and saved players. **Community** opens compatible designs on demand. Show an unchanged preset once, with an **In use** badge. Retiring a preset only changes the gallery. Preserve the active layout, saved copies and imports. Use sample data for previews and leave playback alone.
 
-- **Keep my layout** changes the surface and transport finish. Keep existing artwork, controls, positions, custom colors and locked groups. **Full design** starts an editable copy for the selected orientation.
-- In **Layers**, select Artwork, Track card, Playback buttons, Shortcuts or Background. A lock protects the group in the editor. Play, Pause and other actions still work during listening. Moving the card must keep its text, heart and scrubber together.
-- In **Style**, use the track cover both on the media and as a thumbnail when the card has room. The record label and cassette reels can move while lighting stays fixed. A still image must remain available. Keep transport shapes independent from utility buttons. The center key can inherit or override the other keys.
-- **Cancel** discards the skin draft. **Use skin** adds one undoable edit. **Layout library → Save a copy** preserves a named variation. **Apply layout** changes Now Playing on this device.
+On Android, **Record player** follows the Community builder’s Classic walnut layout. Use one continuous wood surface, a centered full-cover record, a slim arm and a volume knob. Keep the portrait deck clear of shortcut rows. The square silver buttons and five rating keys sit below the record. **Record artwork** switches between **Full record** and **Center label**. **Halo turntable** keeps the graphite deck and five upper shortcuts from Android 2.0. Preserve the original renderers for saved 2.0 decks, including the six-key variants. **Studio 33** remains a separate choice.
 
-For example, start with **Tape deck**, change only the center key to silver, and lock Playback buttons. Select **Use skin**, then reopen **Skin**. Try **Studio 33** using **Keep my layout**. The cassette, center key and button positions must stay in place. Undo the change and check the original design before applying.
+- Open a preview and swipe across it or use the arrows. **Full layout** includes the arrangement. **Finish only** uses its surface and transport finish while preserving existing media, positions, custom colors and locked sections.
+- In **Buttons**, number the shortcut slots on the sample. **Apply to draft** records one undoable change. Back cancels. Picking an action already present swaps the actions. Keep the positions, button finishes and lock rules. Use the full editor to add or remove slots or change transport controls.
+- When opening the library from Now Playing with a clean draft, **Apply layout** keeps a copy of a custom layout before replacing it. **Customize** opens an editable draft. In Settings or with pending edits, **Apply to draft** leaves the active player alone until the listener applies the draft.
+- **Style → Sections** adjusts a whole part of the player. Locking a section protects its members during editing. Playback remains interactive. Moving a track card keeps the text, heart and scrubber together.
+- **Style → Select items** lets the listener tap the canvas, pick from a list or select all unlocked items. Show the number selected and the count each control affects. Use the original item IDs for numbered text and compound controls. Store edits in the existing layout fields. The selection lasts for the editing session.
+- Move selected items together only if every item fits. Adjacent LCD panels with the same tint share their edges. When an entire existing track card is selected, apply one LCD finish behind its controls. A partial selection preserves the surrounding card.
+- In **Style**, keep the center key independently adjustable. A single track card finish includes paper, frosted and LCD options. Continue the display behind the heart and other controls inside it. Individual LCD colors remain overrides until cleared.
+- In **Artwork**, drag the outline to choose the part of the cover that appears on the record or cassette. At minimum zoom the entire width of the image is available. Preserve the crop during export. The record label and cassette reels can move while lighting stays fixed. Provide a still version.
+- **Cancel** discards the style draft. **Use changes** adds one undoable edit. **Layout library → Save a copy** keeps a named variation. Full preview uses the playback renderer without selection marks.
 
-Existing v2–v4 documents retain their artwork and finish behavior. Only an explicit v5 skin can opt into Realistic. A matching walnut background must never convert a Classic deck. Share named built-in materials and controls in the layout file. Keep covers, local file paths and executable content out of skin exports.
+In **Preview**, use **Sample text** to try a long title, special characters or missing tags. Check the final line and the LCD edges. Return to editing to adjust the text. A sample change leaves the draft, Undo history and current song untouched.
 
-The realistic turntable uses a transparent platter over the canvas. Its center label rotates around (418, 515) and its tonearm pivots around (870, 166) in a 1000-unit square. Stationary lighting and the playback-driven arm are separate from label rotation. Round silver, graphite and gold controls keep their hit areas when pressed.
+Try Tape deck, apply it to the draft, then set the center button to silver and lock Playback buttons. Choose **Use changes**. From the library, try Studio 33 with **Finish only**. Confirm the cassette and controls keep their appearance. Undo the change before saving.
 
-The native clients and the community designer package the same surface maps. To regenerate the five turntable and metal key maps, compile `design/Turntable.cpp` with a C++17 compiler and `$(pkg-config --cflags --libs cairo)` in an empty scratch directory. Compare the five generated PNG files with the Android drawable-nodpi, Apple Finishes and browser skin resources. The cassette, other materials and sample cover are separate bundled images.
+### Customizing a player on Android
+
+- Tap a part to select it, then tap again to edit it. **Button action** changes a shortcut. If the new action is in use, swap actions and preserve each slot's finish.
+- Open **Style → Sections → Stack sections** to reorder rows. Move all the parts of a row together. Disable moves that would displace a locked part.
+- Under **Style → Select items**, pick Previous and Next. Save a group, apply a finish and try Undo. A named selection is reusable. A later edit to one button leaves the other button alone.
+- For titles, artists, album names and custom text, try **Follow artwork edge**. Place one caption above the spindle and one below it. Keep the original grid position so the caption can be detached. Always expose the full text for accessibility.
+- Under **Style → Remix**, choose the quick controls in **Designer**. Switch to **Listener** to check the result. Only show adjustments that can affect the player. Keep the full editor available.
+- Use v6 for these new finishes, attachments, saved selections and explicit Remix options. The Android preview and local Community editor can exchange the layout as JSON. Older clients and the live Community gallery need a compatible reader before distribution.
+
+Existing v2–v4 documents retain their artwork and finish behavior. Only an explicit skin in v5 or v6 can opt into Realistic. A matching walnut background must never convert a Classic deck. Share named built-in materials and controls in the layout file. Keep covers, local file paths and executable content out of skin exports.
+
+The realistic turntable uses a transparent platter over the canvas. Its center label rotates around (418, 515) and its tonearm pivots around (870, 166) in a 1000-unit square. Stationary lighting and the playback-driven arm are separate from label rotation. On Android the stylus follows the track position from the outer groove to the inner groove. A new queue occurrence resets its position even when the cover stays the same. Unknown durations start at the outer groove. While listening, tap the arm to lift it off the grooves and pause. Tap it at rest to resume playback. Keep a standard Play control available. Round silver, graphite and gold controls keep their hit areas when pressed.
+
+The community designer uses the original artwork. Native apps ship compact versions. To regenerate the five turntable and metal key maps, compile `design/Turntable.cpp` with a C++17 compiler and `$(pkg-config --cflags --libs cairo)` in an empty scratch directory. Compare the generated PNGs with the browser skin resources. When changing an optional download, update the pack and the mobile finish indexes together.

@@ -2,6 +2,7 @@ package app.otohari.listening
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -11,10 +12,13 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
@@ -58,8 +62,9 @@ internal fun PlaybackBarPreview(options: TimelineOptions, tile: PlayerTile? = nu
 }
 
 @Composable
-private fun RowScope.TimeLabel(text: String) {
+private fun RowScope.TimeLabel(text: String, compact: Boolean = false) {
     if (text.isNotEmpty()) Text(text, fontSize = 12.sp, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        lineHeight = if (compact) 14.sp else LocalTextStyle.current.lineHeight,
         modifier = Modifier.widthIn(max = 155.dp).padding(start = 8.dp))
 }
 
@@ -85,12 +90,20 @@ internal fun waveformPeaks(library: LibraryPlayer, track: Track, length: Long, a
     val validLength = length in 1..3600000L
     var waveform by remember(library, track.id, occurrence) { mutableStateOf(PlaybackWaveform(status = "Loading waveform…")) }
     if (waveform.complete) return waveform
-    if (!active) return if (waveform.peaks.isNotEmpty()) waveform else PlaybackWaveform()
+    var preview by remember(library, track.id, occurrence) { mutableStateOf<PlaybackWaveform?>(null) }
+    if (!active) return preview ?: if (waveform.peaks.isNotEmpty()) waveform else PlaybackWaveform()
     if (!prepared) return PlaybackWaveform(status = if (library.playbackFailed) "No waveform" else "Play for waveform")
     if (!validLength) return PlaybackWaveform(
         status = if (length <= 0L && library.player.playbackState == androidx.media3.common.Player.STATE_BUFFERING)
             "Loading waveform…" else "No waveform"
     )
+    // A complete DN envelope can fill the rail while a higher-resolution local scan
+    // is still reading. Never save these 80 bins as a 112-bin device measurement.
+    LaunchedEffect(library, track.id, occurrence) {
+        if (preview != null) return@LaunchedEffect
+        val values = library.serverWaveform(track)
+        if (values.isNotEmpty() && library.occurrence.value == occurrence) preview = PlaybackWaveform(values)
+    }
     LaunchedEffect(library, track.id, occurrence, active, prepared, validLength) {
         if (waveform.status == "No waveform") {
             waveform = PlaybackWaveform(status = "Loading waveform…")
@@ -126,7 +139,7 @@ internal fun waveformPeaks(library: LibraryPlayer, track: Track, length: Long, a
             analyze(savedOnly = true)
         }
     }
-    return waveform
+    return preview ?: waveform
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -186,9 +199,33 @@ private fun TimelineFrame(options: TimelineOptions, target: Long, length: Long, 
     val below = !LocalTelevision.current && tile != null && tile.w >= 20 && tile.h >= 3 &&
         !tile.showsFader && tile.appearance.controlColorMode == null && label.isNotEmpty()
     if (!below) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            rail()
-            TimeLabel(label)
+        if (tile == null || LocalTelevision.current || label.isEmpty()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                rail()
+                TimeLabel(label)
+            }
+            return
+        }
+        // Inline times share a fixed cell with the scrubber. Leave a finger-width
+        // rail plus the thumb insets before fitting the selected timestamps.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val railWidth = minOf(60.dp, maxWidth * .45f)
+            val stampWidth = minOf(155.dp, maxWidth - railWidth)
+            // Keep the original type metrics and thumb position on roomy decks.
+            // Fit the stamp only when its natural size would crowd the rail.
+            val natural = rememberTextMeasurer().measure(label, LocalTextStyle.current.copy(fontSize = 12.sp), maxLines = 1).size
+            val fits = with(LocalDensity.current) {
+                natural.width.toDp() + 8.dp <= stampWidth && natural.height.toDp() <= maxHeight
+            }
+            val smallest = with(LocalDensity.current) { 10.dp.toSp().value.coerceAtMost(11f).sp }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                rail()
+                if (fits) TimeLabel(label)
+                else Text(label, modifier = Modifier.widthIn(max = stampWidth).padding(start = 8.dp),
+                    autoSize = TextAutoSize.StepBased(minFontSize = smallest, maxFontSize = 12.sp, stepSize = .25.sp),
+                    lineHeight = 1.17.em, letterSpacing = 0.sp, color = muted,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         return
     }
@@ -197,9 +234,9 @@ private fun TimelineFrame(options: TimelineOptions, target: Long, length: Long, 
         Row(Modifier.fillMaxWidth().offset(y = (-8).dp), verticalAlignment = Alignment.CenterVertically, content = rail)
         Row(Modifier.fillMaxWidth().offset(y = 10.dp).padding(horizontal = 6.dp)) {
             if (options.elapsed) Text(options.copy(showDuration = false, showRemaining = false).stamp(target, length),
-                fontSize = 12.sp, color = muted, maxLines = 1)
+                fontSize = 12.sp, lineHeight = 14.sp, color = muted, maxLines = 1)
             Spacer(Modifier.weight(1f))
-            TimeLabel(options.copy(showElapsed = false).stamp(target, length))
+            TimeLabel(options.copy(showElapsed = false).stamp(target, length), compact = true)
         }
     }
 }

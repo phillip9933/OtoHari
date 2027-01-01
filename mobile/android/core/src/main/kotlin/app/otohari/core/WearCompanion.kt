@@ -176,6 +176,11 @@ fun interface WearCommandListener {
     fun onCommand(json: String)
 }
 
+/** Reply only to the requesting node, even when other watches are viewing playback. */
+fun interface WearLibraryListener {
+    fun onRequest(node: String, command: String, reply: (String) -> Unit)
+}
+
 /**
  * Transport abstraction decoupling OtoHari's Wear protocol from Google Play Services DataLayer
  * (`MessageClient` / `DataClient`) so protocol, bridge, and UI remain testable offline.
@@ -183,6 +188,7 @@ fun interface WearCommandListener {
 interface WearTransport {
     fun publishSnapshot(json: String)
     fun setCommandListener(listener: WearCommandListener?)
+    fun setLibraryListener(listener: WearLibraryListener?) = Unit
 }
 
 /** Default transport used when no Wear DataLayer adapter is attached. */

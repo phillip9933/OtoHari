@@ -1,5 +1,6 @@
 package app.otohari.wear
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -18,16 +19,26 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.otohari.core.GuestDJMode
+import app.otohari.core.Kind
 import app.otohari.core.WearCommand
 
 @Composable
 fun WearLibraryScreen(
     uiState: WearWatchUiState,
     onCommand: (WearCommand) -> Unit,
+    browse: () -> Unit,
+    close: () -> Unit,
+    select: (Int) -> Unit,
 ) {
     val isRound = LocalConfiguration.current.isScreenRound
     val horizontalInset = if (isRound) 16.dp else 10.dp
     val verticalInset = if (isRound) 24.dp else 12.dp
+    if (uiState.library != WatchLibrary.Closed) {
+        BackHandler { close() }
+        WearCollections(uiState.library, browse, close, select,
+            PaddingValues(horizontal = horizontalInset, vertical = verticalInset + 8.dp))
+        return
+    }
     val snapshot = uiState.snapshot
     val hasTrack = snapshot.trackId.isNotEmpty()
     val activeDj = GuestDJMode.restore(snapshot.guestDj)
@@ -113,6 +124,16 @@ fun WearLibraryScreen(
             }
         }
 
+        item {
+            WearMixActionCard(
+                title = "Library",
+                subtitle = "Pins and recent albums",
+                active = true,
+                enabled = uiState.connection == WearConnectionState.Connected,
+                onClick = browse,
+            )
+        }
+
         // Track Radio & Offline Local DJ shortcuts
         item {
             WearMixActionCard(
@@ -148,7 +169,7 @@ fun WearLibraryScreen(
             )
         }
 
-        val djChoices = GuestDJMode.entries.filter { it != GuestDJMode.OfflineLocal }
+        val djChoices = GuestDJMode.entries.filter { it != GuestDJMode.OfflineLocal && !it.serverOnly }
         items(djChoices, key = { it.key }) { mode ->
             val selected = activeDj == mode
             WearMixActionCard(
@@ -159,6 +180,49 @@ fun WearLibraryScreen(
                 onClick = { onCommand(WearCommand.SetGuestDj(mode.key)) },
             )
         }
+    }
+}
+
+@Composable
+private fun WearCollections(
+    library: WatchLibrary,
+    refresh: () -> Unit,
+    close: () -> Unit,
+    select: (Int) -> Unit,
+    padding: PaddingValues,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().background(WearColors.Canvas),
+        contentPadding = padding,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        item {
+            Text("Library", color = WearColors.Accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally))
+        }
+        val rows = (library as? WatchLibrary.Loaded)?.page?.rows.orEmpty()
+        if (rows.isEmpty()) item {
+            val status = when (library) {
+                WatchLibrary.Loading -> "Reading phone library…"
+                WatchLibrary.Starting, WatchLibrary.Started -> "Starting playback…"
+                is WatchLibrary.Error -> library.message
+                else -> "Pin albums or playlists on your phone to see them here."
+            }
+            Text(status, color = WearColors.Muted, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 6.dp))
+        }
+        items(rows.size) { index ->
+            val item = rows[index]
+            val type = when (item.kind) {
+                Kind.Smart -> "Smart playlist"
+                Kind.Playlist -> "Playlist"
+                else -> "Album"
+            }
+            WearMixActionCard(item.title, "Play · $type", active = false, enabled = true) { select(index) }
+        }
+        if (library is WatchLibrary.Error || library is WatchLibrary.Loaded) item {
+            WearMixActionCard("Refresh", "Read from phone", active = true, enabled = true, onClick = refresh)
+        }
+        item { WearMixActionCard("Back", "Quick Mix", active = false, enabled = true, onClick = close) }
     }
 }
 

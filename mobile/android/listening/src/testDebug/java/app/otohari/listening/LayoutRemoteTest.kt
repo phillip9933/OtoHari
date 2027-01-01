@@ -284,13 +284,11 @@ class LayoutRemoteTest {
         press(Key.DirectionDown)
         ui.onNodeWithText("Starter").assertIsFocused()
         press(Key.DirectionDown)
-        ui.onNodeWithText("Cassette deck").assertIsFocused()
+        ui.onNodeWithText("Portable CD player").assertIsFocused()
         press(Key.DirectionCenter)
         ui.onNodeWithText("Apply to draft").assertIsFocused()
         back()
-        ui.onNodeWithText("Cassette deck").assertIsFocused().assertIsDisplayed()
-        repeat(2) { press(Key.DirectionDown) }
-        ui.onNodeWithText("Portable CD player").assertIsFocused()
+        ui.onNodeWithText("Portable CD player").assertIsFocused().assertIsDisplayed()
         repeat(2) { press(Key.DirectionRight) }
         ui.onNodeWithText("Halo turntable").assertIsFocused()
         press(Key.DirectionCenter)

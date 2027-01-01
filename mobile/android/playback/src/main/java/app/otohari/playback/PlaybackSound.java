@@ -203,8 +203,9 @@ final class PlaybackSound {
                     postStep = (targetPostScale - postScale) / postRemaining;
                 }
                 if (bankSettings == null || bankSettings.occurrence != value.occurrence
+                        || !java.util.Objects.equals(bankSettings.parametric, value.parametric)
                         || bankSettings.scale != bankScale || !bankSettings.levels.equals(value.levels)) {
-                    bankSettings = new FilterSettings(value.levels, bankScale, value.occurrence);
+                    bankSettings = value.withScale(bankScale);
                 }
 
                 CrossfeedMode targetCf = (channels == 2 && !value.monoDownmix) ? value.crossfeed : CrossfeedMode.Off;
@@ -366,16 +367,13 @@ final class PlaybackSound {
         volatile AlbumJoins joins = new AlbumJoins();
         volatile app.otohari.core.FadeProfile fades = new app.otohari.core.FadeProfile();
 
-        // USB DAC bit-perfect bypass & live status observed by LibraryPlayer / SignalPath
-        volatile boolean usbExclusiveMode = false;
-        volatile boolean bitPerfectBypass = false;
-        volatile boolean usbDacConnected = false;
-        volatile String usbDeviceName = null;
-        volatile String usbFallbackReason = null;
-        volatile int activeSampleRate = 0;
-        volatile int activeBitDepth = 0;
-        volatile String activeEncodingLabel = null;
-        volatile Runnable usbStateListener = null;
+        // The application supplies preferences and route changes. Only the renderer
+        // publishes the accepted sink format. StateFlow conflates updates across loopers.
+        volatile boolean usbExclusiveMode;
+        volatile long usbRouteRevision;
+        final kotlinx.coroutines.flow.MutableStateFlow<UsbDacState> usbOutput =
+                kotlinx.coroutines.flow.StateFlowKt.MutableStateFlow(new UsbDacState());
+        boolean bitPerfectBypass;
 
         private SoundFrame applied;
         private app.otohari.core.ReplayGain renderedMode;
@@ -393,9 +391,19 @@ final class PlaybackSound {
             applied = null;
         }
 
-        void notifyUsbState() {
-            Runnable listener = usbStateListener;
-            if (listener != null) listener.run();
+        // Manual track fades sit outside the DSP bypass. A user-selected fade
+        // needs the normal PCM path, even if the DAC supports the source format.
+        boolean hasTrackFades() {
+            if (stream == null) return false;
+            app.otohari.core.TrackFades pair = fades.resolve(stream.getTrack().getId());
+            AlbumJoins boundaries = joins;
+            return (pair.getInput() > 0 && !boundaries.keepIntro(stream.getEntry()))
+                    || (pair.getOutput() > 0 && stream.getDurationUs() > 0 && !boundaries.keepTail(stream.getEntry()));
+        }
+
+        void publishUsbOutput(UsbDacState state) {
+            bitPerfectBypass = state.getBitPerfectActive();
+            usbOutput.setValue(state);
         }
 
         long skippedFramesCount() {

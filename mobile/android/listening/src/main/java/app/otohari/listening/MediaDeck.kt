@@ -91,9 +91,10 @@ internal fun MediaDeck(account: DroppedNeedle.Session, library: LibraryPlayer, t
 
 @Composable
 internal fun SampleDeck(mode: Visualizer, layout: GridArtwork, modifier: Modifier) {
-    DeckFace(mode, layout, modifier, "Midnight Lines", "Mira", if (mode.cassette) TapeWind(.38) else null,
+    val sample = LocalCaptionSample.current
+    DeckFace(mode, layout, modifier, sample.title, sample.artist, if (mode.cassette) TapeWind(.38) else null,
         remember { mutableStateOf(DeckMotion()) }, Transport.Play, false, true, {}) {
-        Image(painterResource(R.drawable.skin_sample), null, it, contentScale = ContentScale.Crop)
+        Image(finishPainter(R.drawable.skin_sample), null, it, contentScale = ContentScale.Crop)
     }
 }
 
@@ -126,7 +127,7 @@ private fun DeckFace(mode: Visualizer, layout: GridArtwork?, modifier: Modifier,
                 if (layout?.trackLabel == true) DiscPrint(title, artist, side * .71f, disc)
                 else cover(disc)
             }
-            Image(painterResource(plate), null, Modifier.fillMaxSize())
+            Image(finishPainter(plate), null, Modifier.fillMaxSize())
             // Tint the chassis only. The window, printed label, keycaps and
             // moving parts keep their original contrast with every finish.
             val tint = layout?.tint ?: if (layout?.finish == "theme") lime.toArgb() else null

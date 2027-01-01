@@ -33,9 +33,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -64,10 +67,15 @@ import kotlin.random.Random
 private const val ARTIST_PREFS = ArtistPageLayout.PREFS_NAME
 private const val ARTIST_LIBRARY_ONLY_KEY = "interface.artist.library_only"
 
-private class ArtistTitleCallbacks(val back: () -> Unit, val settings: () -> Unit)
+private val artistBackActions = mutableStateMapOf<String, () -> Unit>()
+// The hero and the overview share one lazy item. The item can stay mounted
+// long after the hero buttons and then its title have left the viewport.
+private class ArtistHeroVisibility {
+    var back by mutableStateOf(true)
+    var title by mutableStateOf(true)
+}
 
-private val artistTitleCallbacks = mutableStateMapOf<String, ArtistTitleCallbacks>()
-private val mountedArtistHeaders = mutableStateMapOf<String, Int>()
+private val mountedArtistHeaders = mutableStateMapOf<String, ArtistHeroVisibility>()
 
 internal class PhoneArtistPageState(
     initialLibraryOnly: Boolean,
@@ -99,32 +107,38 @@ private fun rememberArtistPageState(account: DroppedNeedle.Session, artistId: St
         val libraryOnly = prefs.getBoolean(ARTIST_LIBRARY_ONLY_KEY, false)
         val layout = ArtistPageLayout.decode(prefs.getString(ArtistPageLayout.PREFS_KEY, null))
         synchronized(artistPageStates) {
-            val map = artistPageStates.getOrPut(account) { mutableMapOf() }
+            val map = artistPageStates.getOrPut(account) {
+                object : LinkedHashMap<String, PhoneArtistPageState>(32, .75f, true) {
+                    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PhoneArtistPageState>?) =
+                        size > 32
+                }
+            }
             map.getOrPut(artistId) { PhoneArtistPageState(libraryOnly, layout) }
         }
     }
 }
 
 @Composable
-internal fun ArtistTitle(artist: Pin, back: () -> Unit, settings: () -> Unit) {
+internal fun ArtistTitle(artist: Pin, back: () -> Unit) {
     val language = LocalLanguage.current.active
-    DisposableEffect(artist.id, back, settings) {
-        artistTitleCallbacks[artist.id] = ArtistTitleCallbacks(back, settings)
-        onDispose { artistTitleCallbacks.remove(artist.id) }
+    DisposableEffect(artist.id, back) {
+        artistBackActions[artist.id] = back
+        onDispose { artistBackActions.remove(artist.id) }
     }
-    if ((mountedArtistHeaders[artist.id] ?: 0) > 0) return
+    val hero = mountedArtistHeaders[artist.id]
+    if (hero?.back == true) return
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, raised = true, click = back)
-        Text(
+        if (hero?.title == true) Spacer(Modifier.weight(1f))
+        else Text(
             artist.title,
-            Modifier.weight(1f).padding(horizontal = 8.dp),
+            Modifier.weight(1f).padding(horizontal = 8.dp).semantics { heading() },
             color = lettering,
             fontWeight = FontWeight.SemiBold,
             fontSize = 17.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        PhoneIcon(language[InterfaceLabel.Settings], R.drawable.oh_menu, settings)
     }
 }
 
@@ -239,10 +253,11 @@ internal fun ArtistHeroBackdrop(
                     )
                 )
             )
-            if (topLeft != null) Box(Modifier.align(Alignment.TopStart).padding(horizontal = 14.dp, vertical = 8.dp)) {
+            // The cover bleeds 16dp beyond the list. Keep both 48dp targets inside its viewport.
+            if (topLeft != null) Box(Modifier.align(Alignment.TopStart).padding(horizontal = 16.dp, vertical = 8.dp)) {
                 topLeft()
             }
-            if (topRight != null) Box(Modifier.align(Alignment.TopEnd).padding(horizontal = 14.dp, vertical = 8.dp)) {
+            if (topRight != null) Box(Modifier.align(Alignment.TopEnd).padding(horizontal = 16.dp, vertical = 8.dp)) {
                 topRight()
             }
             Column(
@@ -311,11 +326,11 @@ internal fun PhoneArtistHeader(
     var reading by remember(artist.id) { mutableStateOf(false) }
     val topBringIntoView = remember { BringIntoViewRequester() }
 
+    val visibility = remember(artist.id) { ArtistHeroVisibility() }
     DisposableEffect(artist.id) {
-        mountedArtistHeaders[artist.id] = (mountedArtistHeaders[artist.id] ?: 0) + 1
+        mountedArtistHeaders[artist.id] = visibility
         onDispose {
-            val next = (mountedArtistHeaders[artist.id] ?: 1) - 1
-            if (next <= 0) mountedArtistHeaders.remove(artist.id) else mountedArtistHeaders[artist.id] = next
+            if (mountedArtistHeaders[artist.id] === visibility) mountedArtistHeaders.remove(artist.id)
         }
     }
 
@@ -348,9 +363,7 @@ internal fun PhoneArtistHeader(
         }
     }
 
-    val titleCallbacks = artistTitleCallbacks[artist.id]
-    val effectiveBack = back ?: titleCallbacks?.back
-    val effectiveSettings = titleCallbacks?.settings
+    val effectiveBack = back ?: artistBackActions[artist.id]
 
     val profile = state.profile
     val bio = profile?.biography.orEmpty()
@@ -412,9 +425,6 @@ internal fun PhoneArtistHeader(
                         MenuAction(false, R.drawable.oh_disc_3, "Top charts & follow") { finish { browse(catalog) } }
                     }
                     WebDetail(account.webPage(artist), "Open artist in web app") { options = false }
-                    effectiveSettings?.let { openSettings ->
-                        MenuAction(false, R.drawable.oh_menu, language[InterfaceLabel.Settings]) { finish(openSettings) }
-                    }
                 }
             }
         }
@@ -445,7 +455,7 @@ internal fun PhoneArtistHeader(
     }
     LibraryArtistHero(
         account, artist, state, count, shuffleControl, effectiveBack, { options = true },
-        shuffle, play, radio, expired, modifier = Modifier.bringIntoViewRequester(topBringIntoView)
+        shuffle, play, radio, expired, modifier = Modifier.bringIntoViewRequester(topBringIntoView), visibility = visibility
     )
 
     if (section != ArtistSection.Songs) {
@@ -474,7 +484,8 @@ internal fun ArtistReturnPreview(account: DroppedNeedle.Session, artist: Pin) {
 private fun LibraryArtistHero(
     account: DroppedNeedle.Session, artist: Pin, state: PhoneArtistPageState, count: Int, shuffleControl: ShuffleControl,
     back: (() -> Unit)?, options: () -> Unit, shuffle: () -> Unit, play: () -> Unit,
-    radio: (Pin) -> Unit, expired: () -> Unit, modifier: Modifier = Modifier, returnPreview: Boolean = false
+    radio: (Pin) -> Unit, expired: () -> Unit, modifier: Modifier = Modifier, returnPreview: Boolean = false,
+    visibility: ArtistHeroVisibility? = null
 ) {
     val language = LocalLanguage.current.active
     val profile = state.profile
@@ -494,7 +505,14 @@ private fun LibraryArtistHero(
             returnPreview = returnPreview,
             topLeft = back?.let { onBack ->
                 {
-                    HeroFloatingButton(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, onBack)
+                    // Keep measuring the original slot while the fixed Back control takes over.
+                    Box(Modifier.size(48.dp).onGloballyPositioned {
+                        visibility?.back = it.boundsInWindow().height >= it.size.height - .5f
+                    }) {
+                        if (visibility?.back != false) {
+                            HeroFloatingButton(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, onBack)
+                        }
+                    }
                 }
             },
             topRight = {
@@ -503,7 +521,9 @@ private fun LibraryArtistHero(
         ) {
             Text(
                 artist.title,
-                modifier = Modifier.semantics { heading() },
+                modifier = Modifier.onGloballyPositioned {
+                    visibility?.title = it.boundsInWindow().height > 0f
+                }.then(if (visibility?.title == false) Modifier.clearAndSetSemantics {} else Modifier.semantics { heading() }),
                 textAlign = TextAlign.Center,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -767,14 +787,13 @@ internal fun PhoneArtistOverview(
                         requestNotice = null
                         scope.launch {
                             try {
-                                val receipt = account.requestAlbum(target.catalogItem, null)
+                                requestNotice = account.requestAlbum(target.catalogItem, null)
                                 target.id?.let { rid ->
                                     discography = discography?.markRequested(rid)
                                     if (artistMbid != null) withContext(Dispatchers.IO) {
                                         cache.markRequested(accountKey, artistMbid, artist.title, rid)
                                     }
                                 }
-                                requestNotice = receipt
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: SessionExpired) {
@@ -825,6 +844,11 @@ internal fun PhoneArtistOverview(
         }
     }
 
+    val trackPages = key(account, source, layout, revision) {
+        val pageScope = rememberCoroutineScope()
+        val onExpired by rememberUpdatedState(expired)
+        remember { ArtistTrackPages(pageScope, { it.load(account, layout) }, { onExpired() }, account::ratings) }
+    }
     val visibleWidgets = state.layout.visibleWidgets
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         visibleWidgets.forEachIndexed { widgetIndex, widget ->
@@ -853,11 +877,9 @@ internal fun PhoneArtistOverview(
                     TrackSpotlightWidget(
                         account = account,
                         source = source,
-                        layout = layout,
+                        pages = trackPages,
                         personal = personal,
-                        revision = revision,
                         current = current,
-                        expired = expired,
                         play = play,
                         more = more,
                         change = change
@@ -986,10 +1008,8 @@ internal fun PhoneArtistOverview(
                         section = tab.section,
                         account = account,
                         source = source,
-                        layout = layout,
-                        revision = revision,
+                        pages = trackPages,
                         current = current,
-                        expired = expired,
                         play = play,
                         more = more,
                         change = change
@@ -1128,11 +1148,9 @@ private enum class SpotlightTab(val title: String, val section: ArtistSection, v
 private fun TrackSpotlightWidget(
     account: DroppedNeedle.Session,
     source: BrowseSource,
-    layout: HomeLayout,
+    pages: ArtistTrackPages,
     personal: MutableState<ArtistSection>,
-    revision: Int,
     current: String?,
-    expired: () -> Unit,
     play: (List<Track>, Int, Continuation?) -> Unit,
     more: (Track) -> Unit,
     change: (ArtistSection, LibraryRelease) -> Unit
@@ -1143,14 +1161,6 @@ private fun TrackSpotlightWidget(
     }
     val pagerState = rememberPagerState(initialPage = initialPage) { tabs.size }
     val scope = rememberCoroutineScope()
-
-    val topSongsQuery = remember(source) { source.copy(artistSection = ArtistSection.Popularity) }
-    val favoritesQuery = remember(source) { source.copy(artistSection = ArtistSection.Favorites) }
-    val ratedQuery = remember(source) { source.copy(artistSection = ArtistSection.Rated) }
-
-    val (topResult, retryTop) = rememberArtistSection(account, topSongsQuery, layout, revision, expired)
-    val (favResult, retryFav) = rememberArtistSection(account, favoritesQuery, layout, revision, expired)
-    val (ratedResult, retryRated) = rememberArtistSection(account, ratedQuery, layout, revision, expired)
 
     LaunchedEffect(pagerState.currentPage) {
         when (tabs[pagerState.currentPage]) {
@@ -1224,25 +1234,20 @@ private fun TrackSpotlightWidget(
             verticalAlignment = Alignment.Top
         ) { pageIndex ->
             val tab = tabs[pageIndex]
-            val (query, result, retry) = when (tab) {
-                SpotlightTab.TopSongs -> Triple(topSongsQuery, topResult, retryTop)
-                SpotlightTab.Favorites -> Triple(favoritesQuery, favResult, retryFav)
-                SpotlightTab.Rated -> Triple(ratedQuery, ratedResult, retryRated)
-            }
+            val query = remember(source, tab) { source.copy(artistSection = tab.section) }
+            val result = pages.observe(query, active = pagerState.currentPage == pageIndex)
             Column(Modifier.fillMaxWidth()) {
                 when {
-                    result.failed -> TextButton(onClick = retry) { Text("Retry " + tab.title) }
+                    result.failed -> TextButton(onClick = { pages.retry(query) }) { Text("Retry " + tab.title) }
                     result.page == null -> Text("Loading…", color = muted)
                     else -> ArtistTrackRows(
                         account = account,
                         query = query,
                         page = result.page,
-                        revision = revision,
+                        ratings = result.ratings,
                         current = current,
                         emptyMessage = tab.emptyText,
                         seeAllLabel = tab.seeAllText,
-                        fetchRatings = tab == SpotlightTab.Rated,
-                        expired = expired,
                         play = play,
                         more = more,
                         seeAll = { change(tab.section, LibraryRelease.All) }
@@ -1261,10 +1266,8 @@ private fun StandaloneTrackSectionWidget(
     section: ArtistSection,
     account: DroppedNeedle.Session,
     source: BrowseSource,
-    layout: HomeLayout,
-    revision: Int,
+    pages: ArtistTrackPages,
     current: String?,
-    expired: () -> Unit,
     play: (List<Track>, Int, Continuation?) -> Unit,
     more: (Track) -> Unit,
     change: (ArtistSection, LibraryRelease) -> Unit
@@ -1272,17 +1275,19 @@ private fun StandaloneTrackSectionWidget(
     val query = remember(source, section) { source.copy(artistSection = section) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ArtistSectionHeading(title)
-        ArtistPreviewPage(account, query, layout, revision, expired) { page ->
-            ArtistTrackRows(
+        val result = pages.observe(query)
+        val page = result.page
+        when {
+            result.failed -> TextButton(onClick = { pages.retry(query) }) { Text("Retry " + section.label) }
+            page == null -> Text("Loading…", color = muted)
+            else -> ArtistTrackRows(
                 account = account,
                 query = query,
                 page = page,
-                revision = revision,
+                ratings = result.ratings,
                 current = current,
                 emptyMessage = emptyMessage,
                 seeAllLabel = seeAllLabel,
-                fetchRatings = section == ArtistSection.Rated,
-                expired = expired,
                 play = play,
                 more = more,
                 seeAll = { change(section, LibraryRelease.All) }
@@ -1296,24 +1301,16 @@ private fun ArtistTrackRows(
     account: DroppedNeedle.Session,
     query: BrowseSource,
     page: BrowsePage,
-    revision: Int,
     current: String?,
     emptyMessage: String,
     seeAllLabel: String,
-    fetchRatings: Boolean,
-    expired: () -> Unit,
+    ratings: Map<String, Int>,
     play: (List<Track>, Int, Continuation?) -> Unit,
     more: (Track) -> Unit,
     seeAll: () -> Unit
 ) {
     val tracks = page.page?.tracks.orEmpty()
-    val preview = tracks.take(5)
-    var ratings by remember(query, preview, revision) { mutableStateOf(emptyMap<String, Int>()) }
-    LaunchedEffect(query, preview, revision, fetchRatings) {
-        if (fetchRatings && preview.isNotEmpty()) {
-            ratings = optional(expired) { account.ratings(preview) }.orEmpty()
-        }
-    }
+    val preview = tracks.take(ArtistTrackPages.PREVIEW_COUNT)
     if (tracks.isEmpty()) {
         Text(emptyMessage, color = muted, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 6.dp))
     } else {

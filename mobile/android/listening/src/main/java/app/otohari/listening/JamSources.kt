@@ -57,8 +57,8 @@ internal fun JamSources(library: LibraryPlayer, open: (JamSource) -> Unit, choos
             JamSource.Playlist -> "From the first playable song"
             JamSource.Saved -> "From the saved song and position"
         }) { open(option) }
-        if (queue == null || changed) Text("To use Now Playing, load 1–500 library songs outside radio.",
-            style = MaterialTheme.typography.bodySmall, color = muted)
+        if (queue == null || changed) Text(LocalLanguage.current.active[library.unavailableJamQueueHint()],
+            Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = muted)
     }
 }
 

@@ -1085,6 +1085,27 @@ class DroppedNeedleTest {
         assertTrue(calls.last().url.encodedPath.endsWith("/albums/track-popularity"))
     }
 
+    @Test fun albumCountAvailabilityDistinguishesPendingAndUnreportedTracks() {
+        val tracks = listOf("a", "b", "c").map { Track(it, it, "Artist", "Album", "record01", 60.0) }
+        val partial = mapOf("a" to 0L, "c" to 4L)
+        fun status(offline: Boolean = false, paged: Boolean = false, loading: Boolean = false,
+                   counts: Map<String, Long> = partial) =
+            AlbumListenStatus.resolve(offline, paged, loading, tracks, counts)
+        assertEquals(AlbumListenStatus.Offline, status(offline = true, paged = true))
+        assertEquals(AlbumListenStatus.Paged, status(paged = true, loading = true))
+        assertEquals(AlbumListenStatus.Loading, status(loading = true))
+        assertEquals(AlbumListenStatus.Missing, status(counts = mapOf("other" to 45L)))
+        assertEquals(AlbumListenStatus.Partial, status())
+        assertEquals(AlbumListenStatus.Ready, status(counts = partial + ("b" to 5L)))
+        assertEquals(listOf("c", "a", "b"), AlbumTrackOrder.Most.ordered(tracks, partial).map { it.id })
+        assertEquals(listOf("a", "c", "b"), AlbumTrackOrder.Fewest.ordered(tracks, partial).map { it.id })
+        assertEquals(listOf(AlbumListenStatus.Partial, AlbumListenStatus.Ready), AlbumListenStatus.entries.filter { it.canSort })
+        for (language in AppLanguage.entries) {
+            assertEquals(6, AlbumListenStatus.entries.map { language[it.label] }.toSet().size)
+            assertEquals(4, AlbumTrackOrder.entries.map { language[it.title] }.toSet().size)
+        }
+    }
+
     @Test fun albumTiersDistinguishStandoutsFromListenerOutliers() {
         val counts = org.json.JSONObject("""{"a":{"listens":80000,"listeners":12000},
             "b":{"listens":90000,"listeners":100},"c":{"listens":12,"listeners":10},

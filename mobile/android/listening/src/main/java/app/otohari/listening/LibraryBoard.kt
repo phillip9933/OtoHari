@@ -393,8 +393,11 @@ internal fun ColumnScope.LibraryBoard(
                         SelectionCell(choices, i) { hold ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 MusicRow(track.title, track.artist, activeRow == i,
+                                    leading = if (television || !saved) null else ({ QueueCover(player, track, 44, cacheOnly = true) }),
                                     hold = if (television) ({ chooseTracks(TrackSelection(songs, i)) }) else hold) { playRows(songs, i) }
-                                Key(language[InterfaceLabel.MorePick]) { more(track) }
+                                if (television) Key(language[InterfaceLabel.MorePick]) { more(track) }
+                                else AlbumIcon(language[InterfaceLabel.QueueMoreFor].replace("{song}", track.title),
+                                    R.drawable.oh_ellipsis_vertical, raised = false) { more(track) }
                             }
                         }
                     }
@@ -524,7 +527,11 @@ internal fun ColumnScope.LibraryBoard(
                                 model.rememberSearch(query, scope?.destination ?: Destination.All)
                                 activate(category, page, i)
                             }
-                            if (song != null) Key(language[InterfaceLabel.MorePick]) { more(song) }
+                            if (song != null) {
+                                if (television) Key(language[InterfaceLabel.MorePick]) { more(song) }
+                                else AlbumIcon(language[InterfaceLabel.QueueMoreFor].replace("{song}", song.title),
+                                    R.drawable.oh_ellipsis_vertical, raised = false) { more(song) }
+                            }
                         }
                     }
                 }
@@ -738,7 +745,7 @@ internal fun ColumnScope.LibraryBoard(
                 val display = checkNotNull(section.library).style(section.kind, television)
                 val files = filteredFiles[section.key]
                 item(key = section.key) {
-                    Key(section.name + "  ›") {
+                    FilteredSectionHeading(section, television) {
                         state.reset()
                         state.saved = true
                         state.filtered = section.key

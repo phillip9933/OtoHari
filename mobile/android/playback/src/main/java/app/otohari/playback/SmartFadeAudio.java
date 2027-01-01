@@ -148,7 +148,8 @@ final class SmartFadeAudio {
     static final class Edge {
         final long duration, startUs;
         final int windowMs;
-        final float[] rms, peaks;
+        final float[] rms, peaks, pulse;
+        private final int[] pulseCount;
         final boolean tail;
         private final double[] energy;
         private final int[] counts;
@@ -164,6 +165,8 @@ final class SmartFadeAudio {
             this.tail = tail;
             rms = new float[window / SmartFadePlan.BIN_MS];
             peaks = new float[rms.length];
+            pulse = new float[rms.length * 10];
+            pulseCount = new int[pulse.length];
             energy = new double[rms.length];
             counts = new int[rms.length];
         }
@@ -212,12 +215,15 @@ final class SmartFadeAudio {
             if (first < 0) data.position(data.position() + (int) -first * frameBytes);
             int end = (int) Math.min(frames, first + size);
             for (int frame = (int) Math.max(0, first); frame < end; frame++) {
+                int tick = (int) ((long) frame * pulse.length / frames);
                 int fromBoundary = tail ? frames - 1 - frame : frame;
                 int bin = (int) ((long) fromBoundary * rms.length / frames);
                 for (int c = 0; c < channels; c++) {
                     float value = EdgeDecoder.sampleValue(data, encoding);
                     if (!Float.isFinite(value)) throw new IOException("Invalid PCM sample.");
                     energy[bin] += (double) value * value;
+                    pulse[tick] += value * value;
+                    pulseCount[tick]++;
                     peaks[bin] = Math.max(peaks[bin], Math.abs(value));
                     counts[bin]++;
                     if (tail) {
@@ -234,6 +240,9 @@ final class SmartFadeAudio {
         void finish() throws IOException {
             int expected = frames * channels / rms.length;
             if (expected == 0 || repeatedBuffer) throw new IOException("Audio edge is incomplete.");
+            for (int i = 0; i < pulse.length; i++) {
+                pulse[i] = pulseCount[i] > 0 ? (float) Math.sqrt(pulse[i] / pulseCount[i]) : 0;
+            }
             // Real-world MP3/AAC/Opus/FLAC containers often report a header duration
             // longer than the final decoded PCM sample (frame padding / priming).
             // Allow contiguous outermost boundary bins to be partial/empty while still

@@ -1,5 +1,7 @@
 package app.otohari.listening
 
+import app.otohari.core.AppLanguage
+import app.otohari.core.LinkFailure
 import android.graphics.Bitmap
 import android.app.Activity
 import android.content.Intent
@@ -29,13 +31,43 @@ import org.robolectric.annotation.GraphicsMode
 class PhoneSignInTest {
     @get:Rule val ui = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun directUpdatesAndLocalNetworkAreAvailableBeforeSignInOnlyOnDirectPhone() {
-        val host = object : PhoneUpdateSettings {
-            @androidx.compose.runtime.Composable override fun availableVersion(): String? = null
-            @androidx.compose.runtime.Composable override fun UpdatePage(close: () -> Unit) {
-                androidx.compose.material3.TextButton(onClick = close) { androidx.compose.material3.Text("Leave updates") }
+    private val host = object : PhoneUpdateSettings {
+        @androidx.compose.runtime.Composable override fun availableVersion(): String? = null
+        @androidx.compose.runtime.Composable override fun UpdatePage(close: () -> Unit) {
+            androidx.compose.material3.TextButton(onClick = close) { androidx.compose.material3.Text("Leave updates") }
+        }
+    }
+
+    @Test fun directHttpContinueDistinguishesAddressErrorsWithoutContactingServer() {
+        ui.setContent {
+            ListeningTheme(null, ArtworkSurface(), true) {
+                PairDevice("Phone", false, "otohari", { error("Browser") }, updateHost = host) { error("Login") }
             }
         }
+        val field = ui.onNode(hasSetTextAction())
+        val toggle = ui.onNodeWithText("Allow unencrypted HTTP")
+        toggle.performScrollTo().performClick()
+        field.performTextReplacement("http://100.86.1.18:8688")
+        ui.onNodeWithText("Continue").performScrollTo().performClick()
+        ui.onNodeWithText("Use HTTPS for this host", substring = true).assertExists()
+        toggle.assertIsOn()
+        field.performTextReplacement("http://192.168.1.018:8688")
+        ui.onNodeWithText("Continue").performScrollTo().performClick()
+        ui.onNodeWithText("without leading zeros", substring = true).assertExists()
+        ui.onNodeWithText("Use HTTPS for this host", substring = true).assertDoesNotExist()
+        field.performTextReplacement("http://192.168.1.18:8688")
+        ui.onNodeWithText("without leading zeros", substring = true).assertDoesNotExist()
+        toggle.assertIsOn()
+    }
+
+    @Test fun httpConnectionFailureUsesTheSelectedProtocolAndKeepsSpecificErrors() {
+        val error = pairingError(java.io.IOException("private details"), true, AppLanguage.en)
+        check("over HTTP." in error && "HTTPS" !in error && "private details" !in error)
+        check("HTTPS" in pairingError(java.io.IOException(), false, AppLanguage.en))
+        check(pairingError(LinkFailure("Existing message"), true, AppLanguage.en) == "Existing message")
+    }
+
+    @Test fun directUpdatesAndLocalNetworkAreAvailableBeforeSignInOnlyOnDirectPhone() {
         check(directOptions(true, true, host) == null)
         check(directOptions(false, false, host) == null)
         check(directOptions(false, true, null) == null)

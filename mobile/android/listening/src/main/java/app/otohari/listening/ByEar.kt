@@ -90,6 +90,25 @@ internal fun ColumnScope.ByEar(account: DroppedNeedle.Session, player: LibraryPl
     var notice by remember(tuned, search) { mutableStateOf("") }
     val change = remember { FocusRequester() }
     var restoreChoice by remember { mutableStateOf(false) }
+    var tool by remember(account) { mutableStateOf<SoundTool?>(null) }
+    var status by remember(account) { mutableStateOf<SoundStatus?>(null) }
+    LaunchedEffect(account, account.offlineOnly) {
+        status = null
+        if (!account.offlineOnly && player.downloads?.online != false) try {
+            val result = account.soundStatus()
+            ensureActive()
+            status = result.takeIf { it.enabled }
+        } catch (e: CancellationException) { throw e }
+          catch (_: SessionExpired) { ensureActive(); expired() }
+          catch (_: Exception) { /* Keep the 3.5 By Ear experience. */ }
+    }
+    val active = tool
+    if (active != null && !account.offlineOnly) {
+        SoundExplorer(account, active, selected ?: current, television, expired, play) { tool = null }
+        dock?.invoke(this)
+        return
+    }
+
 
     fun back() {
         if (starting != null) starting = null
@@ -118,7 +137,7 @@ internal fun ColumnScope.ByEar(account: DroppedNeedle.Session, player: LibraryPl
     LaunchedEffect(selected, attempt) {
         if (selected == null || visit.matches != null) return@LaunchedEffect
         try {
-            val rows = account.soundMatches(selected.id)
+            val rows = account.soundMatches(selected.id, place = selected.membership)
             ensureActive()
             visit.matches = rows
             visit.select(rows.firstOrNull()?.track?.id)
@@ -151,6 +170,9 @@ internal fun ColumnScope.ByEar(account: DroppedNeedle.Session, player: LibraryPl
                 Text(language[InterfaceLabel.EarChange])
             }
         }
+    }
+    if (!choosing || selected == null) status?.let { available ->
+        SoundChoices(available) { starting = null; tool = it }
     }
     if (choosing || selected == null) {
         SoundSeedPicker(account, television, expired) {
@@ -328,7 +350,7 @@ private fun SoundActions(pin: Pin?, starting: Boolean, compare: Boolean, play: (
 
 /** Search state belongs to the picker so cancelling keeps the chosen match and its queue order. */
 @Composable
-private fun ColumnScope.SoundSeedPicker(account: DroppedNeedle.Session, television: Boolean,
+internal fun ColumnScope.SoundSeedPicker(account: DroppedNeedle.Session, television: Boolean,
                                        expired: () -> Unit, choose: (Track) -> Unit) {
     val language = LocalLanguage.current.active
     var text by remember { mutableStateOf("") }

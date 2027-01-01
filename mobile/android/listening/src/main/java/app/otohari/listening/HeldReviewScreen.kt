@@ -40,6 +40,7 @@ internal fun ColumnScope.HeldReviewScreen(account: DroppedNeedle.Session, player
     var checking by remember { mutableStateOf(false) }
     var matching by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
+    var loadingMore by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var receipt by remember { mutableStateOf("") }
@@ -57,24 +58,28 @@ internal fun ColumnScope.HeldReviewScreen(account: DroppedNeedle.Session, player
             checking -> checking = false
             matching -> matching = false
             actions -> actions = false
-            current != null && (task == null || review?.entries?.size != 1) -> current = null
+            current != null && (task == null || review?.entries?.size != 1 || review?.hasMore == true) -> current = null
             else -> close()
         }
     }
     BackHandler { back() }
     LaunchedEffect(revision) {
         failed = false
-        review = null
-        actions = false
-        current = null
+        val prior = review.takeIf { loadingMore }
+        if (prior == null) {
+            review = null
+            actions = false
+            current = null
+        }
         try {
-            val result = account.heldReview(task)
+            val result = if (prior == null) account.heldReview(task) else account.moreHeld(prior)
             ensureActive()
             review = result
-            if (task != null) result.entries.singleOrNull()?.let(::open)
+            if (prior == null && task != null && !result.hasMore) result.entries.singleOrNull()?.let(::open)
         } catch (e: CancellationException) { throw e }
         catch (_: SessionExpired) { ensureActive(); expired() }
         catch (_: Exception) { ensureActive(); failed = true }
+        finally { ensureActive(); loadingMore = false }
     }
 
     if (saving) {
@@ -94,7 +99,7 @@ internal fun ColumnScope.HeldReviewScreen(account: DroppedNeedle.Session, player
         else if (!television) Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, color = lettering)
         else Text(title, Modifier.weight(1f), color = lime)
         if (prompt == null && !matching && !checking && !actions) {
-            PageAction(television, "Refresh", R.drawable.oh_refresh_cw) { receipt = ""; revision++ }
+            PageAction(television, "Refresh", R.drawable.oh_refresh_cw) { receipt = ""; loadingMore = false; revision++ }
         }
     }
     prompt?.let { pending ->
@@ -129,6 +134,7 @@ internal fun ColumnScope.HeldReviewScreen(account: DroppedNeedle.Session, player
                                 matching = false
                                 checking = false
                                 saving = false
+                                loadingMore = false
                                 revision++
                             }
                         }
@@ -164,7 +170,7 @@ internal fun ColumnScope.HeldReviewScreen(account: DroppedNeedle.Session, player
                         Modifier.padding(vertical = 4.dp), color = muted)
                 }
             }
-            if (page.entries.isEmpty()) item { Text("No held files to review.", color = muted) }
+            if (page.entries.isEmpty() && !page.hasMore) item { Text("No held files to review.", color = muted) }
             if (page.rechecks.isNotEmpty()) item {
                 val recheck = {
                     prompt = HeldPrompt("Recheck", "DN can import files it identifies in these entries.",
@@ -175,7 +181,7 @@ internal fun ColumnScope.HeldReviewScreen(account: DroppedNeedle.Session, player
             }
             items(page.entries, key = { it.id }) { row ->
                 val count = if (row.files.size == 1) "1 file" else "${row.files.size} files"
-                val meta = listOf(row.artist, row.source, count).filter(String::isNotEmpty).joinToString(" · ")
+                val meta = listOf(row.artist, row.source, row.ownerName, count).filter(String::isNotEmpty).joinToString(" · ")
                 if (television) {
                     RequestRow(false) {
                         Text(row.title, style = MaterialTheme.typography.titleMedium)
@@ -200,6 +206,16 @@ internal fun ColumnScope.HeldReviewScreen(account: DroppedNeedle.Session, player
                             SecondaryButton(onClick = { open(row) }) { Text("Review files") }
                         }
                     }
+                }
+            }
+            if (page.hasMore) item {
+                if (loadingMore) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else {
+                    val load = { loadingMore = true; revision += 1 }
+                    val count = page.total?.takeIf { it > page.entries.size }?.let { " · " + page.entries.size + " / " + it }.orEmpty()
+                    val label = LocalLanguage.current.active[InterfaceLabel.LoadMore] + count
+                    if (television) Key(label, click = load)
+                    else SecondaryButton(onClick = load, modifier = Modifier.fillMaxWidth()) { Text(label) }
                 }
             }
         }
@@ -241,7 +257,7 @@ internal fun ColumnScope.HeldReviewScreen(account: DroppedNeedle.Session, player
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(entry.title, style = MaterialTheme.typography.titleLarge,
                     fontWeight = if (television) FontWeight.Normal else FontWeight.SemiBold, color = lettering)
-                Text(listOf(entry.artist, entry.source, page.scope).filter(String::isNotEmpty).joinToString(" · "), color = muted)
+                Text(listOf(entry.artist, entry.source, entry.ownerName, page.scope).filter(String::isNotEmpty).joinToString(" · "), color = muted)
                 if (!active) Text("DN is already handling these files.", color = muted)
                 else {
                     val toggleAll = { selected = if (selected.size == entry.files.size) emptySet() else entry.files.mapTo(hashSetOf()) { it.id } }

@@ -45,6 +45,7 @@ class PlaybackPreferencesTest {
             val key = args?.firstOrNull() as? String
             when (method.name) {
                 "edit" -> proxy
+                "getAll" -> values.toMap()
                 "contains" -> values.containsKey(key)
                 "getString", "getBoolean", "getInt", "getFloat" -> values[key] ?: args!![1]
                 "putString", "putBoolean", "putInt" -> proxy.also { values[key!!] = args!![1] }
@@ -308,6 +309,66 @@ class PlaybackPreferencesTest {
         assertEquals(MiniLayout(), reopen("server1.second").mini.value)
         assertEquals(MiniLayout(), reopen("server2.first").mini.value)
         assertEquals(style, reopen("server1.first").mini.value)
+    }
+
+    @Test fun headphoneFilterRestoresPerRouteAndListenerWithoutChangingManualProfile() {
+        val a = AudioOutput("a", "Personal device name")
+        val b = AudioOutput("b", "Personal device name")
+        val manual = app.otohari.core.ParametricEQ.importAPO("Preamp: -2 dB")
+        val eq = app.otohari.core.ParametricEQ(-3.0, SoundSettings.bands.mapIndexed { i, hz ->
+            app.otohari.core.ParametricEQ.Band(i + 1, true, hz.toDouble(), 1.3, 1.41)
+        })
+        val correction = app.otohari.core.HeadphoneEQ("Example model", eq)
+        val first = reopen("first")
+        first.output(a)
+        first.profile(manual, true)
+        assertTrue(first.setCorrection(a, correction))
+        assertEquals(eq, first.effectiveSound().parametric)
+        first.output(b)
+        assertFalse(first.setCorrection(a, null))
+        assertEquals(manual, first.effectiveSound().parametric)
+        val second = reopen("second")
+        second.output(a)
+        assertNull(second.effectiveSound().parametric)
+        val back = reopen("first")
+        back.output(a)
+        assertEquals(eq, back.effectiveSound().parametric)
+        assertFalse(values.toString().contains(a.name))
+        assertTrue(back.setCorrection(a, null))
+        assertEquals(manual, back.effectiveSound().parametric)
+    }
+
+    @Test fun offlineProfilesAndSharedEditsStayOnTheirOwnDestinations() {
+        val first = reopen("first")
+        val jazz = SoundSettings(enabled = true, levels = SoundSettings.presets.getValue("Jazz"))
+        val rock = jazz.copy(levels = SoundSettings.presets.getValue("Rock"))
+        val a = AudioOutput("abc", "Private product name")
+        val b = AudioOutput("def", "Private product name")
+        val draft = OutputProfile.create().edited("Evening", jazz, null)
+        first.saveOutput(draft)
+        assertEquals(listOf("Shared default", "Evening"), reopen("first").outputProfiles().map { it.title })
+        assertEquals(1, reopen("second").outputProfiles().size)
+        first.output(a)
+        first.assign(a.key, true)
+        val previous = first.outputProfiles().first { it.id == a.key }
+        first.output(b)
+        first.saveOutput(first.outputProfiles()[1].edited("Stereo", rock, null))
+        first.saveOutput(previous.edited("Train", jazz, null))
+        first.saveOutput(first.outputProfiles()[0].edited("", jazz.copy(enabled = false), null))
+        assertEquals(rock, first.effectiveSound())
+        assertFalse(values.toString().contains(a.name))
+        val offline = reopen("first")
+        val rows = offline.outputProfiles()
+        assertEquals(listOf("Shared default", "Stereo", "Train", "Evening"), rows.map { it.title })
+        offline.saveOutput(rows[2].edited("Train", jazz.copy(enabled = false), null))
+        offline.output(a)
+        assertTrue(offline.equalizer.value.assigned)
+        assertFalse(offline.equalizer.value.curve.enabled)
+        offline.saveOutput(rows[2].removed())
+        assertFalse(offline.equalizer.value.assigned)
+        offline.output(b)
+        assertEquals(rock, offline.effectiveSound())
+        assertEquals(3, reopen("first").outputProfiles().size)
     }
 
     @Test fun reopeningKeepsHardwareCalibrationAndSeparatesMusicPresets() {

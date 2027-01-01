@@ -23,7 +23,8 @@ internal class FilterSettings(
     @JvmField val preventClipping: Boolean = false,
     @JvmField val skipSilence: Boolean = false,
     @JvmField val silenceThresholdDb: Float = -46f,
-    @JvmField val silenceMinMs: Int = 300
+    @JvmField val silenceMinMs: Int = 300,
+    @JvmField val parametric: ParametricEQ? = null
 ) {
     constructor(levels: List<Int>, scale: Double, occurrence: Long) : this(
         levels, scale, occurrence,
@@ -33,7 +34,7 @@ internal class FilterSettings(
     fun withScale(newScale: Double) = FilterSettings(
         levels, newScale, occurrence,
         crossfeed, monoDownmix, balance,
-        preventClipping, skipSilence, silenceThresholdDb, silenceMinMs
+        preventClipping, skipSilence, silenceThresholdDb, silenceMinMs, parametric
     )
 }
 
@@ -54,7 +55,7 @@ internal class SoundFrame(private val options: SoundSettings, private val analys
             .filling(track.loudness).filling(if (source == null) tags else embedded)
         return FilterSettings(
             options.active,
-            values.factor(options),
+            LocalLoudness.factor(true, options, values, source?.entry?.localMeasurement),
             source?.occurrence ?: occurrence,
             options.crossfeed,
             options.monoDownmix,
@@ -62,7 +63,7 @@ internal class SoundFrame(private val options: SoundSettings, private val analys
             options.preventClipping,
             options.skipSilence,
             options.silenceThresholdDb,
-            options.silenceMinMs
+            options.silenceMinMs, options.parametric
         )
     }
 }

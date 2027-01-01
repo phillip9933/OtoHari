@@ -23,6 +23,9 @@ object SongLink {
         val path = url.encodedPath.split('/').filter { it.isNotEmpty() }
         val id = path.lastOrNull() ?: return null
         return when (url.host) {
+            "spotify.link" -> if (id.matches(Regex("[a-zA-Z0-9]{1,40}")) &&
+                word.drop(8 + authority.length).substringBefore('?').substringBefore('#') == "/$id")
+                "https://spotify.link/$id" else null
             "open.spotify.com" -> if (id.matches(spotify) && (path.size == 2 || path.size == 3 &&
                 path.first().startsWith("intl-")) && path[path.size - 2] == "track") "https://open.spotify.com/track/$id" else null
             "deezer.com", "www.deezer.com" -> if (path.size in 2..3 && path[path.size - 2] == "track" &&

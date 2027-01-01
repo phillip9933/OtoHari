@@ -51,6 +51,10 @@ data class GridArtwork(val style: String? = null, val cassette: String? = null, 
         else -> Visualizer.None
     }
 
+    // The library sets coverage and design explicitly. Keep older implicit
+    // decks and the separate Studio 33 design on their original renderers.
+    val classicWalnut get() = style == "turntable" && finish == "walnut" &&
+        deckDesign == "classic" && recordCoverage != null
     val halo get() = style == "turntable" && deckDesign == "halo"
     val defaultKey: DeckKeyStyle? get() = if (behind != true) null else when (style) {
         "turntable" -> if (halo) DeckKeyStyle.Glass else DeckKeyStyle.Push

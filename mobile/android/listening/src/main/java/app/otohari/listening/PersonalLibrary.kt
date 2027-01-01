@@ -10,11 +10,12 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun AlbumMembership(session: DroppedNeedle.Session, access: LibraryAccess, pin: Pin, place: AlbumPlace?,
-                             expired: () -> Unit, changed: () -> Unit, inMenu: Boolean = false) {
+                             expired: () -> Unit, changed: () -> Unit, inMenu: Boolean = false, mine: Int? = null) {
     val scope = rememberCoroutineScope()
     var busy by remember(pin.id, place) { mutableStateOf(false) }
-    var confirm by remember(session, pin.id, access, place) { mutableStateOf<AlbumPlace?>(null) }
+    var confirm by remember(session, pin.id, access, place, mine) { mutableStateOf<AlbumPlace?>(null) }
     var problem by remember(pin.id, place) { mutableStateOf(false) }
+    var undo by remember(session, pin.id, access) { mutableStateOf<AlbumUndo?>(null) }
     if (place == null || problem) {
         Key("Check library status again") { problem = false; changed() }
         return
@@ -28,15 +29,36 @@ internal fun AlbumMembership(session: DroppedNeedle.Session, access: LibraryAcce
     }
     fun applyChange() {
         if (busy) return
+        val completingPart = if (confirm == AlbumPlace.Server && current == AlbumPlace.Yours) mine ?: return else null
         confirm = null
         busy = true
         scope.launch {
-            try { session.changeAlbum(pin.id, current, access); changed() }
+            try {
+                undo = session.updateAlbum(pin.id, current, access, completingPart).second
+                if (undo == null) changed()
+            }
             catch (e: CancellationException) { throw e }
             catch (_: SessionExpired) { expired() }
             catch (_: Exception) { problem = true }
             finally { busy = false }
         }
+    }
+    undo?.let { receipt ->
+        AlertDialog(onDismissRequest = changed, title = { Text("Removed from your library") },
+            text = { Text(pin.title) }, confirmButton = {
+                TextButton(onClick = {
+                    undo = null
+                    busy = true
+                    scope.launch {
+                        try { session.restoreAlbums(receipt); changed() }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: SessionExpired) { expired() }
+                        catch (_: Exception) { problem = true }
+                        finally { busy = false }
+                    }
+                }) { Text("Undo") }
+            }, dismissButton = { TextButton(onClick = changed) { Text("Done") } })
+        return
     }
     if (inMenu) HorizontalDivider()
     if (current != AlbumPlace.Yours) Text(current.label, color = muted)
@@ -45,12 +67,69 @@ internal fun AlbumMembership(session: DroppedNeedle.Session, access: LibraryAcce
     else MenuAction(!inMenu, if (current == AlbumPlace.Server) R.drawable.oh_plus else R.drawable.oh_minus, label) {
         if (current == AlbumPlace.Waiting) applyChange() else confirm = current
     }
+    if (current == AlbumPlace.Yours && mine != null && !busy) {
+        val addWhole = if (access.restricted) "Ask to add whole album" else "Add whole album"
+        MenuAction(!inMenu, R.drawable.oh_plus, addWhole) { confirm = AlbumPlace.Server }
+        if (confirm == AlbumPlace.Server) AlertDialog(onDismissRequest = { confirm = null },
+            title = { Text("$addWhole?") },
+            text = { Text("DroppedNeedle will include all songs and may request missing tracks using your request quota.") },
+            confirmButton = { TextButton(onClick = ::applyChange) { Text(addWhole) } },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } })
+    }
     if (confirm == current) AlertDialog(onDismissRequest = { confirm = null }, title = { Text(if (current == AlbumPlace.Yours) "Remove ${pin.title}?" else "$label?") },
         text = { Text(if (current == AlbumPlace.Server)
             "If this album is incomplete, DroppedNeedle may request missing tracks and use your request quota."
             else "Server files and downloads stay in place." + if (access.restricted) " Adding it again will need approval." else "") },
         confirmButton = { TextButton(onClick = ::applyChange) { Text(label) } },
         dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } })
+}
+
+@Composable
+internal fun SongMembership(session: DroppedNeedle.Session, track: Track, expired: () -> Unit, changed: () -> Unit) {
+    if (session.offlineOnly || track.id.isBlank()) return
+    val access = session.libraryAccess ?: return
+    var place by remember(session, access, track.id) { mutableStateOf<AlbumPlace?>(null) }
+    var confirm by remember(track.id) { mutableStateOf(false) }
+    var busy by remember(track.id) { mutableStateOf(false) }
+    var problem by remember(track.id) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(session, access, track.id) {
+        try { if (session.supportsDN36()) place = session.trackPlace(track.id) }
+        catch (e: CancellationException) { throw e }
+        catch (_: SessionExpired) { expired() }
+        catch (_: Exception) { /* Unavailable for non-library sources. */ }
+    }
+    val before = place ?: return
+    val label = when (before) {
+        AlbumPlace.Server -> if (access.restricted) "Ask to add song" else "Add song to my library"
+        AlbumPlace.Yours -> "Remove song from my library"
+        AlbumPlace.Waiting -> "Cancel song request"
+        AlbumPlace.Missing -> return
+    }
+    if (problem) Key("Check library status again", click = changed)
+    else if (busy) Text("Updating library…", color = muted)
+    else MenuAction(false, if (before == AlbumPlace.Server) R.drawable.oh_plus else R.drawable.oh_minus, label) { confirm = true }
+    if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text("$label?") },
+        text = { Text(track.title + when (before) {
+            AlbumPlace.Yours -> " • The album leaves your library if this is its last song." +
+                if (access.restricted) " Adding it again will need approval." else ""
+            AlbumPlace.Server -> " • Only this song will be added. Nothing downloads."
+            else -> ""
+        }) },
+        confirmButton = { TextButton(onClick = {
+            if (!busy) {
+                confirm = false
+                busy = true
+                scope.launch {
+                    try { session.changeTrack(track.id, before, access); changed() }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: SessionExpired) { expired() }
+                    catch (_: Exception) { problem = true }
+                    finally { busy = false }
+                }
+            }
+        }) { Text(label) } },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } })
 }
 
 @Composable

@@ -8,6 +8,8 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import kotlinx.coroutines.android.asCoroutineDispatcher
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -252,6 +254,7 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
     // Never tear down a host or listener session to audition a catalog clip.
     private fun beginPreview(): Boolean {
         if (guest != null || away || session.offlineOnly || !scope.isActive) return false
+        guestDjJob?.cancel()
         cancelPlayRequest()
         return true
     }
@@ -323,7 +326,9 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
     private val waveformAudio = WaveformAudio(
         context.applicationContext.cacheDir, http, { downloads?.file(it) },
         { if (preferences.online) preferences.selected() else null }, { downloads?.waveform(it) },
-        waveformCache, playingSong::scan, stream = session::stream,
+        waveformCache, playingSong::scan, measurement = { id, file ->
+            downloads?.let { saved -> saved.playable(id)?.takeIf { it.file == file }?.let(saved::beginMeasurement) }
+        }, stream = session::stream,
     )
     internal val peaks = WaveformReader(waveformAudio::read)
     private val localWaveform = waveformAudio::readSaved
@@ -341,6 +346,15 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
         else kotlinx.coroutines.flow.combine(saved, playingSong.available) { state, ready ->
             ready == id || state.songs.any { it.track.id == id }
         }.first { it }
+    }
+
+    suspend fun serverWaveform(track: Track): List<Float> {
+        if (!preferences.online || session.offlineOnly || current?.id != track.id) return emptyList()
+        val token = occurrence.value
+        val values = try { session.audioAnalysis(track.id).waveform }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { return emptyList() }
+        return if (token == occurrence.value && current?.id == track.id) values else emptyList()
     }
 
     suspend fun waveform(track: Track, savedOnly: Boolean = false,
@@ -386,10 +400,11 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
 
     private val queueCovers = QueueThumbnails<android.graphics.Bitmap>(scope)
     // A downloads-only review must never subscribe to a live artwork request.
+    fun coverVersion(album: String): Long? = session.coverVersion(album)
     private fun thumbnailKey(album: String, local: Boolean) = when {
         album.isBlank() -> ""
         local -> "local:$album"
-        else -> "online:$album"
+        else -> "online:" + (coverVersion(album)?.let { "v$it/" } ?: "") + album
     }
 
     suspend fun queueThumbnail(song: Track, cacheOnly: Boolean = false) = withContext(Dispatchers.Main.immediate) {
@@ -438,7 +453,7 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
     val usbDacState = usbState.asStateFlow()
 
     internal val smart = SmartTransition(context.applicationContext, scope, local, session, http,
-        preferences, downloads, processor, ::updateJoins)
+        preferences, downloads, { processor.frame }, { processor.settings }, ::updateJoins)
     val smartFadeStatus get() = smart.status
     val smartFadeSummary get() = smart.summary
     private var advancingSpeaker = false
@@ -493,7 +508,20 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
         // The two AudioTracks can switch routes at different times, even
         // when both outputs use the same calibration. Keep only the primary.
         if (previous.output?.key != device.key &&
-            (previous.output != null || preferences.equalizer.value.effective != previous.effective)) applySound()
+            (previous.output != null || preferences.equalizer.value.headphone != null ||
+                preferences.equalizer.value.effective != previous.effective)) applySound()
+    }
+
+    fun setHeadphoneEQ(device: AudioOutput, value: app.otohari.core.HeadphoneEQ?): Boolean {
+        outputMonitor.refresh()
+        if (!preferences.setCorrection(device, value)) return false
+        applySound()
+        return true
+    }
+
+    fun setParametric(profile: app.otohari.core.ParametricEQ?, enabled: Boolean) {
+        preferences.profile(profile, enabled)
+        applySound()
     }
 
     fun setMusicPreset(name: String?) {
@@ -501,9 +529,21 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
         applySound()
     }
 
+    fun setMeasureMissing(enabled: Boolean) {
+        preferences.measureMissing(enabled)
+        if (!enabled) downloads?.localGain?.clear()
+    }
+
     fun setReplayGain(mode: app.otohari.core.ReplayGain) {
         preferences.replay(mode)
         applySound()
+    }
+
+    fun saveOutput(row: OutputProfile) {
+        outputMonitor.refresh()
+        val before = preferences.effectiveSound()
+        preferences.saveOutput(row)
+        if (preferences.effectiveSound() != before) applySound()
     }
 
     fun setOutputProfile(key: String, assign: Boolean) {
@@ -530,59 +570,33 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
     }
 
     private fun refreshUsbDacState() {
+        if (!scope.isActive) return
         val manager = application.getSystemService(AudioManager::class.java)
         val usb = PrecisionAudioSink.findUsbDevice(manager)
         val exclusive = preferences.dsp.value.usbExclusiveMode
         if (usb == null) {
-            processor.usbDacConnected = false
-            processor.usbDeviceName = null
-            if (!exclusive) {
-                processor.bitPerfectBypass = false
-                processor.usbFallbackReason = null
-            }
             usbState.value = UsbDacState(
-                connected = false,
-                deviceName = null,
                 exclusiveRequested = exclusive,
-                bitPerfectActive = false,
                 fallbackReason = if (exclusive) "No USB DAC connected" else null
             )
             return
         }
         val name = usb.productName?.toString()?.trim()?.takeIf { it.isNotEmpty() } ?: "USB Audio DAC"
-        processor.usbDacConnected = true
-        processor.usbDeviceName = name
-        val rate = processor.activeSampleRate
-        val depth = processor.activeBitDepth
-        val encoding = processor.activeEncodingLabel
-        val speedNotUnity = kotlin.math.abs(local.playbackParameters.speed - 1f) > 0.01f
-        val active: Boolean
-        val fallback: String?
-        if (!exclusive) {
-            active = false
-            fallback = null
-        } else if (speedNotUnity) {
-            active = false
-            fallback = "Playback speed must be 1.0× for bit-perfect mode"
-        } else if (rate > 0) {
-            active = processor.bitPerfectBypass
-            fallback = if (active) null else processor.usbFallbackReason
-        } else {
-            val probe = PrecisionAudioSink.probeAndroidUsb(
-                application, 48_000, 2, androidx.media3.common.C.ENCODING_PCM_16BIT
-            )
-            active = probe.supported
-            fallback = if (active) null else probe.fallbackReason
-        }
-        usbState.value = UsbDacState(
+        val accepted = processor.usbOutput.value
+        val alteredSpeed = local.playbackParameters != androidx.media3.common.PlaybackParameters.DEFAULT
+        // Detection alone cannot confirm the handoff. Wait for a matching renderer snapshot.
+        val sameDevice = accepted.connected && accepted.deviceName == name
+        usbState.value = accepted.copy(
             connected = true,
             deviceName = name,
             exclusiveRequested = exclusive,
-            bitPerfectActive = active,
-            fallbackReason = fallback,
-            sampleRateHz = rate,
-            bitDepth = depth,
-            encodingLabel = encoding
+            bitPerfectActive = exclusive && sameDevice && !alteredSpeed && accepted.bitPerfectActive,
+            fallbackReason = when {
+                !exclusive -> null
+                alteredSpeed -> "Playback speed must be 1.0× for bit-perfect mode"
+                sameDevice -> accepted.fallbackReason
+                else -> null
+            }
         )
     }
 
@@ -675,6 +689,11 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
     fun handoffSnapshot(): QueueSnapshot? = performHandoffSnapshot()
     fun receiveHandoff(transfer: app.otohari.core.HandoffQueue) = performReceiveHandoff(transfer)
 
+    fun unavailableJamQueueHint() = app.otohari.core.jamQueueHint(
+        songs = queue.size, radio = feed.active || radio.waiting,
+        partial = continuation != null || skippedHistory.value != 0
+    )
+
     fun accountSnapshot() = snapshot()?.takeIf { guest == null && !feed.active && !radio.waiting && it.canShareOnDN }
 
     // Permission lasts only for the queue the listener explicitly saved or loaded.
@@ -741,6 +760,12 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
     )
     val guestDJ: kotlinx.coroutines.flow.StateFlow<GuestDJMode> = guestDjState.asStateFlow()
     internal var guestDjJob: Job? = null
+    internal var guestDjAnchor: String? = null
+    internal val guestDjSound = MutableStateFlow<Boolean?>(null)
+    internal var guestDjCheckedAt = 0L
+    val soundMixesAvailable = guestDjSound.asStateFlow()
+    val scoutAvailable get() = session.libraryAccess?.restricted == false
+    suspend fun checkSoundMixes() = loadGuestDJAvailability()
     internal val guestDjRecentIds = ArrayDeque<String>()
     internal val guestDjInjectedIds = LinkedHashSet<String>()
     internal var guestDjStreak = 0
@@ -854,14 +879,21 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
     }
 
     private val usbDeviceCallback = object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = refreshUsbDacState()
-        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = refreshUsbDacState()
+        private fun changed() {
+            processor.usbRouteRevision++
+            refreshUsbDacState()
+        }
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) = changed()
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) = changed()
     }
 
     init {
         processor.usbExclusiveMode = preferences.dsp.value.usbExclusiveMode
-        processor.usbStateListener = Runnable { refreshUsbDacState() }
-        application.getSystemService(AudioManager::class.java)?.registerAudioDeviceCallback(usbDeviceCallback, null)
+        val playerHandler = Handler(local.applicationLooper)
+        scope.launch(playerHandler.asCoroutineDispatcher()) {
+            processor.usbOutput.collect { refreshUsbDacState() }
+        }
+        application.getSystemService(AudioManager::class.java)?.registerAudioDeviceCallback(usbDeviceCallback, playerHandler)
         refreshUsbDacState()
         val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
         if (Build.VERSION.SDK_INT >= 33) application.registerReceiver(routeLoss, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -927,6 +959,7 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK && !smart.isAdvance(
                         oldPosition.mediaItem?.localConfiguration?.tag, newPosition.mediaItem?.localConfiguration?.tag)) {
+                    if (oldPosition.mediaItemIndex == newPosition.mediaItemIndex) guestDjJob?.cancel()
                     if (!replacing) hostControl(JamCommand.ReportSeek)
                     cancelPlayRequest()
                     smart.cancel()
@@ -1086,7 +1119,7 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
     fun play(tracks: List<Track>, index: Int, next: Continuation? = null) {
         replace(QueueSnapshot(tracks, index, 0, guest?.repeat ?: engine.repeatMode, next), null, true)
         if (guest == null && guestDjState.value.active) {
-            shapeQueueForCurrentTrack(ignoreCurrentInjected = true)
+            shapeQueueForCurrentTrack()
         }
     }
 
@@ -1165,6 +1198,7 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
 
     /** Called only by the visible player. The meter taps decoded PCM before device volume. */
     fun visualSample(bands: Boolean): DoubleArray? = if (engine.isPlaying && speakers?.connected != true) processor.levels.read(bands) else null
+    fun stereoSample(): DoubleArray? = if (engine.isPlaying && speakers?.connected != true) processor.levels.stereo() else null
     fun stopVisuals() = processor.levels.stop()
 
     fun release() {
@@ -1173,7 +1207,6 @@ class LibraryPlayer(context: Context, internal val session: DroppedNeedle.Sessio
         cancelRecovery()
         application.unregisterReceiver(routeLoss)
         application.getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(usbDeviceCallback)
-        processor.usbStateListener = null
         cancelPlayRequest()
         guestDjJob?.cancel()
         guestDjJob = null

@@ -29,14 +29,23 @@ class AudioDspTest {
     ) : AudioSink by proxy {
         val written = ByteArrayOutputStream()
         var lastFormat: Format? = null
+        var support = AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+        var rejectEncoding: Int? = null
+        var rejectStart = false
+        var probes = 0
 
-        override fun getFormatSupport(format: Format): Int = AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+        override fun getFormatSupport(format: Format): Int = support
 
         override fun configure(format: Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+            if (rejectEncoding == format.pcmEncoding) throw AudioSink.ConfigurationException("rejected", format)
             lastFormat = format
         }
 
         override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+            if (rejectStart) {
+                rejectStart = false
+                throw AudioSink.InitializationException("rejected", 0, checkNotNull(lastFormat), false, null)
+            }
             val copy = ByteArray(buffer.remaining())
             buffer.get(copy)
             written.write(copy)
@@ -194,11 +203,11 @@ class AudioDspTest {
         )
         directSink.configure(fmt, 0, null)
         assertTrue(gain.bitPerfectBypass)
-        assertTrue(gain.usbDacConnected)
-        assertEquals("Chord Mojo", gain.usbDeviceName)
-        assertNull(gain.usbFallbackReason)
-        assertEquals(96000, gain.activeSampleRate)
-        assertEquals(32, gain.activeBitDepth)
+        assertTrue(gain.usbOutput.value.connected)
+        assertEquals("Chord Mojo", gain.usbOutput.value.deviceName)
+        assertNull(gain.usbOutput.value.fallbackReason)
+        assertEquals(96000, gain.usbOutput.value.sampleRateHz)
+        assertEquals(32, gain.usbOutput.value.bitDepth)
 
         val pcm = ByteBuffer.allocateDirect(8).order(ByteOrder.LITTLE_ENDIAN).putFloat(0.75f).putFloat(-0.25f)
         pcm.flip()
@@ -217,8 +226,8 @@ class AudioDspTest {
         )
         fallbackSink.configure(fmt, 0, null)
         assertFalse(gain.bitPerfectBypass)
-        assertTrue(gain.usbDacConnected)
-        assertEquals("DAC does not support 96 kHz direct", gain.usbFallbackReason)
+        assertTrue(gain.usbOutput.value.connected)
+        assertEquals("DAC does not support 96 kHz direct", gain.usbOutput.value.fallbackReason)
 
         val pcm2 = ByteBuffer.allocateDirect(8).order(ByteOrder.LITTLE_ENDIAN).putFloat(0.8f).putFloat(0.0f)
         pcm2.flip()
@@ -227,6 +236,85 @@ class AudioDspTest {
         // Mono (0.4, 0.4) -> balance -1.0 -> (0.4 * rg, 0.0)
         assertTrue(fallbackOut[0] > 0.15f && fallbackOut[0] < 0.3f)
         assertEquals(0f, fallbackOut[1], 0.0001f)
+    }
+
+    private fun StubSink.withUsb(gain: PlaybackSound.GainProcessor) = PrecisionAudioSink(
+        this, gain, PrecisionAudioSink.FloatSupport { _, _ -> true },
+        PrecisionAudioSink.DirectSupport { _, _, _ ->
+            probes++
+            PrecisionAudioSink.UsbDirectProbe(true, true, "Test DAC", null)
+        }
+    )
+
+    private fun usbFormat() = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_RAW)
+        .setPcmEncoding(C.ENCODING_PCM_24BIT).setSampleRate(96000).setChannelCount(2).build()
+
+    @Test fun usbReportsTheAcceptedPcmOnPaddingTranscodingAndRejectedDirectConfiguration() {
+        val output = StubSink()
+        val gain = PlaybackSound.GainProcessor().apply { usbExclusiveMode = true }
+        val sink = output.withUsb(gain)
+        val fmt = usbFormat()
+        sink.configure(fmt, 0, null)
+        assertTrue(gain.usbOutput.value.bitPerfectActive)
+        assertEquals(24, gain.usbOutput.value.bitDepth)
+
+        fun assertFallback(pcm: Int, depth: Int) {
+            assertEquals(pcm, output.lastFormat?.pcmEncoding)
+            val state = gain.usbOutput.value
+            assertFalse(state.bitPerfectActive)
+            assertFalse(gain.bitPerfectBypass)
+            assertEquals(depth, state.bitDepth)
+            assertNotNull(state.fallbackReason)
+        }
+        output.support = AudioSink.SINK_FORMAT_SUPPORTED_WITH_TRANSCODING
+        sink.configure(fmt.buildUpon().setEncoderPadding(16).build(), 0, null)
+        assertFallback(C.ENCODING_PCM_16BIT, 16)
+        sink.configure(fmt, 0, null)
+        assertFallback(C.ENCODING_PCM_FLOAT, 32)
+
+        output.support = AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+        output.rejectEncoding = C.ENCODING_PCM_24BIT
+        sink.configure(fmt, 0, null)
+        assertFallback(C.ENCODING_PCM_FLOAT, 32)
+        repeat(2) { assertTrue(sink.handleBuffer(ByteBuffer.allocate(6), 0, 1)) }
+        assertEquals(4, output.probes)
+    }
+
+    @Test fun usbClearsStaleStateWhenFallbackCannotConfigure() {
+        val output = StubSink()
+        val gain = PlaybackSound.GainProcessor().apply { usbExclusiveMode = true }
+        val sink = output.withUsb(gain)
+        sink.configure(usbFormat(), 0, null)
+        assertTrue(gain.bitPerfectBypass)
+        output.rejectEncoding = C.ENCODING_PCM_16BIT
+        assertThrows(AudioSink.ConfigurationException::class.java) {
+            sink.configure(usbFormat().buildUpon().setEncoderDelay(16).build(), 0, null)
+        }
+        assertEquals(UsbDacState(), gain.usbOutput.value)
+        assertFalse(gain.bitPerfectBypass)
+    }
+
+    @Test fun usbPlaybackFallsBackOnceAndRechecksWhenRouteOrPreferenceChanges() {
+        val output = StubSink()
+        val gain = PlaybackSound.GainProcessor().apply { usbExclusiveMode = true }
+        val sink = output.withUsb(gain)
+        sink.configure(usbFormat(), 0, null)
+        output.rejectStart = true
+        fun write() = assertTrue(sink.handleBuffer(ByteBuffer.allocate(6), 0L, 1))
+        write()
+        assertFalse(gain.usbOutput.value.bitPerfectActive)
+        assertEquals(32, gain.usbOutput.value.bitDepth)
+        assertEquals(8, output.written.size())
+        write()
+        assertEquals(1, output.probes)
+        gain.usbRouteRevision++
+        write()
+        assertEquals(2, output.probes)
+        assertTrue(gain.usbOutput.value.bitPerfectActive)
+        gain.usbExclusiveMode = false
+        write()
+        assertFalse(gain.usbOutput.value.bitPerfectActive)
+        assertEquals(32, gain.usbOutput.value.bitDepth)
     }
 
     @Test fun livePreampEditUpdatesScaleWhileDelayedAnalysisStillCannotDuck() = runBlocking {

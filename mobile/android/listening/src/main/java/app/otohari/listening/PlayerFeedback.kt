@@ -88,7 +88,7 @@ internal fun PlayerFeedback(session: DroppedNeedle.Session, library: LibraryPlay
     val phone = LocalPhoneGridButton.current
     val pulse = rememberPlayerPulse(phone)
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val count = if (!favorite && maxWidth >= 220.dp) 5 else 1
+        val count = if (favorite) 1 else key.starCount(maxWidth)
         val size = minOf(glyph ?: 24, (maxWidth.value / count * .72f).toInt(), (maxHeight.value * .7f).toInt()).coerceAtLeast(10)
         Row(Modifier.fillMaxSize()) {
             repeat(count) { index ->
@@ -116,6 +116,10 @@ internal fun PlayerFeedback(session: DroppedNeedle.Session, library: LibraryPlay
                         PlaybackIcon(label, icon, size = size, active = lit) { choose(star) }
                     }
                 } else DeckButton(key, label, Modifier.weight(1f), active = lit, click = { choose(star) }) { color ->
+                    if (key.vectorMarks && key.tile != null) {
+                        ClassicMark(key.tile, color, lit, value?.takeIf { !favorite && star == null })
+                        return@DeckButton
+                    }
                     val symbol = when {
                         favorite -> if (lit) "♥" else "♡"
                         star == null && lit -> "★$value"

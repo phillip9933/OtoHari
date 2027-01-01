@@ -2,6 +2,12 @@ package app.otohari.listening
 
 import android.content.Context
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -92,49 +98,115 @@ class PhoneArtistPageTest {
             ListeningTheme(library, ArtworkSurface(), true) {
                 CompositionLocalProvider(LocalLanguage provides InterfaceLanguage(AppLanguage.en, AppLanguage.en) {}) {
                     val personal = remember { mutableStateOf(ArtistSection.Favorites) }
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    // The artwork extends 16dp into the page gutter on both the live page and swipe preview.
+                    // LibraryBrowseHeader stays outside the scrolling viewport.
+                    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                         if (returning?.value == true) {
                             DetailPreview(account, pin)
                             return@Column
                         }
-                        ArtistTitle(pin, {}, {})
-                        PhoneArtistHeader(
-                            account = account,
-                            artist = pin,
-                            home = home,
-                            source = source,
-                            partial = false,
-                            count = 28,
-                            shuffleControl = ShuffleControl.Start,
-                            expired = {},
-                            radio = {},
-                            browse = {},
-                            play = { playedTracks.add("hero-play") },
-                            shuffle = { playedTracks.add("hero-shuffle") },
-                            more = {},
-                            queue = {},
-                            downloads = {},
-                            change = { _, _ -> }
-                        )
-                        PhoneArtistOverview(
-                            account = account,
-                            source = source,
-                            layout = layout,
-                            personal = personal,
-                            revision = 0,
-                            current = null,
-                            expired = {},
-                            open = { targetPin, _ -> openedPins.add(targetPin.id) },
-                            change = { _, _ -> },
-                            play = { songs, index, _ -> playedTracks.add(songs[index].title) },
-                            more = {},
-                            player = library
-                        )
+                        ArtistTitle(pin, {})
+                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                            PhoneArtistHeader(
+                                account = account,
+                                artist = pin,
+                                home = home,
+                                source = source,
+                                partial = false,
+                                count = 28,
+                                shuffleControl = ShuffleControl.Start,
+                                expired = {},
+                                radio = {},
+                                browse = {},
+                                play = { playedTracks.add("hero-play") },
+                                shuffle = { playedTracks.add("hero-shuffle") },
+                                more = {},
+                                queue = {},
+                                downloads = {},
+                                change = { _, _ -> }
+                            )
+                            PhoneArtistOverview(
+                                account = account,
+                                source = source,
+                                layout = layout,
+                                personal = personal,
+                                revision = 0,
+                                current = null,
+                                expired = {},
+                                open = { targetPin, _ -> openedPins.add(targetPin.id) },
+                                change = { _, _ -> },
+                                play = { songs, index, _ -> playedTracks.add(songs[index].title) },
+                                more = {},
+                                player = library
+                            )
+                        }
                     }
                 }
             }
         }
         return account to library
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h640dp-port-mdpi")
+    fun artistBackStaysAvailableWhileTheLazyHeaderIsClipped() {
+        val server = startServer()
+        val account = runBlocking { server.client("otohari").link("Phone") {} }
+        val player = LibraryPlayer(ui.activity, account, rememberQueue = false)
+        val home = HomeModel(ui.activity.getSharedPreferences("home-artist-test", Context.MODE_PRIVATE))
+        val pin = Pin(Kind.Artist, "artist01", "Radiohead")
+        val source = BrowseSource(Destination.Artists, pin, artistSection = ArtistSection.Popularity)
+        val scroll = LazyListState()
+        var backs = 0
+        ui.setContent {
+            DisposableEffect(player) { onDispose { player.release() } }
+            ListeningTheme(player, ArtworkSurface(), true) {
+                CompositionLocalProvider(LocalLanguage provides InterfaceLanguage(AppLanguage.en, AppLanguage.en) {}) {
+                    Column(Modifier.fillMaxSize()) {
+                        ArtistTitle(pin, { backs++ })
+                        LazyColumn(state = scroll) {
+                            item {
+                                Column {
+                                    PhoneArtistHeader(
+                                        account, pin, home, source, false, 28, ShuffleControl.Start,
+                                        expired = {}, radio = {}, browse = {}, play = {}, shuffle = {},
+                                        more = {}, queue = {}, downloads = {}, change = { _, _ -> }
+                                    )
+                                    // The overview and related controls can share the same tall item.
+                                    Spacer(Modifier.height(900.dp))
+                                }
+                            }
+                            items(20) { Spacer(Modifier.height(60.dp)) }
+                        }
+                    }
+                }
+            }
+        }
+        fun checkHeader(offset: Int, item: Int = 0) {
+            ui.runOnIdle { scroll.requestScrollToItem(item, offset) }
+            ui.waitForIdle()
+            ui.runOnIdle { assertEquals(item, scroll.firstVisibleItemIndex) }
+            ui.onNodeWithContentDescription("Back").assertIsDisplayed().performClick()
+            ui.onNodeWithText("Radiohead").assertIsDisplayed()
+        }
+        ui.waitUntilExactlyOneExists(hasText("3 albums · 28 tracks in your library"), 5000)
+        checkHeader(0)
+        // Cross the hero button's 8dp top inset in both directions. The fixed header
+        // must not change the list offset, hide Back, or create a second Back action.
+        for (offset in listOf(1, 3, 8, 9, 11, 8, 7, 0)) {
+            ui.runOnIdle { scroll.dispatchRawDelta((offset - scroll.firstVisibleItemScrollOffset).toFloat()) }
+            ui.waitForIdle()
+            ui.runOnIdle { assertEquals(offset, scroll.firstVisibleItemScrollOffset) }
+            val back = ui.onNodeWithContentDescription("Back").assertIsDisplayed()
+            assertTrue(back.fetchSemanticsNode().boundsInRoot.height >= 44f)
+            ui.onNodeWithText("Radiohead").assertIsDisplayed()
+        }
+        checkHeader(100)
+        checkHeader(510)
+        checkHeader(0, item = 3)
+        checkHeader(0)
+        ui.onNodeWithContentDescription("More artist options").assertIsDisplayed()
+        ui.runOnIdle { assertEquals(5, backs) }
     }
 
     @Test fun playerReturnKeepsTheArtistHeroAndDoesNotMountASecondArtistTitle() {
@@ -149,6 +221,8 @@ class PhoneArtistPageTest {
         val menu = ui.onNodeWithContentDescription("More artist options")
         val titleBounds = title.fetchSemanticsNode().boundsInRoot
         val menuBounds = menu.fetchSemanticsNode().boundsInRoot
+        assertEquals(48f, menuBounds.width, .5f)
+        assertEquals(48f, ui.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot.width, .5f)
 
         ui.runOnIdle { returning.value = true }
         ui.onNodeWithText(stats).assertIsDisplayed()
@@ -237,6 +311,31 @@ class PhoneArtistPageTest {
         ui.onNodeWithContentDescription("Back to top").performScrollTo().performClick()
         ui.waitForIdle()
         ui.onNodeWithText("Play").assertIsDisplayed()
+    }
+
+    @Test fun artistRefreshLoadsTheSameActiveSectionOnceForEachRevision() {
+        val revision = mutableStateOf(1)
+        val reads = CopyOnWriteArrayList<Int>()
+        val active = BrowseSource(Destination.Artists, artistSection = ArtistSection.Popularity)
+        ui.setContent {
+            val current = revision.value
+            val pages = androidx.compose.runtime.key(current) {
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                remember { ArtistTrackPages(scope, {
+                    assertEquals(active, it)
+                    reads.add(current)
+                    BrowsePage()
+                }, { error("Unexpected expiry") }, { error("Unexpected ratings") }) }
+            }
+            pages.observe(active)
+            pages.observe(active)
+            pages.observe(active.copy(artistSection = ArtistSection.Rated), active = false)
+        }
+        ui.runOnIdle {
+            assertEquals(listOf(1), reads)
+            revision.value++
+        }
+        ui.runOnIdle { assertEquals(listOf(1, 2), reads) }
     }
 
     @Test fun trackSpotlightSwitchesBetweenTopSongsFavoritesAndRated() {

@@ -516,6 +516,40 @@ class PlayerGridTest {
         }
     }
 
+    @Test fun historyRetainsNumberedCaptionsWithoutRecordingSelectionAlone() {
+        val layout = PlayerGrid.starter(false)
+        val slot = requireNotNull(layout.item(PlayerField.Title))
+        val replacement = PlayerTile(PlayerField.Text, slot.x, slot.y, slot.w, slot.h, numberedTextId = "player-text-3")
+        val prior = requireNotNull(layout.removing(slot.id))
+        val added = requireNotNull(prior.adding(replacement))
+        val start = GridHistory(prior).select(PlayerField.Artist.id)
+        assertFalse(start.canUndo)
+        val edited = start.edit(added, replacement.id)
+        assertEquals(replacement.id, edited.selection)
+        val undone = edited.undo()
+        assertEquals(PlayerField.Artist.id, undone.selection)
+        assertEquals(replacement.id, undone.select(prior.tiles.first().id).redo().selection)
+        val deleted = edited.edit(prior)
+        assertEquals(prior.tiles.first().id, deleted.selection)
+        assertEquals(replacement.id, deleted.undo().selection)
+        assertEquals(added.encode(), deleted.undo().grid.encode())
+    }
+
+    @Test fun exactSwapRequiresBothGroupsToBeUnlocked() {
+        val base = SkinPreset.Tape.create(false)
+        val title = requireNotNull(base.item(PlayerField.Title))
+        val artist = requireNotNull(base.item(PlayerField.Artist))
+        val caption = PlayerTile(PlayerField.Text, artist.x, artist.y, artist.w, artist.h)
+        val grid = requireNotNull(base.removing(artist.id)?.adding(caption))
+        val drop = title.copy(y = artist.y)
+        assertEquals(title.y, grid.placing(drop)?.item(caption.id)?.y)
+        for (layer in setOf(title.field.skinLayer, caption.field.skinLayer)) {
+            val locked = grid.withSkin(grid.skin!!.copy(locks = setOf(layer)))
+            assertNull(locked.placing(drop))
+            assertNull(locked.placing(caption.copy(y = title.y)))
+        }
+    }
+
     @Test fun exactEditorSwapIsOneUndoableMoveAndNeverOverwrites() {
         val grid = PlayerGrid.starter(false)
         val title = grid.item(PlayerField.Title)!!

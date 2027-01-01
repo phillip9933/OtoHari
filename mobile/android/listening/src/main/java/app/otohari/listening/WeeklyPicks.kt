@@ -502,6 +502,8 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
         return
     }
     val week = tab == WeeklyTab.Week && single == null
+    val emptyWeek = !television && week && !newPicksReady &&
+        page?.let { it.albums.isEmpty() && !it.updating } == true
     val summary = page?.let { if (week) it.summary(language, receipts.keys) else it.note }.orEmpty()
     if (television) FlowRow(verticalArrangement = Arrangement.Center, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Key(language[InterfaceLabel.Back], click = ::back)
@@ -545,7 +547,7 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
         LaunchedEffect(restoreAnswers) {
             if (restoreAnswers) { answersButton.requestFocus(); restoreAnswers = false }
         }
-    } else {
+    } else if (!emptyWeek) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (newPicksReady) {
                 Box(Modifier.weight(1f)) {
@@ -594,17 +596,31 @@ internal fun ColumnScope.WeeklyPicks(account: DroppedNeedle.Session, player: Lib
     }
     if (current.albums.isEmpty() && single == null && tab == WeeklyTab.Past)
         Text(if (applied == PastFilter()) language[InterfaceLabel.NoPastWeeks] else language[InterfaceLabel.NoMatchingPicks], color = muted)
-    else if (current.albums.isEmpty() && current.note.isEmpty()) Text(language[InterfaceLabel.NoWeeklyAlbums], color = muted)
+    else if (!emptyWeek && current.albums.isEmpty() && current.note.isEmpty()) Text(language[InterfaceLabel.NoWeeklyAlbums], color = muted)
     LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(if (television) 16.dp else 12.dp),
         contentPadding = PaddingValues(top = 12.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
         if (week && !current.updating && current.albums.isEmpty()) item {
             val entry = remember { FocusRequester() }
             Box(Modifier.focusRequester(entry)) {
                 if (television) Key(language[InterfaceLabel.AddDiscoverArtist]) { if (!busy) addingArtist = true }
-                else PrimaryButton(onClick = { if (!busy) addingArtist = true }, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Icon(painterResource(R.drawable.oh_plus), null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(language[InterfaceLabel.AddDiscoverArtist], fontWeight = FontWeight.Bold)
+                else Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = panel) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 22.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(painterResource(R.drawable.oh_heart), null, Modifier.size(32.dp), tint = lime)
+                        if (emptyWeek) Text(summary.ifBlank { language[InterfaceLabel.NoWeeklyAlbums] },
+                            Modifier.semantics { heading() }, color = lettering, style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center)
+                        Text(language[InterfaceLabel.WeeklyArtistHint], color = muted,
+                            style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                        PrimaryButton(onClick = { if (!busy) addingArtist = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Icon(painterResource(R.drawable.oh_plus), null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(language[InterfaceLabel.AddDiscoverArtist], fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                        }
+                        if (emptyWeek) TextButton(onClick = { review() }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(language[InterfaceLabel.Answers], color = lime)
+                        }
+                    }
                 }
             }
             LaunchedEffect(Unit) {

@@ -103,6 +103,39 @@ class OfflineLibraryTest {
         assertNull(store.loadPlayed(store.scan()))
     }
 
+    @Test fun explicitSaveProtectsCachedAndAutomaticCopiesAndJournalsOnlyMissing() = runBlocking {
+        val store = OfflineLibrary(temp.root)
+        store.saveIndex(DownloadIndex(policy = DownloadPolicy(cachePlayback = true, cacheMiB = 128)))
+        val size = bytes.size.toLong()
+        store.store(song, bytes.inputStream(), size, "audio/flac", size) {}
+        val manual = song.copy(id = "manual")
+        store.store(manual, bytes.inputStream(), size, "audio/flac") {}
+        val cache = song.copy(id = "cached")
+        val staged = store.captureFile().apply { writeBytes(bytes) }
+        val local = requireNotNull(store.installCache(cache, staged, size, emptySet())).associateBy { it.track.id }
+        val missing = song.copy(id = "new")
+        val paused = song.copy(id = "paused")
+        store.manualQueue(local.keys, listOf(paused))
+        val tooMany = List(10000) { song.copy(id = "track$it") }
+        assertTrue(runCatching { store.prepareManual(listOf(song, cache) + tooMany, local) }.isFailure)
+        assertEquals(local, store.scan().associateBy { it.track.id })
+        assertEquals(listOf(missing), store.prepareManual(listOf(song, cache, manual, missing, song, missing), local))
+        val cold = OfflineLibrary(temp.root)
+        assertEquals(listOf(paused, missing), cold.manualQueue(local.keys))
+        assertEquals(local.keys, cold.scan().map { it.track.id }.toSet())
+        assertTrue(cold.scan().none { it.cached || it.automatic })
+    }
+
+    @Test fun failedPreparationDoesNotReturnAnUnjournaledTransfer() = runBlocking {
+        val store = OfflineLibrary(temp.root)
+        val tooMany = List(10001) { song.copy(id = "id$it") }
+        assertTrue(runCatching { store.prepareManual(tooMany, emptyMap()) }.isFailure)
+        assertTrue(store.manualQueue(emptySet()).isEmpty())
+        val file = File(temp.root, "manual-v1.json").apply { writeText("broken") }
+        assertTrue(runCatching { store.prepareManual(listOf(song), emptyMap()) }.isFailure)
+        assertEquals("broken", file.readText())
+    }
+
     @Test fun manualRecoverySkipsCompletedFilesAfterColdStart() = runBlocking {
         val root = File(temp.root, "first")
         val store = OfflineLibrary(root)
@@ -259,7 +292,8 @@ class OfflineLibraryTest {
         val second = save(song.copy(id = "second"))
         val cover = byteArrayOf(3, 2, 1)
         store.saveCover(first, cover)
-        val lines = listOf(LyricLine("🎵 <00:01.2>A", 1000), LyricLine("B"))
+        val lines = listOf(LyricLine("🎵 <00:01.2>A", 1000), LyricLine("B"),
+            LyricLine("C D", 2000, 3000, listOf(LyricPhrase("C ", 2000, 2500), LyricPhrase("D", 2500, 3000))))
         store.saveLyrics(first, lines)
         val peaks = List(112) { it / 111f }
         store.saveWaveform(first, peaks)

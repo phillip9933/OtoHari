@@ -3,7 +3,8 @@ package app.otohari.core
 import org.json.JSONObject
 
 data class AlbumCopy(val pin: Pin, val description: String, val release: String?)
-data class AlbumEdition(val release: String, val description: String, val owned: Boolean, val pinned: Boolean)
+data class AlbumEdition(val release: String, val description: String, val owned: Boolean, val pinned: Boolean,
+                        internal val releaseDate: String? = null)
 data class EditionSong(val number: String, val title: String, val duration: String, val recording: String? = null,
                        val seconds: Long? = null, val audio: Boolean = true) {
     internal class Origin(val session: Any, val release: String, val group: String?)
@@ -90,7 +91,8 @@ private fun JSONObject.editions(): List<AlbumEdition> =
             row.clean("date"), row.clean("country"), formats, row.clean("label"),
             row.clean("catalog_number").ifBlank { row.clean("barcode") }, row.optInt("track_count").trackCount())
             .filter(String::isNotBlank).joinToString(" · ").ifBlank { release }
-        AlbumEdition(release, description, row.opt("is_owned") == true, row.opt("is_pinned") == true)
+        AlbumEdition(release, description, row.opt("is_owned") == true, row.opt("is_pinned") == true,
+            row.clean("date").ifEmpty { null })
     }.distinctBy { it.release }
 
 suspend fun DroppedNeedle.Session.editionSongs(pin: Pin, edition: AlbumEdition) =

@@ -137,7 +137,7 @@ private fun JSONObject.transfer(viewer: RequestViewer): ServerDownload? {
                 add(TransferAction.Import)
         }
     }
-    val review = if (pending && ticket != null && job != null && viewer.mayReview(owner)) TransferReview(ticket, job, null) else null
+    val review = if (pending && ticket != null && viewer.mayReview(owner)) TransferReview(ticket, job, null) else null
     val title = track?.takeIf { kind == "track" && it.isNotBlank() } ?: album
     val detail = listOfNotNull(artist, album.takeIf { it != title }, source.removePrefix("plugin:"), stringOrNull("quality_format"),
         if (pinned == true) "Pinned edition" else null, if (owner != viewer.id) "Another listener" else null).filter(String::isNotBlank).joinToString(" · ")
@@ -182,7 +182,7 @@ private suspend fun DroppedNeedle.Session.transferRows(page: Int, size: Int, fil
     val items = data.getJSONArray("items")
     val actual = data.getInt("page_size")
     require(actual in 1..100 && items.length() <= actual && (!data.has("page") || data.getInt("page") == page))
-    return TransferRows(List(items.length()) { items.getJSONObject(it) }, items.length() == actual, data)
+    return TransferRows(List(items.length()) { items.getJSONObject(it) }, items.length() > 0 && ((data.opt("has_more") as? Boolean) ?: (items.length() == actual)), data)
 }
 
 // History is newest-first. Keep older active tasks visible even on a busy server.

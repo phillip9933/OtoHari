@@ -39,7 +39,7 @@ data class Station private constructor(
         val original = requireNotNull(seed)
         val anchor = if (pattern.followsLastTrack) queue.lastOrNull() ?: original else original
         return neighbours(pattern, anchor, queue) { id ->
-            session.similar(id, limit = 50, allowMissing = id != anchor.id)
+            session.similar(id, limit = 50, allowMissing = id != anchor.id, place = anchor.membership)
         }
     }
 }

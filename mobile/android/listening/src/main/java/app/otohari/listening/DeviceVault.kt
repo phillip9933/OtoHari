@@ -212,6 +212,8 @@ internal class DeviceVault(private val context: Context, private val key: (Boole
         synchronized(lock) {
             val journal = read(client)
             val trimmed = journal.prune(System.currentTimeMillis())
+            if (RequestAlerts.preview && client == "otohari" && (!remember || journal.active?.offlineScope != account.offlineScope))
+                RequestAlerts.reset(context)
             journal.pair(account, remember)
             if (remember || trimmed) journal.write(::write)
             if (remember) writeRoute(account.offlineScope, account.routeConfig)
@@ -222,6 +224,8 @@ internal class DeviceVault(private val context: Context, private val key: (Boole
     fun signOut(client: String, account: DroppedNeedle.Session, remembered: Boolean) = synchronized(lock) {
         if (remembered) {
             val journal = read(client)
+            if (RequestAlerts.preview && client == "otohari" && journal.active?.offlineScope == account.offlineScope)
+                RequestAlerts.reset(context)
             journal.signOut(account, System.currentTimeMillis())
             journal.write(::write)
             seal(routeFile, null)
@@ -241,6 +245,7 @@ internal class DeviceVault(private val context: Context, private val key: (Boole
     }
 
     fun clear() = synchronized(lock) {
+        if (RequestAlerts.preview) RequestAlerts.reset(context)
         seal(file, null)
         seal(routeFile, null)
     }

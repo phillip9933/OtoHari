@@ -1123,7 +1123,7 @@ sealed class QuickMusic(val title: String) {
                     songs(batch, station = station, start = 1)
             }
             is Matches -> {
-                val matches = session.soundMatches(seed.id)
+                val matches = session.soundMatches(seed.id, place = seed.membership)
                 val tracks = matches.map { it.track }
                 matches.mapIndexed { index, match ->
                     val detail = listOf(match.track.artist, match.closeness(language)) + match.tags.take(2)

@@ -13,6 +13,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 
@@ -216,18 +218,25 @@ fun ColumnScope.HomeEditor(
                 }
             }
             phoneHomeRows(draft, available, selected, { selected = it }, { draft = it }, changeFilters, button, showRequests, language) { options(it) }
-            item(key = "section-picker") {
-                Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(if (showPins) language[InterfaceLabel.BoardPins] else language[InterfaceLabel.BoardAdd], Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            stickyHeader(key = "section-picker") { index ->
+                Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    PhoneLayoutHeading(language[if (showPins) InterfaceLabel.BoardPins else InterfaceLabel.BoardAdd], Modifier.weight(1f))
                     Button(onClick = { selected = null; query = ""; showPins = !showPins },
                         colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.colorScheme.onSurface),
                         modifier = Modifier.widthIn(max = 172.dp).heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
                         Text(if (showPins) language[InterfaceLabel.BoardAdd] else language[InterfaceLabel.BoardPins])
                     }
+                    if (scroll.firstVisibleItemIndex >= index) {
+                        IconButton(onClick = { scope.launch { scroll.animateScrollToItem(0) } }) {
+                            Icon(painterResource(LocalLayoutIcons.current.down), language[InterfaceLabel.BoardTop],
+                                Modifier.size(20.dp).rotate(180f))
+                        }
+                    }
                 }
-                if (!showPins) HomePanelPicker(panel, model.filtersAvailable, language, ::choose)
+            }
+            if (!showPins) item(key = "section-category") {
+                HomePanelPicker(panel, model.filtersAvailable, language, ::choose)
             }
             if (showPins) {
                 sharing()

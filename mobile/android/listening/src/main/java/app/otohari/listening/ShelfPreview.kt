@@ -151,7 +151,7 @@ internal fun LazyListScope.shelfPreview(
                                                 Icon(painterResource(R.drawable.oh_disc_3), null, tint = muted)
                                             }
                                             Spacer(Modifier.width(10.dp))
-                                        } else if (historyRow && listen != null && (listen.albumID != null || listen.tile != null)) {
+                                        } else if (historyRow && (listen.albumID != null || listen.tile != null)) {
                                             Cover(session, listen.albumID.orEmpty(), Modifier.size(44.dp),
                                                 tile = if (listen.albumID == null) listen.tile else null)
                                             Spacer(Modifier.width(10.dp))

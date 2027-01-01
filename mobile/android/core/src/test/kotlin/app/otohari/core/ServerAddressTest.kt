@@ -45,6 +45,25 @@ class ServerAddressTest {
         }
     }
 
+    @Test fun localHttpExplainsUnsupportedHostsSeparatelyFromAddressErrors() {
+        for (host in listOf("10.0.0.18", "172.16.0.18", "172.31.255.18", "192.168.0.18", "music.local")) {
+            val input = "http://$host:8688"
+            assertNull(input, ServerAddress.localHttpIssue(input))
+            assertEquals("$input/", DroppedNeedle.localPhone(input).serverAddress)
+        }
+        for (host in listOf("100.86.1.18", "172.32.1.18", "music.example", "nas", "nas.home.local")) {
+            val input = "http://$host:8688"
+            assertEquals(input, ServerAddress.HttpIssue.UnsupportedHost, ServerAddress.localHttpIssue(input))
+            assertFalse(ServerAddress.localHttp(input))
+        }
+        for (address in listOf("192.168.1.018:8688", "10.0.0.8:0", "music.local:65536",
+            "music.local/dn?x=1", "user@music.local", "10.0.0.1:abc", "music.local/../admin")) {
+            val input = "http://$address"
+            assertEquals(input, ServerAddress.HttpIssue.InvalidAddress, ServerAddress.localHttpIssue(input))
+            assertFalse(ServerAddress.localHttp(input))
+        }
+    }
+
     @Test fun localNamesMustResolveToPrivateNetworks() {
         for (ip in listOf("10.0.0.42", "192.168.0.12", "172.22.5.5", "fd12::2"))
             assertTrue(ip, ServerAddress.privateAddress(java.net.InetAddress.getByName(ip)))

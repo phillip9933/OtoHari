@@ -33,7 +33,8 @@ data class WeeklyAlbum internal constructor(
     val local: Pin?, val reason: String, val state: String, val heading: String, internal val requestable: Boolean,
     val weekly: Boolean = false, val plays: Int? = null,
     val place: AlbumPlace? = null, private val allowed: Boolean = true,
-    internal val weekKey: String = heading
+    internal val weekKey: String = heading,
+    internal val releaseDate: String? = null
 ) {
     // DN's artist_id on an AlbumRef is a MusicBrainz ID, never a library key.
     val catalogArtist: CatalogArtist? get() = artistId?.takeIf { it.matches(mbid) && artist.isNotBlank() }
@@ -193,7 +194,7 @@ internal fun weeklyAlbum(row: JSONObject, tab: WeeklyTab, heading: String = "", 
         row.optJSONObject("reason")?.stringValue("line").orEmpty(), state, heading,
         !held && album.opt("requested") == false && album.opt("in_library") == false, tab == WeeklyTab.Week,
         (row.opt("plays") as? Int)?.takeIf { it >= 0 }, place,
-        access?.direct(place) ?: (place == null || place == AlbumPlace.Yours), weekKey)
+        access?.direct(place) ?: (place == null || place == AlbumPlace.Yours), weekKey, album.catalogDate())
 }
 
 suspend fun DroppedNeedle.Session.weekly(tab: WeeklyTab, cursor: String? = null, filter: PastFilter = PastFilter(),
@@ -223,7 +224,7 @@ suspend fun DroppedNeedle.Session.weekly(tab: WeeklyTab, cursor: String? = null,
             "being_set_out" -> "Your weekly picks are being prepared."
             "reading_history" -> "DroppedNeedle is reading your listening history."
             "kept_last_week" -> "Showing the previous set while new picks are prepared."
-            "nothing_yet" -> "No weekly picks yet."
+            "nothing_yet" -> language[InterfaceLabel.WeeklyNotReady]
             else -> ""
         }
         val note = listOf(message, set?.stringValue("short_line").orEmpty(),

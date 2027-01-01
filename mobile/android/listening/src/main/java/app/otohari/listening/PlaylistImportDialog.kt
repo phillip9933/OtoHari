@@ -53,11 +53,15 @@ internal fun PlaylistImportButton(session: DroppedNeedle.Session, expired: () ->
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlaylistImportDialog(session: DroppedNeedle.Session, expired: () -> Unit, imported: () -> Unit, close: () -> Unit) {
+    val allowSpotify = serverRequestsAllowed && !LocalTelevision.current && !session.offlineOnly
+    var spotify by remember(session, allowSpotify) { mutableStateOf(false) }
+    var queued by remember(session) { mutableStateOf(false) }
     var file by remember { mutableStateOf<PlaylistImportFile?>(null) }
     var name by remember { mutableStateOf("") }
     var libraryOnly by remember { mutableStateOf(false) }
     var reading by remember { mutableStateOf(false) }
-    var sending by remember { mutableStateOf(false) }
+    val sendState = remember { mutableStateOf(false) }
+    var sending by sendState
     var error by remember { mutableStateOf<String?>(null) }
     var report by remember { mutableStateOf<PlaylistImportReport?>(null) }
     val scope = rememberCoroutineScope()
@@ -103,7 +107,27 @@ internal fun PlaylistImportDialog(session: DroppedNeedle.Session, expired: () ->
     ModalBottomSheet(onDismissRequest = { if (!sending) close() }, sheetState = sheet,
         containerColor = panel, contentColor = lettering) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-            Text(if (report == null) "Import playlist" else "Playlist imported", style = MaterialTheme.typography.titleLarge)
+            Text(when {
+                queued -> "Import queued"
+                report != null -> "Playlist imported"
+                else -> "Import playlist"
+            }, style = MaterialTheme.typography.titleLarge)
+            if (allowSpotify && report == null && !queued) {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 12.dp)) {
+                    listOf("File", "Spotify").forEachIndexed { index, label ->
+                        SegmentedButton(selected = spotify == (index == 1), enabled = !reading && !sending,
+                            onClick = { spotify = index == 1 }, shape = SegmentedButtonDefaults.itemShape(index, 2),
+                            colors = phoneSegmentColors()) { Text(label) }
+                    }
+                }
+            }
+            if (allowSpotify && spotify) {
+                SpotifyImportPane(session, expired, close, sendState) {
+                    queued = true
+                    imported()
+                }
+                return@Column
+            }
             Column(Modifier.weight(1f, fill = false).fillMaxWidth().padding(vertical = 12.dp)
                 .verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val result = report

@@ -1,6 +1,13 @@
 package app.otohari.listening
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,19 +20,25 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 import app.otohari.playback.LibraryPlayer
 import kotlinx.coroutines.delay
 import kotlin.math.*
 
+internal val studioFraming: StudioFraming
+    @Composable get() = if (LocalLandscapeDeck.current) StudioFraming.FullDeck else StudioFraming.CloseUp
+
 /** The thumbnail, full editor canvas and live player all use this renderer. Only the
  * live surface subscribes to Media3. Animation reads occur inside graphics layers. */
 @Composable
 internal fun SkinArtwork(
     skin: PlayerSkin, tile: PlayerTile, modifier: Modifier = Modifier.fillMaxSize(),
-    library: LibraryPlayer? = null, active: Boolean = false, progress: Float = .38f
+    library: LibraryPlayer? = null, active: Boolean = false, progress: Double = .38, occurrence: Long = 0L
 ) {
     val running = active && library != null && isRendering(library.player)
     val cover = LocalSkinCover.current
@@ -49,57 +62,77 @@ internal fun SkinArtwork(
         }
     }
     val spectrum = skin.media in listOf("spectrum", "desktop")
-    val sample = remember(spectrum, library) {
-        mutableStateOf(if (library == null) doubleArrayOf(.62, .76, .54, .79, .41, .24, .48, .19) else null)
-    }
-    if (running && !reduced && (spectrum || skin.media == "meters" || skin.media == "tape")) {
-        LaunchedEffect(library, spectrum) {
-            try {
-                while (true) {
-                    val levels = library.visualSample(spectrum)
-                    sample.value = levels?.takeIf { it.size == (if (spectrum) 8 else 2) && it.all { v -> v.isFinite() } }
-                    delay(if (levels == null) 160 else 50)
-                }
-            } finally {
-                sample.value = null
-                library.stopVisuals()
-            }
-        }
-    }
+    val sample = skinSignal(library, running && !reduced &&
+        (spectrum || skin.media == "meters" || skin.media == "tape"), spectrum)
     val scale = skin.zoom / 100f
+    val frame = studioFraming
     Box(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
         when (skin.media) {
-            "realistic" -> Box(Modifier.aspectRatio(1f).graphicsLayer {
-                scaleX = 1.19f
-                scaleY = scaleX
-                translationX = -size.width * .08f
-                translationY = -size.height * .04f
+            "original" -> {
+                val mode = tile.artwork.mode(tile.playerFinish)
+                when {
+                    mode.turntable -> SampleTurntable(mode, tile.artwork)
+                    mode.disc || mode.cassette -> SampleDeck(mode, tile.artwork, Modifier.aspectRatio(1f))
+                    else -> cover(Modifier.aspectRatio(1f))
+                }
+            }
+            "realistic" -> BoxWithConstraints(Modifier.aspectRatio(1f).graphicsLayer {
+                scaleX = frame.scale
+                scaleY = frame.scale
+                translationX = size.width * frame.offsetX
+                translationY = size.height * frame.offsetY
             }, contentAlignment = Alignment.Center) {
-                val layout = tile.artwork.copy(deckDesign = "classic", armDesign = null)
-                TurntableBase(Visualizer.Walnut, running, layout, true)
-                val diameter = if (layout.fullRecord) .738f else .302f
+                StudioPlatter()
+                val diameter = if (tile.artwork.fullRecord) .738f else .302f
                 Box(Modifier.fillMaxSize(diameter).graphicsLayer {
                     translationX = -size.width * .082f / diameter
                     translationY = size.height * .015f / diameter
                     rotationZ = angle.floatValue
                 }.clip(CircleShape), contentAlignment = Alignment.Center) {
-                    cover(Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale })
+                    CroppedSkinCover(skin)
                 }
-                TurntableArm(layout, progress.toDouble(), true)
+                val down = library == null || LocalSkinPlaying.current
+                // Reset at the new groove even for repeats or consecutive songs
+                // with the same artwork. The canvas and touch target read the
+                // same animated angle without recomposing the player per frame.
+                val groove = if (LocalFollowArm.current) progress else 0.0
+                val armAngle = key(occurrence) {
+                    animateFloatAsState(if (down) RecordSpeed.studioAngle(groove).toFloat() else 0f,
+                        tween(if (reduced || library == null) 0 else GRID_SAMPLE_MS, easing = LinearEasing),
+                        label = "Tonearm")
+                }
+                StudioArm(tile.artwork.fullRecord, armAngle)
+                if (library != null && active && !LocalTelevision.current) {
+                    // Match the same 1000-unit source image and pivot that draw the
+                    // needle. Moving this hit area with the arm keeps swipes free.
+                    val pulse = rememberPlayerPulse(tile)
+                    val width = (maxWidth * .16f).coerceAtLeast(44.dp).coerceAtMost(maxWidth * .26f)
+                    Box(Modifier.align(Alignment.TopStart)
+                        .absoluteOffset(x = maxWidth * .87f - width / 2)
+                        .size(width, maxHeight * .8f)
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(.5f, .166f / .8f)
+                            rotationZ = armAngle.value
+                        }.semantics {
+                            contentDescription = if (down) "Lift needle and pause" else "Lower needle and play"
+                        }.clickable(interactionSource = remember { MutableInteractionSource() },
+                            indication = null, role = Role.Button) {
+                            pulse()
+                            library.toggle()
+                        })
+                }
             }
             "tape" -> BoxWithConstraints(Modifier.fillMaxSize()) {
                 // A brushed chassis around the square deck keeps reels round on
                 // unusually tall phones and arbitrarily resized artwork layers.
                 SkinTexture("silver")
                 BoxWithConstraints(Modifier.aspectRatio(1f).align(Alignment.Center)) {
-                    Image(painterResource(R.drawable.skin_tape), null, Modifier.fillMaxSize())
+                    Image(finishPainter(R.drawable.skin_tape), null, Modifier.fillMaxSize())
                     val labelWidth = maxWidth * .746f
+                    val radius = maxWidth * .024f
                     Box(Modifier.absoluteOffset(maxWidth * .127f, maxHeight * .209f)
-                        .size(labelWidth, maxHeight * .12f).clip(RoundedCornerShape(maxWidth * .024f))) {
-                        cover(Modifier.requiredSize(labelWidth).graphicsLayer {
-                            scaleX = scale; scaleY = scale
-                            translationY = size.height * .13f * scale
-                        })
+                        .size(labelWidth, maxHeight * .12f).clip(RoundedCornerShape(radius))) {
+                        CroppedSkinCover(skin, radius)
                     }
                     for (x in listOf(.312f, .688f)) Image(painterResource(R.drawable.skin_reel), null,
                         Modifier.absoluteOffset(maxWidth * (x - .071f), maxHeight * .339f)
@@ -109,13 +142,13 @@ internal fun SkinArtwork(
             }
             "meters" -> Column(Modifier.fillMaxSize().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val radius = 12.dp
                 Box(Modifier.weight(1f).aspectRatio(1f).border(2.dp, Color(0xffbc9964), RoundedCornerShape(14.dp))
-                    .padding(2.dp).clip(RoundedCornerShape(12.dp))) {
-                    cover(Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale })
+                    .padding(2.dp).clip(RoundedCornerShape(radius))) {
+                    CroppedSkinCover(skin, radius)
                 }
                 Box(Modifier.fillMaxHeight(.27f).aspectRatio(3f)) {
-                    Image(painterResource(R.drawable.skin_vu), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-                    Needles(sample, false)
+                    VuPanel(sample)
                 }
             }
             "cd" -> Box(Modifier.aspectRatio(1f).padding(9.dp).background(Brush.sweepGradient(listOf(
@@ -123,7 +156,7 @@ internal fun SkinArtwork(
                 Color(0xffbcb3ce), Color(0xffb9effc), Color(0xfffec6c0), Color(0xffccc7da))), CircleShape)
                 .border(2.dp, Color.DarkGray, CircleShape), contentAlignment = Alignment.Center) {
                 Box(Modifier.fillMaxSize(.88f).graphicsLayer { rotationZ = angle.floatValue }.clip(CircleShape)) {
-                    cover(Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale })
+                    CroppedSkinCover(skin)
                 }
                 Spacer(Modifier.fillMaxSize(.23f).background(Color(0xff363533), CircleShape).border(7.dp, Color.LightGray, CircleShape))
             }
@@ -134,7 +167,7 @@ internal fun SkinArtwork(
                 else cover(Modifier.fillMaxSize().graphicsLayer { alpha = .35f; scaleX = scale; scaleY = scale })
                 Box(Modifier.fillMaxSize(.62f).align(Alignment.TopCenter).padding(top = 14.dp).aspectRatio(1f)
                     .clip(RoundedCornerShape(14.dp))) {
-                    cover(Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale })
+                    CroppedSkinCover(skin)
                 }
                 Canvas(Modifier.fillMaxWidth(.84f).fillMaxHeight(.27f).align(Alignment.BottomCenter).padding(bottom = 22.dp)) {
                     val bands = sample.value
@@ -151,11 +184,92 @@ internal fun SkinArtwork(
                 cover(Modifier.fillMaxSize().graphicsLayer { scaleX = 1.4f; scaleY = scaleX; alpha = .28f })
                 Box(Modifier.aspectRatio(1f).padding(25.dp).border(2.dp, Color(0x99ffffff), RoundedCornerShape(22.dp))
                     .background(Color(0x40ffffff), RoundedCornerShape(22.dp)).padding(12.dp).clip(RoundedCornerShape(14.dp))) {
-                    cover(Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale })
+                    CroppedSkinCover(skin)
                 }
             }
-            else -> cover(Modifier.fillMaxSize().graphicsLayer { scaleX = scale; scaleY = scale })
+            else -> CroppedSkinCover(skin)
         }
+    }
+}
+
+// Only the designer's main preview reports its actual aperture, after tile
+// padding, headings and deck trim. Thumbnails must not replace this measurement.
+internal data class CropOpening(val aspect: Float = 1f, val cornerFraction: Float = 0f)
+internal val LocalCropOpening = staticCompositionLocalOf<MutableState<CropOpening>?> { null }
+
+/** Use an actual square source, then slide it across the visible window.
+ * Cropping before rotation makes the selected patch travel with the label. */
+@Composable
+private fun CroppedSkinCover(skin: PlayerSkin, radius: Dp = 0.dp) {
+    val cover = LocalSkinCover.current
+    val opening = LocalCropOpening.current
+    val measure = if (opening == null) Modifier else {
+        val corner = with(LocalDensity.current) { radius.toPx() }
+        Modifier.onSizeChanged {
+            if (it.width > 0 && it.height > 0) opening.value = CropOpening(it.width.toFloat() / it.height, corner / it.width)
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().then(measure), contentAlignment = Alignment.Center) {
+        val side = maxOf(maxWidth, maxHeight)
+        val frame = constraints
+        CompositionLocalProvider(LocalSleeveArt provides true) {
+            cover(Modifier.requiredSize(side).graphicsLayer {
+                scaleX = skin.zoom / 100f
+                scaleY = scaleX
+                translationX = (.5f - skin.focusX / 100f) * (size.width * scaleX - frame.maxWidth)
+                translationY = (.5f - skin.focusY / 100f) * (size.height * scaleY - frame.maxHeight)
+            })
+        }
+    }
+}
+
+@Composable
+internal fun StereoVu(library: LibraryPlayer? = null, active: Boolean = false) {
+    val reduced = rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor == 0f ||
+        LocalInterface.current.motion == ScreenMotion.Off
+    val running = active && !reduced && library != null && isRendering(library.player)
+    val levels = skinSignal(library, running, spectrum = false)
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(Modifier.aspectRatio(3f)) { VuPanel(levels, PlayerField.Vu.title) }
+    }
+}
+
+@Composable
+private fun VuPanel(levels: State<DoubleArray?>, description: String? = null) {
+    Image(finishPainter(R.drawable.skin_vu), description, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
+    Needles(levels, false)
+}
+
+@Composable
+private fun skinSignal(library: LibraryPlayer?, active: Boolean, spectrum: Boolean): State<DoubleArray?> {
+    val sample = remember(library, active, spectrum) {
+        mutableStateOf(if (library == null) doubleArrayOf(.57, .72, .36, .92, .32, .59, .41, .15) else null)
+    }
+    if (active && library != null) {
+        LaunchedEffect(library, spectrum) {
+            try {
+                while (true) {
+                    val input = if (spectrum) library.visualSample(true) else library.stereoSample()
+                    sample.value = if (spectrum) input?.takeIf { it.size == 8 && it.all(Double::isFinite) }
+                        else vuFrame(sample.value, input)
+                    delay(if (input == null) 125 else if (spectrum) 50 else 42)
+                }
+            } finally {
+                if (spectrum) library.stopVisuals()
+            }
+        }
+    }
+    return sample
+}
+
+// The engraved zero mark is about 80% of the sweep. A 0.2 RMS input
+// reaches that mark. At 24 Hz the needle settles in ~300 ms, then falls slowly.
+internal fun vuFrame(previous: DoubleArray?, input: DoubleArray?): DoubleArray? {
+    if (input == null || input.size != 2 || !input.all(Double::isFinite)) return null
+    return DoubleArray(2) { i ->
+        val target = (input[i] * 4).coerceIn(0.0, 1.0)
+        val last = previous?.getOrNull(i) ?: 0.0
+        last + (target - last) * if (target > last) .42 else .18
     }
 }
 
@@ -165,8 +279,10 @@ private fun Needles(levels: State<DoubleArray?>, tape: Boolean) {
         for (channel in 0..1) {
             val level = levels.value?.get(channel)?.toFloat()?.coerceIn(0f, 1f) ?: 0f
             val x = size.width * if (channel == 0) .267f else .733f
-            val origin = Offset(x, size.height * if (tape) .938f else .85f)
-            val tip = Offset(x + (level * .272f - .136f) * size.width, size.height * if (tape) .82f else .49f)
+            val origin = Offset(x, size.height * if (tape) .938f else .79f)
+            val swing = level * 2 - 1
+            val tip = Offset(x + swing * .136f * size.width,
+                size.height * if (tape) .82f else .375f + .107f * swing * swing)
             drawLine(Color(0xffa23511), origin, tip, size.width * .004f, StrokeCap.Round)
             drawCircle(Color(0xff4b392b), size.width * .007f, origin)
         }

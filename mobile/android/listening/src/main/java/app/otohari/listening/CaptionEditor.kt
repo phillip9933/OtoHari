@@ -9,6 +9,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextRange
@@ -18,6 +20,61 @@ import androidx.compose.ui.unit.dp
 import app.otohari.core.CaptionField
 import app.otohari.core.InterfaceLabel
 import app.otohari.core.PlayerTile
+import app.otohari.core.PlayerField
+
+/** Display-only examples shared with the Community editor. No real queue or artwork access. */
+internal enum class CaptionSample(val label: String, val title: String, val artist: String, val album: String) {
+    Standard("Standard", "Midnight Lines", "Mira", "After Hours"),
+    Long("Long title", "A bright new morning in a small room overlooking the Pacific",
+        "North Pier and The Sunseekers", "The longest day"),
+    Symbols("Special characters", "Soft Focus", "Ink & Glass", "Live"),
+    Missing("Missing tags", "Unknown track", "Unknown artist", "No cover");
+
+    val position get() = ordinal + 1
+    val nextRows get() = entries.drop(position).take(2).joinToString("") { "\n0" + it.position + "   " + it.title }
+
+    fun caption(tile: PlayerTile): String = when (tile.field) {
+        PlayerField.Elapsed -> "1:24"
+        PlayerField.Duration -> "3:42"
+        PlayerField.Remaining -> "−2:18"
+        else -> tile.caption(title, artist, album, ordinal, entries.size, 84000, 222000)
+    }
+}
+
+internal val LocalCaptionSample = compositionLocalOf { CaptionSample.Standard }
+
+@Composable
+internal fun PlayerTile.sampleCaption() = LocalCaptionSample.current.caption(this)
+
+@Composable
+internal fun CaptionSampleMenu(choose: (CaptionSample) -> Unit) {
+    val sample = LocalCaptionSample.current
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }, contentPadding = PaddingValues(horizontal = 8.dp),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("player-sample-text").semantics {
+                contentDescription = "Sample text"
+                stateDescription = sample.label
+            }) {
+            Text("Aa", fontFamily = FontFamily.Serif, color = lettering, maxLines = 1,
+                style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.width(4.dp))
+            Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.size(16.dp), tint = lettering)
+        }
+        ListeningMenu(open, { open = false }) {
+            for (entry in CaptionSample.entries) {
+                val active = entry == sample
+                DropdownMenuItem(
+                    text = { Text(entry.label, color = if (active) lime else lettering) },
+                    modifier = Modifier.semantics { selected = active },
+                    trailingIcon = if (active) {
+                        { Icon(painterResource(R.drawable.oh_check), null, Modifier.size(18.dp), tint = lime) }
+                    } else null,
+                    onClick = { open = false; choose(entry) })
+            }
+        }
+    }
+}
 
 @Composable
 internal fun CaptionEditor(tile: PlayerTile, change: (PlayerTile) -> Unit) {
@@ -80,7 +137,6 @@ internal fun CaptionEditor(tile: PlayerTile, change: (PlayerTile) -> Unit) {
         Text("${input.text.length}/${CaptionField.LIMIT}", color = muted, style = MaterialTheme.typography.bodySmall)
     }
     Text(language[InterfaceLabel.CaptionPreview], color = muted, style = MaterialTheme.typography.labelSmall)
-    Text(if (tv) tile.caption("Midnight Lines", "Mira", "Night Signals", 0, 12, 84000, 222000)
-        else tile.caption("Track Title", "Artist Name", "Album Title", 0, 12, 84000, 222000),
+    Text(tile.sampleCaption(),
         color = lettering, maxLines = 4, overflow = TextOverflow.Ellipsis)
 }

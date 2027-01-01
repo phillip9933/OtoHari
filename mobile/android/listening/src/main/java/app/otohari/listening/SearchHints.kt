@@ -17,6 +17,7 @@ import kotlinx.coroutines.ensureActive
 @Composable
 internal fun ColumnScope.SearchHints(account: DroppedNeedle.Session, model: HomeModel, source: BrowseSource,
                                      input: String, online: Boolean, clear: () -> Unit, choose: (SearchHint) -> Unit) {
+    val language = LocalLanguage.current.active
     val recent = model.searches.matching(input, source.destination, source.artistScope)
     val draft = SearchHint.create(input, source.destination, source.artistScope)
     var suggestions by remember(account, input, source, online) { mutableStateOf(emptyList<SearchHint>()) }
@@ -35,9 +36,8 @@ internal fun ColumnScope.SearchHints(account: DroppedNeedle.Session, model: Home
         if (recent.isNotEmpty()) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Heading("Recent searches")
-                    Spacer(Modifier.weight(1f))
-                    Key("Clear history", click = clear)
+                    Box(Modifier.weight(1f)) { Heading(language[InterfaceLabel.SavedRecentSearches]) }
+                    Key(language[InterfaceLabel.SavedClearHistory], click = clear)
                 }
             }
             items(recent, key = { it.key }) { hint ->
@@ -45,11 +45,11 @@ internal fun ColumnScope.SearchHints(account: DroppedNeedle.Session, model: Home
             }
         }
         if (matches.isNotEmpty()) {
-            item { Heading("In your library") }
+            item { Heading(language[InterfaceLabel.ExploreLibrary]) }
             items(matches, key = { it.key }) { hint ->
                 Row { MusicRow(hint.term, hint.label, false) { choose(hint) } }
             }
         }
-        if (recent.isEmpty() && matches.isEmpty()) item { Text("Press Search to see results.", color = muted) }
+        if (recent.isEmpty() && matches.isEmpty()) item { Text(language[InterfaceLabel.SearchSubmitHint], color = muted) }
     }
 }

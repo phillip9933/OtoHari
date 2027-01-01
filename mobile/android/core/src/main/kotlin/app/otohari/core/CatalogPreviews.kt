@@ -15,7 +15,8 @@ class CatalogItem internal constructor(
     val kind: CatalogKind, val title: String, val artist: String, val context: String,
     val requested: Boolean, val group: String? = null, val requestable: Boolean = false, internal val heldID: Long? = null,
     val recording: CatalogRecording? = null, internal val highlights: Boolean = false,
-    internal val librarySource: LibraryPreviewSource? = null
+    internal val librarySource: LibraryPreviewSource? = null,
+    internal val releaseDate: String? = null
 ) {
     val previewLabel get() = if (librarySource == null) InterfaceLabel.PreviewMusic else InterfaceLabel.LibraryPreview
 }
@@ -105,7 +106,7 @@ suspend fun DroppedNeedle.Session.catalogSearch(query: String, page: CatalogPage
             }
             CatalogItem(kind, title, artist, context, row.opt("requested") == true,
                 if (kind == CatalogKind.Album) row.mbid("musicbrainz_id") else null, row.opt("requested") == false,
-                recording = row.recording(sessionScope, title, artist))
+                recording = row.recording(sessionScope, title, artist), releaseDate = row.catalogDate())
         }.take(if (kind == CatalogKind.Album) 40 else 24)
     }
     val artists = result.optJSONArray("artists").objects().mapNotNull { it.catalogArtist() }.distinctBy { it.id }.take(if (page == null) 24 else CatalogPage.SIZE * 2)

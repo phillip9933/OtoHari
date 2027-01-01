@@ -43,6 +43,27 @@ internal fun ColumnScope.AccountEditor(session: DroppedNeedle.Session, rules: Ac
     }
     fun replace(index: Int, rule: AccountRule) =
         changeGroup(editing.copy(rules = editing.rules.toMutableList().apply { set(index, rule) }))
+    val playlist = destination == null
+    val favorites = destination == Destination.Favorites
+    val tracks = playlist || destination == Destination.Tracks || favorites
+    val checkSound = tracks && !session.offlineOnly
+    var soundEnabled by remember(session, checkSound) { mutableStateOf<Boolean?>(null) }
+    var measurements by remember(session, checkSound) { mutableStateOf(false) }
+    LaunchedEffect(session, checkSound) {
+        if (!checkSound) return@LaunchedEffect
+        try {
+            val status = session.soundStatus()
+            ensureActive()
+            measurements = true
+            soundEnabled = status.enabled
+        } catch (e: CancellationException) { throw e }
+          catch (_: SessionExpired) { expired() }
+          catch (_: Exception) { soundEnabled = false }
+    }
+    val soundTags = checkSound && soundEnabled == true
+    val needsSound = rules.usesSoundTags && !soundTags
+    val needsMeasurements = rules.usesMeasurements && !measurements
+    val canApply = rules.valid && !needsSound && !needsMeasurements
     if (preview) {
         SmartPreview(session, SmartRules(), rules, expired) { preview = false }
         return
@@ -60,16 +81,10 @@ internal fun ColumnScope.AccountEditor(session: DroppedNeedle.Session, rules: Ac
         return
     }
     BackHandler { close() }
-    val playlist = destination == null
-    val favorites = destination == Destination.Favorites
-    val tracks = playlist || destination == Destination.Tracks || favorites
     // Beta 2 introduced the library profile and extended rules together.
     val extended = session.libraryAccess != null || rules.extended
     val maximum = if (tracks && extended) 16 else 8
-    val fields = RuleField.entries.filter { field ->
-        if (!extended && field.extended) false else if (favorites) field != RuleField.Favorite else tracks || field in listOf(RuleField.Rating, RuleField.Favorite) ||
-            destination == Destination.Albums && field.albumField
-    }
+    val fields = RuleField.entries.filter { it.available(destination, extended, soundTags, measurements) }
     val television = LocalTelevision.current
     val styledPhone = phoneFilter || !television
     val title = name.trim()
@@ -83,7 +98,7 @@ internal fun ColumnScope.AccountEditor(session: DroppedNeedle.Session, rules: Ac
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = close) { Text("Cancel", color = lettering) }
             Spacer(Modifier.weight(1f))
-            PrimaryButton(onClick = save, enabled = rules.valid) { Text("Apply") }
+            PrimaryButton(onClick = save, enabled = canApply) { Text("Apply") }
         }
         Text(when (destination) {
             Destination.Albums -> "Filter albums"
@@ -102,10 +117,14 @@ internal fun ColumnScope.AccountEditor(session: DroppedNeedle.Session, rules: Ac
         }
     } else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Key("Cancel", click = close)
-        if (playlist && rules.valid) Key("Preview tracks") { preview = true }
-        if (rules.valid && named) Key(if (playlist) "Save to DN" else "Apply", true, save)
+        if (playlist && canApply) Key("Preview tracks") { preview = true }
+        if (canApply && named) Key(if (playlist) "Save to DN" else "Apply", true, save)
     }
     if (message.isNotEmpty()) Text(message, color = muted)
+    if (needsMeasurements && !needsSound) Text(if (checkSound && soundEnabled == null) "Checking audio measurements…"
+        else "Audio measurement rules and sorting require a connection to DN 3.6 or later.", color = muted)
+    if (needsSound) Text(if (checkSound && soundEnabled == null) "Checking sound analysis…"
+        else "Sound tags need a connection to DN with sound analysis enabled.", color = muted)
     LazyColumn(Modifier.weight(1f), state = scroll, verticalArrangement = Arrangement.spacedBy(12.dp),
         contentPadding = PaddingValues(vertical = 8.dp)) {
         if (favorites) item { Text("Only favorite tracks", color = muted) }
@@ -163,6 +182,17 @@ internal fun ColumnScope.AccountEditor(session: DroppedNeedle.Session, rules: Ac
                             Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(16.dp))
                         } else Key(pickLabel) { picking = index }
                     }
+                    RuleField.SoundTag -> {
+                        val tag = SoundTag.entries.find { it.key == rule.value }
+                        if (!soundTags || tag == null) Text(tag?.label ?: rule.value, color = muted)
+                        else if (styledPhone) PhoneChoice("Rule ${index + 1} sound tag", SoundTag.entries, tag, { it.label }) {
+                            replace(index, rule.copy(value = it.key))
+                        } else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (item in SoundTag.entries) choice(item.label, tag == item) {
+                                replace(index, rule.copy(value = item.key))
+                            }
+                        }
+                    }
                     RuleField.Rating -> if (styledPhone) {
                         RuleStars(rule.value.toIntOrNull() ?: 0) { replace(index, rule.copy(value = it.toString())) }
                     } else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -170,12 +200,16 @@ internal fun ColumnScope.AccountEditor(session: DroppedNeedle.Session, rules: Ac
                     }
                     else -> {
                         RuleNumber(rule.value, when (rule.field) {
+                            RuleField.DynamicRange -> "Dynamic range · 0–60"
+                            RuleField.LoudnessRange -> "Loudness range · 0–100 LU"
+                            RuleField.TruePeak -> "True peak · −60 to 12 dBTP"
+                            RuleField.PeakRatio -> "Peak-to-loudness ratio · 0–60 dB"
                             RuleField.Year -> "Year · 1800–2100"
                             RuleField.Duration -> "Seconds · up to 86,400"
                             RuleField.Last, RuleField.Added -> "Days · 1–36,500"
                             else -> if (rule.op == "at_least") "Plays · 1–1,000,000" else "Plays · 0–1,000,000"
-                        }) { replace(index, rule.copy(value = it)) }
-                        if (rule.op == "between") RuleNumber(rule.end, "Through") { replace(index, rule.copy(end = it)) }
+                        }, signed = rule.field == RuleField.TruePeak) { replace(index, rule.copy(value = it)) }
+                        if (rule.op == "between") RuleNumber(rule.end, "Through", signed = rule.field == RuleField.TruePeak) { replace(index, rule.copy(end = it)) }
                         if (rule.field == RuleField.Last && rule.op == "not_in_last") Text("Includes never played tracks.", color = muted)
                     }
                 }
@@ -216,7 +250,7 @@ internal fun ColumnScope.AccountEditor(session: DroppedNeedle.Session, rules: Ac
                 Heading("Sort by")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     AccountRules.sorts.forEach { sort -> choice(sort.label, rules.playlistOrder == null && rules.sort == sort) { change(rules.copy(sort = sort, playlistOrder = null)) } }
-                    if (playlist && extended) PlaylistOrder.entries.forEach { order ->
+                    if (playlist && extended) PlaylistOrder.entries.filter { measurements || it != PlaylistOrder.DynamicRange }.forEach { order ->
                         choice(order.label, rules.playlistOrder == order) { change(rules.copy(sort = TrackSort.Title, playlistOrder = order)) }
                     }
                     if (rules.playlistOrder != PlaylistOrder.Random) choice(if (rules.descending) "Descending" else "Ascending", true) { change(rules.copy(descending = !rules.descending)) }
@@ -236,11 +270,11 @@ internal fun ColumnScope.AccountEditor(session: DroppedNeedle.Session, rules: Ac
         HorizontalDivider(color = muted.copy(alpha = .25f))
         Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (playlist && rules.valid) {
+            if (playlist && canApply) {
                 SecondaryButton(onClick = { preview = true }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp)) { Text("Preview tracks") }
             }
-            PrimaryButton(onClick = save, enabled = rules.valid && named,
+            PrimaryButton(onClick = save, enabled = canApply && named,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                 Text(if (playlist) "Save to DN" else "Apply", fontWeight = FontWeight.Bold)
             }
@@ -303,11 +337,11 @@ private fun AccountRule.withOperator(next: String): AccountRule {
 }
 
 @Composable
-private fun RuleNumber(value: String, label: String, update: (String) -> Unit) {
-    OutlinedTextField(value, { if (it.length <= 7 && it.all { c -> c in '0'..'9' }) update(it) },
+private fun RuleNumber(value: String, label: String, signed: Boolean = false, update: (String) -> Unit) {
+    OutlinedTextField(value, { if (it.length <= 7 && (if (signed) it.removePrefix("-") else it).all { c -> c in '0'..'9' }) update(it) },
         label = { Text(label) }, singleLine = true, shape = RoundedCornerShape(12.dp),
         modifier = Modifier.fillMaxWidth(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        keyboardOptions = KeyboardOptions(keyboardType = if (signed) KeyboardType.Ascii else KeyboardType.Number))
 }
 
 @Composable

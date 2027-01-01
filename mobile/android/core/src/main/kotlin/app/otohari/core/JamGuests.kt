@@ -27,9 +27,13 @@ private suspend fun DroppedNeedle.Session.readDoor(id: String, method: String = 
     return JamDoor(jamOrigin + path, code, link.get("guests_wait") as Boolean)
 }
 
+// Deciding whether to show the shortcut must not request a guest code.
+fun DroppedNeedle.Session.canManageJamGuests(page: JamPage): Boolean =
+    page.session === sessionScope && page.jam?.host == true && !offlineOnly
+
 suspend fun DroppedNeedle.Session.guestDoor(page: JamPage, change: DoorChange? = null, expected: JamDoor? = null): JamDoor {
     val jam = page.jam ?: throw JamChanged()
-    if (page.session !== sessionScope || !jam.host || offlineOnly) throw JamChanged()
+    if (!canManageJamGuests(page)) throw JamChanged()
     val before = readDoor(jam.id)
     if (change == null) return before
     // DN can rotate the code without incrementing the Jam revision.

@@ -66,6 +66,22 @@ class VisualizerTest {
         assertEquals(RecordSpeed.armAngle(0.0), RecordSpeed.armAngle(Double.NaN), 1e-8)
     }
 
+    @Test fun studioNeedleTracksTheActualStylusFromLeadInToRunOut() {
+        var last = 0.0
+        for (step in 0..100) {
+            val position = step / 100.0
+            val angle = Math.toRadians(RecordSpeed.studioAngle(position))
+            assertTrue(angle > last)
+            last = angle
+            val x = 452 - 554 * kotlin.math.sin(angle) - 40 * kotlin.math.sin(angle + .21)
+            val y = 554 * kotlin.math.cos(angle) + 40 * kotlin.math.cos(angle + .21) - 349
+            assertEquals(369 - 195 * position, kotlin.math.hypot(x, y), 1e-6)
+        }
+        for (unknown in listOf(Double.NaN, Double.POSITIVE_INFINITY, -0.2))
+            assertEquals(RecordSpeed.studioAngle(0.0), RecordSpeed.studioAngle(unknown), 1e-8)
+        assertEquals(RecordSpeed.studioAngle(1.0), RecordSpeed.studioAngle(1.1), 1e-8)
+    }
+
     @Test fun allDisplaysFollowRealValuesAndStayInsideTheCover() {
         assertEquals(Visualizer.None, Visualizer.restore("future"))
         for (mode in Visualizer.entries) {

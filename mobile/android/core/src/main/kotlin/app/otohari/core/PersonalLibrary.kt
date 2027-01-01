@@ -18,6 +18,7 @@ enum class AlbumView(val wire: String, val label: String) {
     Nobody("nobody", "In nobody’s library")
 }
 
+@ConsistentCopyVisibility
 data class LibraryAccess internal constructor(val user: String, val own: Boolean, val restricted: Boolean, val admin: Boolean) {
     fun views() = AlbumView.entries.filter { admin || it != AlbumView.Nobody }
     // Only direct catalogue results. A shared playlist or a Jam has its own playback permission.
@@ -49,19 +50,60 @@ suspend fun DroppedNeedle.Session.albumPlace(id: String): AlbumPlace {
 }
 
 // Re-read the exact copy before a removal. A pending ask can have become a holding since the sheet opened.
-suspend fun DroppedNeedle.Session.changeAlbum(id: String, before: AlbumPlace, access: LibraryAccess): AlbumPlace {
-    require(before != AlbumPlace.Missing)
-    if (refreshAccess() != access || albumPlace(id) != before) throw RequestChanged()
-    val add = before == AlbumPlace.Server
+suspend fun DroppedNeedle.Session.changeAlbum(id: String, before: AlbumPlace, access: LibraryAccess): AlbumPlace =
+    updateAlbum(id, before, access).first
+
+suspend fun DroppedNeedle.Session.updateAlbum(
+    id: String, before: AlbumPlace, access: LibraryAccess, completingPart: Int? = null
+): Pair<AlbumPlace, AlbumUndo?> {
+    require(!offlineOnly && before != AlbumPlace.Missing)
+    if (refreshAccess() != access) throw RequestChanged()
+    if (completingPart == null) {
+        if (albumPlace(id) != before) throw RequestChanged()
+    } else {
+        val album = read("library/albums", identifier(id))
+        if (before != AlbumPlace.Yours || album.opt("id") != id || album.place() != before ||
+            album.opt("mine_track_count") != completingPart) throw RequestChanged()
+    }
+    val add = before == AlbumPlace.Server || completingPart != null
     val result = mutate(if (add) "POST" else "DELETE", listOf("me", "library", "albums"),
         JSONObject().put("album_ids", JSONArray().put(id)))
-    if (!add && result.status == 204) return AlbumPlace.Server
-    if (!add || result.status != 200) throw IOException()
+    if (!add) return AlbumPlace.Server to removalResult(result, listOf(id), access, before).undo
+    if (result.status != 200) throw IOException()
     val rows = result.json().getJSONArray("albums")
     require(rows.length() == 1)
     val row = rows.getJSONObject(0)
     require(row.getString("id").equals(id, ignoreCase = true))
-    return requireNotNull(row.place()?.takeUnless { it == AlbumPlace.Server })
+    return requireNotNull(row.place()?.takeUnless { it == AlbumPlace.Server }) to null
+}
+
+// A view of an album may include playable songs outside this account’s library.
+// Keep them visible for explicit taps but out of implicit album queues.
+fun List<Track>.albumPlayback(partial: Boolean, serverView: Boolean = false): List<Track> {
+    if (serverView) return this
+    if (!partial && none { it.membership == AlbumPlace.Yours }) return this
+    if (all { it.membership == AlbumPlace.Yours }) return this
+    return filter { it.membership == AlbumPlace.Yours }
+}
+
+suspend fun DroppedNeedle.Session.trackPlace(id: String): AlbumPlace {
+    val track = read("library/tracks", identifier(id))
+    require(track.getString("id") == id)
+    return requireNotNull(track.place())
+}
+
+suspend fun DroppedNeedle.Session.changeTrack(id: String, before: AlbumPlace, access: LibraryAccess): AlbumPlace {
+    require(!offlineOnly && before != AlbumPlace.Missing)
+    if (refreshAccess() != access || trackPlace(id) != before) throw RequestChanged()
+    val add = before == AlbumPlace.Server
+    val reply = mutate(if (add) "POST" else "DELETE", listOf("me", "library", "tracks"),
+        JSONObject().put("track_ids", JSONArray().put(id)))
+    if (reply.status != 200) throw IOException()
+    val rows = reply.json().getJSONArray("tracks")
+    require(rows.length() == 1)
+    val row = rows.getJSONObject(0)
+    require(row.getString("id") == id)
+    return requireNotNull(row.place()?.takeUnless { it == before })
 }
 
 internal fun requestReceipt(place: AlbumPlace?, fallback: String) = when (place) {

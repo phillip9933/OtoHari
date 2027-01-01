@@ -64,7 +64,7 @@ internal class GalleryAsset private constructor(
             val size = asset.get("bytes") as Int
             val sha = asset.get("sha256") as String
             val format = asset.get("formatVersion") as Int
-            require(if (profile == null) format == 1 else format == 3 || format == 5)
+            require(if (profile == null) format == 1 else format == 3 || format == 5 || format == 6)
             val limit = if (profile == null) ThemeDraft.LIMIT * 4 else 65536
             require(size in 1..limit && hash.matches(sha) && galleryURL(path) != null)
             // This total already includes every file, target and revision.

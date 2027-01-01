@@ -37,6 +37,7 @@ internal fun JamPanel(session: DroppedNeedle.Session, library: LibraryPlayer, ex
     var guests by remember(page?.jam?.id) { mutableStateOf(false) }
     var tab by remember(page?.jam?.id) { mutableStateOf(JamTab.Queue) }
     val phone = !LocalTelevision.current
+    val language = LocalLanguage.current.active
     var roster by remember(page?.jam?.id) { mutableStateOf(false) }
     var selectedSong by remember(page?.jam?.id) { mutableStateOf<Long?>(null) }
     var message by remember { mutableStateOf("") }
@@ -227,7 +228,7 @@ internal fun JamPanel(session: DroppedNeedle.Session, library: LibraryPlayer, ex
                                 Modifier.padding(vertical = 10.dp), color = muted)
                             JamPlaybackAction("Start a Jam", R.drawable.oh_users_round) {
                                 val source = song?.let { QueueSnapshot(listOf(it), 0, 0, 0, null) } ?: library.accountSnapshot()
-                                if (source == null) message = "Choose a fully loaded queue of 1–500 library songs outside radio."
+                                if (source == null) message = language[library.unavailableJamQueueHint()]
                                 else review = JamReview("Start a Jam?", "Share from “" + source.tracks[source.index].title +
                                     "” onward. The Jam starts paused. Choose Play Jam here when ready.", JamAction.Start(source))
                             }

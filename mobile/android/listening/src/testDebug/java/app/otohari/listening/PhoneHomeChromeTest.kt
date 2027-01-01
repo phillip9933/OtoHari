@@ -48,6 +48,22 @@ class PhoneHomeChromeTest {
         }
     }
 
+    @Test fun libraryTitlesAreHeadingsAndLeaveNavigationToBack() {
+        var backs = 0
+        val tab = mutableStateOf(Destination.Albums)
+        ui.setContent { MaterialTheme { LibraryCategoryHeader(BrowseSource(tab.value), back = { backs++ }) } }
+        val sections = listOf(Destination.Albums, Destination.Playlists, Destination.Artists, Destination.Genres, Destination.Tracks)
+        for (section in sections) {
+            ui.runOnIdle { tab.value = section }
+            ui.onNodeWithText(section.name).assertIsDisplayed().assert(hasNoClickAction())
+                .performTouchInput { click() }
+            ui.onNodeWithContentDescription("Settings").assertDoesNotExist()
+            ui.onNodeWithText("Your Year").assertDoesNotExist()
+            ui.onNodeWithContentDescription("Back").performClick()
+        }
+        ui.runOnIdle { assertEquals(sections.size, backs) }
+    }
+
     @Test fun returnPreviewOnlyKeepsTheFirstShelfAndSixPins() {
         val picks = (1..10).map { Pick(Pin(Kind.Album, "album$it", "Title $it"), HomeShelf.Top.title) }
         assertNull(homeSwipeSample(null, picks))

@@ -126,7 +126,7 @@ private fun LoudnessTargetSelector(
             }
         }
         Text(
-            "Sets tagged/untagged ReplayGain preamps and soft-knee limiter.",
+            "Choose a starting volume for songs with and without loudness data. Each preset turns on clipping protection.",
             style = MaterialTheme.typography.bodySmall,
             color = muted
         )
@@ -251,7 +251,7 @@ internal fun AudioDspSettingsScreen(
     Column(Modifier.fillMaxSize()) {
         if (!television) {
             SubpageHeader(
-                title = "Audio DSP & Output",
+                title = "Audio processing (DSP)",
                 backLabel = language[InterfaceLabel.Back],
                 back = close,
                 eyebrow = language[InterfaceLabel.Settings]
@@ -266,6 +266,11 @@ internal fun AudioDspSettingsScreen(
             if (television) {
                 Key(language[InterfaceLabel.Back], click = close)
                 Heading("Audio DSP & Output")
+            } else {
+                val output = eq.output?.name ?: "Local playback"
+                Text(output + " · " + audioDspSummaryValue(dsp, usb), style = MaterialTheme.typography.titleMedium)
+                Text("Balance left and right, blend headphone channels or even out song volumes. Use Equalizer to change bass, vocals or treble.",
+                    style = MaterialTheme.typography.bodySmall, color = muted)
             }
 
         if (usb.bitPerfectActive) {
@@ -279,9 +284,9 @@ internal fun AudioDspSettingsScreen(
             }
         }
 
-        // 5.5 Stereo & Headphone Stage
+        // 5.5 Headphones & channel balance
         DspPanel(television) {
-            Text("Stereo & Headphone Stage", color = lime, style = MaterialTheme.typography.titleMedium)
+            Text("Headphones & channel balance", color = lime, style = MaterialTheme.typography.titleMedium)
 
             Text("Headphone crossfeed", color = lettering)
             if (!television) {
@@ -304,7 +309,7 @@ internal fun AudioDspSettingsScreen(
                 if (dsp.monoDownmix) {
                     "Crossfeed is automatically bypassed while Mono downmix is enabled."
                 } else {
-                    "Blends a gentle, delay-coupled low-pass signal across channels for natural headphone imaging."
+                    "Mixes a little of each channel into the other ear. Try this if instruments sound too far apart on headphones."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = muted
@@ -322,7 +327,7 @@ internal fun AudioDspSettingsScreen(
                 }
             }
             Text(
-                "Sums left and right channels equally to both ears.",
+                "Plays the same mix in both ears so you can hear both channels with one earbud.",
                 style = MaterialTheme.typography.bodySmall,
                 color = muted
             )
@@ -354,10 +359,20 @@ internal fun AudioDspSettingsScreen(
 
         // 5.6 Preamp & ReplayGain Headroom
         DspPanel(television) {
-            Text("Preamp & Headroom", color = lime, style = MaterialTheme.typography.titleMedium)
+            Text("Volume & ReplayGain", color = lime, style = MaterialTheme.typography.titleMedium)
+            if (!television) {
+                Text("Track balances individual songs. Album keeps the volume differences within each album.",
+                    color = muted, style = MaterialTheme.typography.bodySmall)
+                PhoneChoice("ReplayGain", ReplayGain.entries, eq.defaults.gain, { it.name }, library::setReplayGain)
+                if (eq.defaults.gain == ReplayGain.Track) {
+                    val enabled by library.preferences.measureMissing.collectAsState()
+                    DownloadToggle(language[InterfaceLabel.MeasureMissingLoudness], enabled) { library.setMeasureMissing(it) }
+                    Text(language[InterfaceLabel.MeasureMissingLoudnessHint], color = muted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
             if (eq.effective.gain == ReplayGain.Off) {
                 Text(
-                    "ReplayGain is currently Off. Enable Track or Album ReplayGain in Audio settings to apply tagged/untagged preamps.",
+                    "ReplayGain is off. Choose Track or Album to hear these volume adjustments.",
                     style = MaterialTheme.typography.bodySmall,
                     color = muted
                 )
@@ -395,7 +410,7 @@ internal fun AudioDspSettingsScreen(
                 onReset = { library.setDspConfig(dsp.copy(replayGainPreampDb = 0f)) }
             )
             Text(
-                "Gain offset applied to tracks with ReplayGain tags.",
+                "Raises or lowers the volume of songs with loudness data after normalization.",
                 style = MaterialTheme.typography.bodySmall,
                 color = muted
             )
@@ -422,7 +437,7 @@ internal fun AudioDspSettingsScreen(
                 onReset = { library.setDspConfig(dsp.copy(untaggedPreampDb = 0f)) }
             )
             Text(
-                "Gain offset applied to tracks without ReplayGain tags when ReplayGain is enabled.",
+                "Sets how loud songs without loudness data play relative to normalized songs.",
                 style = MaterialTheme.typography.bodySmall,
                 color = muted
             )
@@ -439,7 +454,7 @@ internal fun AudioDspSettingsScreen(
                 }
             }
             Text(
-                "Limits gain using ReplayGain peak tags and applies a smooth soft-knee output limiter.",
+                "Reduces loud peaks that could distort, especially when you boost the volume or EQ.",
                 style = MaterialTheme.typography.bodySmall,
                 color = muted
             )

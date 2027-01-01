@@ -24,6 +24,24 @@ class HomeModel(private val prefs: SharedPreferences, private val phone: Boolean
     var layout by mutableStateOf(HomeLayout.restore())
         private set
 
+    // Folder shortcuts have their own ID namespace. Never resolve them as songs,
+    // send them to the playlist API, or share them with a different listener.
+    var folderPins by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    fun pinFolder(id: String, name: String?) {
+        val owner = key ?: return
+        folderPins = if (name == null) folderPins - id else folderPins + (id to name)
+        prefs.edit { putString("$owner.folderPins", org.json.JSONObject(folderPins).toString()) }
+    }
+
+    fun refreshFolderPins(folders: PlaylistFolders) {
+        folderPins.forEach { (id, old) ->
+            val name = folders[id]?.name
+            if (name != old) pinFolder(id, name)
+        }
+    }
+
     var searches by mutableStateOf(RecentSearches())
         private set
 
@@ -262,6 +280,10 @@ class HomeModel(private val prefs: SharedPreferences, private val phone: Boolean
         gallery = CollectionGallery.decode(prefs.getString("$owner.art", "[]") ?: "[]")
         importDismissed = prefs.getBoolean("$owner.dismissedImport", false)
         dismissedYear = prefs.getInt("$owner.dismissedYear", 0).takeIf { it in 1..9999 } ?: 0
+        folderPins = runCatching {
+            val json = org.json.JSONObject(prefs.getString("$owner.folderPins", null) ?: "{}")
+            json.keys().asSequence().associateWith { json.getString(it) }
+        }.getOrDefault(emptyMap())
         key = owner
         return profile
     }

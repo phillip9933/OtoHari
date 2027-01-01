@@ -8,6 +8,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HeldReviewTest {
+    @Test fun optionalAudioAndAdminOwnership() = runBlocking {
+        val wire = page.replace("\"id\":8", """"id":8,"user_id":"u","user_name":"River"""")
+            .replace("\"id\":4", """"id":4,"sample_rate":44100,"bit_depth":16,"bit_rate":910""")
+        val api = session(admin, wire, me, wire, admin, page)
+        val entry = api.heldReview().entries.single()
+        assertEquals("River", entry.ownerName)
+        assertEquals("16-bit · 44100 Hz · 910 kbps", entry.files.first { it.id == 4L }.detail)
+        assertEquals("", api.heldReview().entries.single().ownerName)
+        assertEquals("", api.heldReview().entries.single().ownerName)
+    }
+
     private val calls = mutableListOf<Request>()
     private val me = """{"id":"u","role":"user"}"""
     private val admin = """{"id":"a","role":"admin"}"""
@@ -33,6 +44,47 @@ class HeldReviewTest {
     }, { 0L }, {}).Session("secret", "TV")
 
     private fun posted() = JSONObject(Buffer().also { calls.last().body!!.writeTo(it) }.readUtf8())
+
+    private val head = """{"items":[{"id":9,"created_at":90,"state":"held","origin":"download","files":[
+        {"id":11,"original_name":"x.flac","source_task_id":"mine","created_at":1,"actions":[]}]}],
+        "next_cursor":"after_9","total":2}"""
+    private val tail = page.replace("\"entries\"", "\"next_cursor\":null,\"items\"")
+        .replace("\"original_name\":\"two.wav\"", "\"original_name\":\"upload/two.wav\",\"display_name\":\"two.wav\"")
+
+    @Test fun reviewFollowsScopedCursorAndRechecksSecondPage() = runBlocking {
+        val api = session(admin, head, admin, tail, admin, head, tail, receipt)
+        val first = api.heldReview("mine")
+        assertTrue(first.hasMore)
+        assertEquals(2L, first.total)
+        val all = api.moreHeld(first)
+        assertFalse(all.hasMore)
+        assertEquals(listOf(9L, 8L), all.entries.map { it.id })
+        val entry = all.entries.last()
+        assertEquals("two.wav", entry.files.last().name)
+        api.applyHeld(all, entry, setOf(4L), HeldAction.Version)
+        listOf(3, 6).forEach {
+            assertEquals("mine", calls[it].url.queryParameter("task_id"))
+            assertEquals("true", calls[it].url.queryParameter("all"))
+            assertEquals("after_9", calls[it].url.queryParameter("cursor"))
+        }
+        assertTrue(calls.last().url.encodedPath.endsWith("/held/8/import"))
+    }
+
+    @Test fun paginationRejectsLoopsAndAccountChanges() = runBlocking {
+        val api = session(admin, head, admin, head, me)
+        val first = api.heldReview("mine")
+        repeat(2) { assertTrue(runCatching { api.moreHeld(first) }.exceptionOrNull() is RequestChanged) }
+        assertEquals(5, calls.size)
+    }
+
+    @Test fun changedOriginalBehindSameDisplayNameBlocksImport() = runBlocking {
+        val api = session(admin, head, admin, tail, admin, head, tail.replace("upload/", "new/"))
+        val all = api.moreHeld(api.heldReview("mine"))
+        assertTrue(runCatching {
+            api.applyHeld(all, all.entries.last(), setOf(4L), HeldAction.Version)
+        }.exceptionOrNull() is RequestChanged)
+        assertTrue(calls.all { it.method == "GET" })
+    }
 
     @Test fun taskScopeSelectionAndExactImport() = runBlocking {
         val api = session(me, page, me, page, receipt)

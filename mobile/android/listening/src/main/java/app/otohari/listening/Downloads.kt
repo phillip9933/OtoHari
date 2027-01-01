@@ -120,7 +120,7 @@ internal fun DownloadMaintenance(store: SavedMusic, state: DownloadState, televi
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)) {
             Icon(painterResource(R.drawable.oh_clock_arrow_left), null, Modifier.size(19.dp))
             Spacer(Modifier.width(12.dp))
-            Text("Song details and play history", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(LocalLanguage.current.active[InterfaceLabel.OfflineHistory], Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.size(20.dp).rotate(if (expanded) 180f else 0f))
         }
         if (!expanded) return

@@ -27,7 +27,7 @@ object PlayerLayoutCode {
     fun read(text: String): PlayerGrid? {
         if (text.length > 65536) return null
         val value = text.trim()
-        if (!value.startsWith(prefix)) return PlayerGrid.decode(text)
+        if (!value.startsWith(prefix)) return PlayerGrid.importLayout(text)
         if (value.length > limit) return null
         return runCatching {
             val bytes = codec.decode(value.substring(prefix.length))
@@ -37,7 +37,7 @@ object PlayerLayoutCode {
                 val decoded = ByteArray(65537)
                 val count = inflater.inflate(decoded)
                 require(count in 1..65536 && inflater.finished() && inflater.remaining == 0)
-                PlayerGrid.decode(decoded.decodeToString(0, count, throwOnInvalidSequence = true))
+                PlayerGrid.importLayout(decoded.decodeToString(0, count, throwOnInvalidSequence = true))
             } finally {
                 inflater.end()
             }

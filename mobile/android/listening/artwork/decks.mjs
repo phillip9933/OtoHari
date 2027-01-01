@@ -1,5 +1,5 @@
 // Rebuild the baked surfaces for Android or Apple from the shared 1000-unit design.
-// Requires C++17, Cairo, librsvg, DejaVu Sans and Noto Sans CJK JP.
+// Requires ImageMagick with WebP, C++17, Cairo, librsvg, DejaVu Sans and Noto Sans CJK JP.
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -18,7 +18,12 @@ try {
   run(join(tmp,'render'), [])
   const models = ['tape_original','tape_portable','tape_deck','cd_clear','cd_portable']
   const names = [...models, ...models.map(name=>name+'_housing'), 'tape_shell', 'tape_hub', 'tape_wind']
-  for (const name of names) copyFileSync(join(tmp,name+'.png'), join(dest,name+'.png'))
+  for (const name of names) {
+    const master = join(tmp,name+'.png')
+    if (models.includes(name)) {
+      run('magick', [master, '-strip', '-quality', '84', '-define', 'webp:method=6', join(dest,name+'.webp')])
+    } else copyFileSync(master, join(dest,name+'.png'))
+  }
 } finally {
   rmSync(tmp, {recursive:true,force:true})
 }

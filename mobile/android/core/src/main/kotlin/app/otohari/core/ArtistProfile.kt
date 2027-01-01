@@ -6,6 +6,7 @@ import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.security.MessageDigest
 
 enum class ArtistSection(val label: String) {
@@ -174,8 +175,8 @@ class ArtistDiscographyCache(private val directory: File) {
 
     fun read(accountKey: String, artistId: String, artistName: String): CachedArtistDiscography? = synchronized(lock) {
         val target = fileFor(accountKey, artistId) ?: return null
-        if (!target.isFile) return null
         return try {
+            if (!target.isFile) return null
             val envelope = JSONObject(target.readText())
             val savedAt = envelope.optLong("saved_at", 0L)
             val payload = envelope.optJSONObject("payload") ?: return null
@@ -185,10 +186,13 @@ class ArtistDiscographyCache(private val directory: File) {
         }
     }
 
-    fun write(accountKey: String, artistId: String, discography: ArtistDiscography, savedAtMs: Long = System.currentTimeMillis()) {
-        synchronized(lock) {
-            val target = fileFor(accountKey, artistId) ?: return
-            if (!directory.isDirectory && !directory.mkdirs()) return
+    // Cache persistence is independent of the result of a server request. A failed
+    // write must not trigger resubmission or truncate a good copy on disk.
+    fun write(accountKey: String, artistId: String, discography: ArtistDiscography,
+              savedAtMs: Long = System.currentTimeMillis()): Boolean = synchronized(lock) {
+        val target = fileFor(accountKey, artistId) ?: return false
+        try {
+            if (!directory.isDirectory && !directory.mkdirs()) return false
             val envelope = JSONObject()
                 .put("saved_at", savedAtMs)
                 .put("payload", discography.toJson())
@@ -196,14 +200,14 @@ class ArtistDiscographyCache(private val directory: File) {
             val temp = File.createTempFile("discog-", ".tmp", directory)
             try {
                 temp.writeText(envelope)
-                if (!temp.renameTo(target)) {
-                    target.writeText(envelope)
-                    temp.delete()
-                }
-            } catch (e: Exception) {
+                temp.renameTo(target)
+            } finally {
                 temp.delete()
-                throw e
             }
+        } catch (_: IOException) {
+            false
+        } catch (_: SecurityException) {
+            false
         }
     }
 

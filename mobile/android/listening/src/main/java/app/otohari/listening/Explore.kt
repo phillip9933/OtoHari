@@ -34,6 +34,7 @@ import kotlinx.coroutines.launch
 internal class ExploreVisit(initial: ExploreSection, initialPeriod: ChartPeriod) {
     var section by mutableStateOf(initial)
     var period by mutableStateOf(initialPeriod)
+    var upcoming by mutableStateOf(false)
     var page = Page()
 
     class Page {
@@ -66,8 +67,16 @@ internal fun ColumnScope.Explore(account: DroppedNeedle.Session, player: Library
     var seenAttempt by remember { mutableIntStateOf(0) }
     var seenFailed by remember { mutableStateOf(false) }
     val period = visit.period
-    fun select(next: ExploreSection = section, range: ChartPeriod = period) {
-        if (next == section && range == period) return
+    val upcoming = visit.upcoming
+    var hasUpcoming by remember(account, section) { mutableStateOf(false) }
+    LaunchedEffect(account, section) {
+        if (guide == null && section == ExploreSection.Releases) {
+            try { hasUpcoming = account.supportsDN36() } catch (_: SessionExpired) { expired() }
+        }
+    }
+    fun select(next: ExploreSection = section, range: ChartPeriod = period, future: Boolean = false) {
+        if (next == section && range == period && upcoming == future) return
+        visit.upcoming = future
         visit.page = ExploreVisit.Page()
         visit.section = next
         visit.period = range
@@ -75,15 +84,15 @@ internal fun ColumnScope.Explore(account: DroppedNeedle.Session, player: Library
     val saved = visit.page
     val language = LocalLanguage.current.active
     var nextCursor by saved::nextCursor
-    var advancing by remember(section, period) { mutableStateOf(false) }
-    var pageFailed by remember(section, period) { mutableStateOf(false) }
+    var advancing by remember(section, period, upcoming) { mutableStateOf(false) }
+    var pageFailed by remember(section, period, upcoming) { mutableStateOf(false) }
     var offsets by saved::offsets
     var revision by remember { mutableIntStateOf(0) }
     var selected by saved::selected
     var result by saved::result
     var loading by remember(saved) { mutableStateOf(result == null) }
-    var pending by remember(section, period, offsets, revision) { mutableStateOf<ExploreItem?>(null) }
-    var missing by remember(section, period, offsets, revision) { mutableStateOf<ExploreItem?>(null) }
+    var pending by remember(section, period, upcoming, offsets, revision) { mutableStateOf<ExploreItem?>(null) }
+    var missing by remember(section, period, upcoming, offsets, revision) { mutableStateOf<ExploreItem?>(null) }
     var stationRequest by remember(guide) { mutableStateOf<LibraryPlayer.PlayRequest?>(null) }
     val starting = stationRequest != null
     var songRequest by remember { mutableStateOf<LibraryPlayer.PlayRequest?>(null) }
@@ -119,7 +128,7 @@ internal fun ColumnScope.Explore(account: DroppedNeedle.Session, player: Library
     BackHandler { back() }
     // Commit either kind of page only after a successful read. Committing
     // the offset resets the scroll position without triggering another read.
-    LaunchedEffect(section, period, revision) {
+    LaunchedEffect(section, period, upcoming, revision) {
         if (revision == 0 && result != null) return@LaunchedEffect
         loading = true
         pageFailed = false
@@ -129,7 +138,7 @@ internal fun ColumnScope.Explore(account: DroppedNeedle.Session, player: Library
             if (advance == null) nextCursor = null
             val data = when {
                 genre != null -> account.genrePage(genre, nextOffset ?: cursors.lastOrNull()?.value?.toInt() ?: 0)
-                guide == null -> account.explore(section, period, nextOffset ?: offsets.last())
+                guide == null -> account.explore(section, period, nextOffset ?: offsets.last(), upcoming)
                 cursors.isEmpty() -> account.guidePage(guide)
                 else -> {
                     val pages = if (advance == null) cursors else cursors + advance
@@ -257,6 +266,10 @@ internal fun ColumnScope.Explore(account: DroppedNeedle.Session, player: Library
         else IconButton(onClick = ::back) {
             Icon(painterResource(R.drawable.oh_arrow_left), LocalLanguage.current.active[InterfaceLabel.Back], tint = lettering)
         }
+        if (genre != null) {
+            val covers = result?.genreCovers.orEmpty()
+            if (covers.isNotEmpty()) CollectionCover(account, covers, Modifier.size(if (television) 60.dp else 44.dp))
+        }
         Text(guide?.title ?: language[InterfaceLabel.DiscoverCharts], color = lime, fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (genre != null || guide == null || cursors.isNotEmpty()) {
@@ -305,6 +318,9 @@ internal fun ColumnScope.Explore(account: DroppedNeedle.Session, player: Library
                 }
                 if (section.chart) Box(Modifier.weight(1f)) {
                     PhoneChoice(language[InterfaceLabel.ExplorePeriod], ChartPeriod.entries, period, { it.label(language) }) { select(range = it) }
+                } else if (section == ExploreSection.Releases && (hasUpcoming || upcoming)) Box(Modifier.weight(1f)) {
+                    PhoneChoice(language[InterfaceLabel.ExplorePeriod], listOf(false, true), upcoming,
+                        { language[if (it) InterfaceLabel.ExploreUpcoming else InterfaceLabel.ExploreRecent] }) { select(future = it) }
                 }
             }
         } else item {
@@ -313,6 +329,11 @@ internal fun ColumnScope.Explore(account: DroppedNeedle.Session, player: Library
             }
             if (section.chart) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (option in ChartPeriod.entries) Key(option.label(language), period == option) { select(range = option) }
+            } else if (section == ExploreSection.Releases && (hasUpcoming || upcoming)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Key(language[InterfaceLabel.ExploreRecent], !upcoming) { select(future = false) }
+                    Key(language[InterfaceLabel.ExploreUpcoming], upcoming) { select(future = true) }
+                }
             }
         }
         if (guide == null && section == ExploreSection.Concerts) item {
@@ -326,7 +347,13 @@ internal fun ColumnScope.Explore(account: DroppedNeedle.Session, player: Library
         val page = result
         if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (page == null) {
-            if (!loading) item { Text(language[InterfaceLabel.ExploreLoadError]) }
+            if (!loading) item {
+                val error = language[InterfaceLabel.ExploreLoadError]
+                // Some guides have no refresh action in the header. Retry the current
+                // section in place, without advancing the chart or losing its filters.
+                if (television) Text(error)
+                else PhoneLoadFailure(error) { advancing = false; revision++ }
+            }
             return@GuideList
         }
         if (page.notice.isNotBlank()) item { Text(page.notice, color = muted) }
@@ -417,7 +444,11 @@ internal fun ColumnScope.Explore(account: DroppedNeedle.Session, player: Library
             }
         }
         if (nextCursor != null || page.next != null) item {
-            if (pageFailed) Text(language[InterfaceLabel.ReleaseLoadFailed], color = muted)
+            if (pageFailed && !television && !loading && !advancing) {
+                PhoneLoadFailure(language[InterfaceLabel.ReleaseLoadFailed]) { advancing = true; revision++ }
+                return@item
+            }
+            if (pageFailed && television) Text(language[InterfaceLabel.ReleaseLoadFailed], color = muted)
             if (loading || advancing) LinearProgressIndicator(Modifier.fillMaxWidth())
             else {
                 val pager = remember { FocusRequester() }

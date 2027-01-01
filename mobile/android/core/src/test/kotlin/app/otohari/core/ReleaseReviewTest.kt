@@ -26,6 +26,51 @@ class ReleaseReviewTest {
             Reply(200, responses[calls.lastIndex].toByteArray())
         }, { 0 }, {}).Session("test", "TV")
 
+    @Test fun addingSongsRequiresFreshApprovalWhenCountChanges() = runBlocking {
+        val cards = """{"cards":[],"library_adds":[{"id":"adds:b","user_id":"b","created_at":"now","requester_name":"B","waiting":2,
+            "items":[{"album_id":"one","title":"First","artist_name":"A","songs":1,"asked_at":"now"},
+                     {"album_id":"two","title":"Second","artist_name":"A","songs":null,"asked_at":"later"}]}]}"""
+        val api = session(admin, "{}", cards, admin, "{}", cards.replace("\"songs\":1", "\"songs\":2"))
+        val card = api.playlistApprovals().single()
+        assertTrue(card.items.first().partialAdd)
+        assertEquals(1, card.items.first().songs)
+        assertFalse(card.items.last().partialAdd)
+        assertTrue(runCatching { api.decidePlaylist(card, setOf("one")) }.exceptionOrNull() is RequestChanged)
+        assertTrue(calls.all { it.method == "GET" })
+    }
+
+    private val scheduled = """{"items":[{"user_id":"listener","request_kind":"album","album_title":"Album","requested_at":13,
+        "musicbrainz_id":"$group","status":"queued","scheduled_for":"2098-04-06","waiting_reason":"scheduled_for_release"}]}"""
+    private val modern = """{"version":"3.6.0"}"""
+
+    @Test fun scheduledRequestsRevalidateBeforeEarlyDispatch() = runBlocking {
+        val api = session(me, scheduled, modern, me, scheduled, """{"success":true}""",
+            modern, me, scheduled.replace("2098-04-06", "2098-04-08"), """{"version":"3.5.0"}""")
+        val entry = api.requestActivity(RequestLane.Mine).items.single()
+        assertEquals("Scheduled", entry.status)
+        assertTrue(entry.detail.contains("2098-04-06"))
+        val request = entry.request!!
+        assertEquals(listOf(RequestAction.SearchNow, RequestAction.Cancel), request.actions)
+        api.changeRequest(request, RequestAction.SearchNow)
+        assertEquals("/dn/api/v3/requests/active/$group/dispatch-now", calls.last().url.encodedPath)
+        assertNull(calls.last().url.query)
+        repeat(2) { assertTrue(runCatching { api.changeRequest(request, RequestAction.SearchNow) }.exceptionOrNull() is RequestChanged) }
+        assertEquals(1, calls.count { it.method == "POST" })
+    }
+
+    @Test fun earlyDispatchRestrictedToOwnerOrAdminAndUnstartedAlbums() = runBlocking {
+        val shared = scheduled.replace("listener", "other")
+        val api = session(me, shared, admin, modern, shared, me, scheduled.replace("queued", "awaiting_approval"),
+            me, scheduled.replace("scheduled_for_release", "settings_unreadable"), me, scheduled.replace("2098-04-06", "2098-02-31"))
+        assertEquals(listOf(RequestAction.Withdraw), api.requestActivity(RequestLane.Mine).items.single().request!!.actions)
+        assertTrue(RequestAction.SearchNow in api.requestActivity(RequestLane.All).items.single().request!!.actions)
+        for (status in listOf("Awaiting approval", "Waiting for server settings", "Scheduled")) {
+            val row = api.requestActivity(RequestLane.Mine).items.single()
+            assertEquals(status, row.status)
+            assertFalse(RequestAction.SearchNow in row.request!!.actions)
+        }
+    }
+
     @Test fun serverOutagesRespectViewerAndOlderServers() = runBlocking {
         val paused = """{"items":[],"page_size":30,"sources_paused":true,"client_issues":[
             {"client":"deemix","kind":"not_signed_in"},{"client":"private","kind":"not_set_up"}]}"""
@@ -130,12 +175,29 @@ class ReleaseReviewTest {
     @Test fun playlistDecisionsSendOnlyApprovedGroups() = runBlocking {
         val api = session(admin, "{}", cards, admin, "{}", cards, """{"approved":1,"rejected":1,"skipped":0}""")
         val card = api.playlistApprovals().single()
-        assertEquals(2, card.albums.first().songs)
+        assertEquals(2, card.items.first().songs)
         api.decidePlaylist(card, setOf(group))
         val request = calls.last()
         assertEquals("/dn/api/v3/requests/approvals/batches/" + card.id + "/decide", request.url.encodedPath)
         val data = Buffer().apply { requireNotNull(request.body).writeTo(this) }.readUtf8()
         assertEquals("""{"approve":["$group"]}""", data)
+    }
+
+    @Test fun songApprovalsUseRecordingIDsAndRefuseChangedAlbumsOrUnknownKinds() = runBlocking {
+        val songs = """{"cards":[{"id":"33333333-3333-4333-8333-333333333333","name":"Weekend","requester_name":"Listener",
+            "created_at":"2026-10-11T11:11:11Z","source":"import","request_kind":"track","waiting":1,
+            "items":[{"musicbrainz_id":"$track","release_group_mbid":"$group","title":"Song","artist_name":"Artist","album_title":"Record"}]}]}"""
+        val api = session(admin, "{}", songs, admin, "{}", songs, """{"approved":1,"rejected":0,"skipped":0}""",
+            admin, "{}", songs.replace(group, "44444444-4444-4444-8444-444444444444"), admin, "{}", songs.replace("track", "future"))
+        val card = api.playlistApprovals().single()
+        assertTrue(card.tracks)
+        assertEquals("Record", card.items.single().albumTitle)
+        api.decidePlaylist(card, setOf(track))
+        val body = Buffer().apply { requireNotNull(calls.last().body).writeTo(this) }.readUtf8()
+        assertEquals("""{"approve":["$track"]}""", body)
+        assertTrue(runCatching { api.decidePlaylist(card, setOf(track)) }.exceptionOrNull() is RequestChanged)
+        assertTrue(runCatching { api.playlistApprovals() }.isFailure)
+        assertEquals(1, calls.count { it.method == "POST" })
     }
 
     @Test fun changedPlaylistCannotSilentlyDeclineNewOrReplacedAlbums() = runBlocking {
@@ -299,6 +361,12 @@ class ReleaseReviewTest {
         assertTrue(page.historyPrompt.contains("everyone on this server"))
         assertTrue(runCatching { api.hideDownloadHistory(page) }.exceptionOrNull() is RequestChanged)
         assertTrue(calls.all { it.method == "GET" })
+    }
+
+    @Test fun exactLastDownloadPageDoesNotRequestExtraLanes() = runBlocking {
+        val last = taskPage(waiting, size = 1)
+        assertFalse(session(me, """{"has_more":false,""" + last.drop(1)).serverDownloads().hasMore)
+        assertEquals(2, calls.size)
     }
 
     @Test fun downloadsIncludeOlderActiveLanesOnlyOnceAndRespectOwnershipAndHolds() = runBlocking {

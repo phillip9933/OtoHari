@@ -78,6 +78,9 @@ internal class AudioSource(
         val saved = if (compatibility == null && selected == null) downloads?.playable(track.id) else null
         checkDownloadBinding(localSelection, saved)
         entry.localFile = saved != null
+        // Snapshot at source open. A waveform completing mid-play must not change gain.
+        if (saved == null) entry.localMeasurement = null
+        else if (localSelection == null) entry.localMeasurement = downloads?.measuredGain(saved)
         if (saved != null) {
             entry.converted = false
             timeline.opened = ConversionSource.OpenedAudio(saved, false, null)

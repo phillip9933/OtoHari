@@ -19,6 +19,28 @@ class FadeBoundaryTest {
         assertEquals(0, boundary.copy(limit = 0).analysisWindowMs(true))
     }
 
+    @Test fun fullDownbeatScanExcludesOnlyTheMutedLeadFromTheTail() {
+        for (cap in listOf(10_000, 12_000)) {
+            val pair = boundary.copy(limit = cap)
+            fun edge(tail: Boolean): SmartFadePlan.Edge {
+                val window = pair.analysisWindowMs(tail)
+                val rms = FloatArray(window / 100) { .22f }
+                val pulses = FloatArray(window / 10) { .055f }
+                val first = if (tail) 20 + 17 else 9
+                for ((n, i) in (first until pulses.size step 50).withIndex()) {
+                    pulses[i] = if (n % 4 == 0) .76f else .38f
+                }
+                return SmartFadePlan.Edge(90_000L, rms, rms, null, 1.0, pulses)
+            }
+            val tail = edge(true)
+            val head = edge(false)
+            val plan = SmartFadePlan(tail, head, cap)
+            assertTrue(plan.downbeat)
+            assertEquals(cap - 80, plan.overlapMs)
+            assertEquals(0, BarAlignment.overlap(tail.pulse.copyOf(1221), head.pulse, cap))
+        }
+    }
+
     @Test fun protectsOrderedAlbumsAndSongOverridesEvenIfZero() {
         val album = AlbumJoins().prepare(a, b, false)
         assertFalse(boundary.eligible(album))

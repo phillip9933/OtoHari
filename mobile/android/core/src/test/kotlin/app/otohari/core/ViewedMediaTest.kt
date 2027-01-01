@@ -21,6 +21,48 @@ class ViewedMediaTest {
         DroppedNeedle("https://music.example/dn", "client", { _, _ -> requests++; fetch() }, { 0 }, {})
             .Session("test", "TV").also { it.viewedMedia = cache }
 
+    @Test fun versionedAlbumViewsReplaceOnlyTheChangedCoverAndRetainOfflineAccess() = runBlocking {
+        var version = "42"
+        val versions = mutableListOf<String?>()
+        val api = DroppedNeedle("https://music.example/dn", "client", { request, _ ->
+            val url = request.url
+            if (url.encodedPath.endsWith("/library/albums")) {
+                Reply(200, """{"items":[{"id":"album","cover_version":$version},{"id":"other","cover_version":"bad"}]}""".toByteArray())
+            } else {
+                assertEquals("/dn/api/v3/covers/album/album", url.encodedPath)
+                assertEquals("500", url.queryParameter("size"))
+                versions += url.queryParameter("v")
+                Reply(200, gif + versions.size.toByte())
+            }
+        }, { 0 }, {}).Session("test", "TV").also { it.viewedMedia = ViewedMedia(temp.newFolder()) }
+        api.cover("album") // DN 3.5
+        api.read("library/albums")
+        assertNull(api.coverVersion("other"))
+        val first = api.cover("album")
+        assertArrayEquals(first, api.cover(song))
+        version = "9007199254740993"
+        api.read("library/albums")
+        val latest = api.cover(song)
+        assertFalse(first!!.contentEquals(latest))
+        assertEquals(listOf(null, "42", version), versions)
+        assertArrayEquals(latest, api.cachedArtwork("album", null, null))
+        assertEquals(1, api.viewedMedia!!.usage(art).count)
+        api.offlineOnly = true
+        assertArrayEquals(latest, api.cover("album"))
+    }
+
+    @Test fun rechecksUnversionedLyricsWithoutSacrificingAnOfflineCopy() = runBlocking {
+        val cache = ViewedMedia(temp.newFolder())
+        val key = "library/tracks/private-track/lyrics"
+        cache.store(cache.lookup(lyrics, key)!!, text)
+        val api = session(cache) { Reply(200, """{"text":"updated"}""".toByteArray()) }
+        api.offlineOnly = true
+        assertEquals("hello", api.lyrics(song).single().text)
+        api.offlineOnly = false
+        repeat(2) { assertEquals("updated", api.lyrics(song).single().text) }
+        assertEquals(1, requests)
+    }
+
     @Test fun archiveRefreshChecksAdminAndAlbumThenReplacesOnlyOneCachedImage() = runBlocking {
         val group = "11111111-1111-4111-8111-111111111111"
         val record = """{"id":"a","release_group_mbid":"$group"}"""

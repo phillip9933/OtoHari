@@ -3,23 +3,30 @@ package app.otohari.listening
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import app.otohari.core.GridHistory
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.otohari.core.GridHistory
+import app.otohari.core.InterfaceLabel
+import app.otohari.core.LayoutTarget
 import app.otohari.core.PlayerField
+import app.otohari.core.PlayerGrid
 import app.otohari.core.PlayerTile
+import app.otohari.core.shortcutFields
 
 internal fun Modifier.editorGuides(color: Color) = drawBehind {
     val guide = color.copy(alpha = .12f)
@@ -88,25 +95,34 @@ internal fun PhoneTileSample(tile: PlayerTile, deck: DeckKey?, preview: Boolean)
         return
     }
     if (field.metadata) {
-        val text = when (field) {
-            PlayerField.Elapsed -> "1:24"
-            PlayerField.Duration -> "3:42"
-            PlayerField.Remaining -> "−2:18"
-            else -> if (preview) tile.caption("Midnight Lines", "Mira", "Night Signals", 0, 12, 84000, 222000)
-                else tile.caption("Track Title", "Artist Name", "Album Title", 0, 12, 84000, 222000)
-        }
-        DeckCaption(tile, text, television = false)
+        StyledPlayerCaption(tile, tile.sampleCaption(), television = false, animateMarquee = preview)
         return
     }
     if (deck == null && tile.hasPhoneFace) {
         if (field == PlayerField.Rating) PhoneGridStars(tile, 3) else PhoneGridFace(tile)
         return
     }
+    if (deck?.vectorMarks == true && field == PlayerField.Rating) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val count = deck.starCount(maxWidth)
+            Row(Modifier.fillMaxSize()) {
+                repeat(count) { index ->
+                    Box(Modifier.weight(1f).fillMaxHeight()) {
+                        DeckFaceplate(deck, active = index < 3) { tint ->
+                            ClassicMark(tile, tint, index < 3, if (count == 1) 3 else null)
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
     val transport = when (field) {
         PlayerField.Previous -> Transport.Previous
         PlayerField.Next -> Transport.Next
         PlayerField.Play -> Transport.Play
-        PlayerField.Toggle, PlayerField.Pause -> Transport.Pause
+        PlayerField.Toggle -> if (deck?.classicPush == true) Transport.Play else Transport.Pause
+        PlayerField.Pause -> Transport.Pause
         else -> null
     }
     if (deck != null && transport != null) {
@@ -132,7 +148,7 @@ internal fun PhoneTileSample(tile: PlayerTile, deck: DeckKey?, preview: Boolean)
             glyph != null -> Icon(painterResource(glyph), null, icon, tint)
             field == PlayerField.Output -> TransportGlyph(Transport.Cast, tint, icon.aspectRatio(1f), false)
             else -> Text(when (field) {
-                PlayerField.UpNext -> tile.displayTitle + if (tile.preview) "\n02   Daylight\n03   After Hours" else ""
+                PlayerField.UpNext -> tile.displayTitle + if (tile.preview) LocalCaptionSample.current.nextRows else ""
                 PlayerField.Quality -> "FLAC · 44.1 kHz"
                 else -> field.title
             }, color = tint, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 8, overflow = TextOverflow.Ellipsis)
@@ -143,26 +159,44 @@ internal fun PhoneTileSample(tile: PlayerTile, deck: DeckKey?, preview: Boolean)
 
 @Composable
 internal fun PhoneEditorTools(add: () -> Unit, edit: () -> Unit,
-                              library: (() -> Unit)? = null, preview: (() -> Unit)? = null) {
-    val shape = RoundedCornerShape(12.dp)
-    @Composable
-    fun RowScope.action(title: String, glyph: Int, click: () -> Unit, highlighted: Boolean = false) {
-        val accent = if (highlighted) lime else lettering
-        SecondaryButton(click, Modifier.weight(1f).heightIn(min = 48.dp), shape = shape,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-            colors = ButtonDefaults.buttonColors(if (highlighted) lime.copy(alpha = .12f) else phoneRaised, accent)) {
-            Icon(painterResource(glyph), null, Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(title, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                              item: String, locked: Boolean, canRemove: Boolean, remove: () -> Unit,
+                              buttons: () -> Unit, library: (() -> Unit)? = null, preview: (() -> Unit)? = null) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        val showIcons = maxWidth >= 408.dp * fontScale
+        val stack = maxWidth < 300.dp * fontScale
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val shape = RoundedCornerShape(12.dp)
+            @Composable
+            fun RowScope.action(title: String, glyph: Int, click: () -> Unit, highlighted: Boolean = false, enabled: Boolean = true) {
+                val accent = if (highlighted) lime else lettering
+                SecondaryButton(click, Modifier.weight(1f).heightIn(min = 48.dp), enabled = enabled, shape = shape,
+                    contentPadding = PaddingValues(horizontal = if (showIcons) 8.dp else 4.dp, vertical = 8.dp),
+                    colors = ButtonDefaults.buttonColors(if (highlighted) lime.copy(alpha = .12f) else phoneRaised, accent)) {
+                    if (showIcons) {
+                        Icon(painterResource(glyph), null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(title, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                action("Add item", R.drawable.oh_plus, add)
+                action(if (locked) "Locked" else "Edit item", R.drawable.oh_pencil, edit, highlighted = true, enabled = !locked)
+                if (!stack) action("Buttons", R.drawable.oh_sliders_horizontal, buttons)
+                IconButton(remove, enabled = canRemove) {
+                    Icon(painterResource(R.drawable.oh_trash), "Remove $item", Modifier.size(20.dp),
+                        tint = if (canRemove) warning else muted.copy(alpha = .45f))
+                }
+            }
+            if (stack) Row(Modifier.fillMaxWidth()) {
+                action("Buttons", R.drawable.oh_sliders_horizontal, buttons)
+            }
+            if (library != null && preview != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                action("Layout library", R.drawable.oh_layout_grid, library)
+                action("Preview", R.drawable.oh_eye, preview)
+            }
         }
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        action("Add item", R.drawable.oh_plus, add)
-        action("Edit item", R.drawable.oh_pencil, edit, highlighted = true)
-    }
-    if (library != null && preview != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        action("Layout library", R.drawable.oh_layout_grid, library)
-        action("Preview", R.drawable.oh_eye, preview)
     }
 }
 
@@ -182,9 +216,10 @@ internal fun PhoneEditorHeader(history: GridHistory, recovered: Boolean, replace
 
 @Composable
 internal fun PhoneEditorFooter(add: () -> Unit, edit: () -> Unit,
-                              cancel: () -> Unit, library: () -> Unit, apply: () -> Unit) {
-    PhoneEditorTools(add, edit)
-    Text("Pinch to zoom · Hold to move · Drag the corner to resize", color = muted, fontSize = 12.sp,
+                              item: String, lockHint: String?, canRemove: Boolean, remove: () -> Unit,
+                              buttons: () -> Unit, cancel: () -> Unit, library: () -> Unit, apply: () -> Unit) {
+    PhoneEditorTools(add, edit, item, lockHint != null, canRemove, remove, buttons)
+    Text(lockHint ?: "Tap again to edit · Hold to move · Pinch to zoom", color = muted, fontSize = 12.sp,
         modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     val padding = PaddingValues(horizontal = 6.dp)
     val shape = RoundedCornerShape(12.dp)
@@ -197,5 +232,51 @@ internal fun PhoneEditorFooter(add: () -> Unit, edit: () -> Unit,
             Spacer(Modifier.width(3.dp))
             Text("Apply layout")
         }
+    }
+}
+
+@Composable
+internal fun QuickButtons(profile: LayoutTarget, grid: PlayerGrid, back: () -> Unit,
+                          change: (PlayerGrid) -> Unit, apply: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SubpageBackButton(LocalLanguage.current.active[InterfaceLabel.Back], back)
+            Text("Buttons", style = MaterialTheme.typography.titleLarge, color = lettering)
+        }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val width = minOf(maxWidth, maxHeight * profile.ratio)
+            val height = width / profile.ratio
+            Box(Modifier.size(width, height).clearAndSetSemantics {}) {
+                LayoutSample(grid, profile, Modifier.fillMaxSize(), phone = true)
+                if (width >= 120.dp && height >= 92.dp) grid.shortcuts.forEachIndexed { i, tile ->
+                    // Use absolute coordinates like the player, regardless of the device language.
+                    val left = (width * tile.x / 30 - 2.dp).coerceIn(0.dp, width - 15.dp)
+                    val top = (height * tile.y / 40 - 4.dp).coerceIn(0.dp, height - 15.dp)
+                    Box(Modifier.absoluteOffset(x = left, y = top).size(15.dp)
+                        .background(lime, androidx.compose.foundation.shape.CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        Text((i + 1).toString(), color = MaterialTheme.colorScheme.onPrimary,
+                            fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1)
+                    }
+                }
+            }
+        }
+        Column(Modifier.weight(1.4f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (grid.shortcuts.isEmpty()) "Use Add item in the editor to place a shortcut first."
+                else "Choose an action for each button. Actions already on the player swap places.",
+                color = muted, style = MaterialTheme.typography.bodySmall)
+            grid.shortcuts.forEachIndexed { i, tile ->
+                val label = "Button " + (i + 1)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, color = muted, modifier = Modifier.weight(1f))
+                    Box(Modifier.weight(2f)) {
+                        if (grid.locked(tile.field)) Text(tile.editorTitle + " · Locked", color = muted)
+                        else PhoneChoice(label, shortcutFields.filter { grid.changingShortcut(tile.field, it) != null },
+                            tile.field, { it.title }) { action -> grid.changingShortcut(tile.field, action)?.let(change) }
+                    }
+                }
+            }
+        }
+        PrimaryButton(apply, Modifier.fillMaxWidth()) { Text("Apply to draft") }
     }
 }

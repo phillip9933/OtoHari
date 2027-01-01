@@ -26,6 +26,96 @@ class PersonalLibraryTest {
     }, { 0 }, {}).Session("test", "Phone")
     private fun body() = JSONObject(Buffer().also { calls.last().body!!.writeTo(it) }.readUtf8())
 
+    @Test fun partialAlbumKeepsServerSongsVisibleButOutOfPlayback() = runBlocking {
+        val rows = """{"items":[{"id":"t","album_id":"a","title":"T","artist_name":"A","album_title":"First","place":"yours"},
+            {"id":"s","album_id":"a","title":"S","artist_name":"A","album_title":"First","place":"on_server"}]}"""
+        val api = session(admin, """{"id":"a","track_count":2,"mine_track_count":1,"place":"yours"}""", rows)
+        api.refreshAccess()
+        val pin = Pin(Kind.Album, "a", "First")
+        assertEquals(1, api.albumProfile(pin).mineTrackCount)
+        val tracks = api.tracks(false, source = pin).tracks
+        assertEquals(listOf("t", "s"), tracks.map { it.id })
+        assertEquals(tracks, tracks.albumPlayback(partial = true, serverView = true))
+        assertEquals(listOf("t"), tracks.albumPlayback(true).map { it.id })
+        assertEquals(listOf("t"), tracks.albumPlayback(false).map { it.id })
+        assertTrue(tracks.drop(1).albumPlayback(true).isEmpty())
+        assertEquals(listOf(song), listOf(song).albumPlayback(false))
+    }
+
+    @Test fun restrictedAlbumRowsKeepOnlyPermittedSongsAndNeverAskForServerView() = runBlocking {
+        val rows = """{"items":[{"id":"t","album_id":"a","title":"T","artist_name":"A","album_title":"First","place":"yours"},
+            {"id":"s","album_id":"a","title":"S","artist_name":"A","album_title":"First","place":"on_server"},
+            {"id":"u","album_id":"a","title":"U","artist_name":"A","album_title":"First","place":"waiting"}]}"""
+        val api = session(me, rows)
+        api.refreshAccess()
+        val tracks = api.tracks(false, source = Pin(Kind.Album, "a", "First")).tracks
+        assertEquals(listOf("t"), tracks.map { it.id })
+        assertNull(calls.last().url.queryParameter("view"))
+    }
+
+    @Test fun cancelWithoutHoldingsAndCompleteAnAlbumWithoutDeletingAnythingElse() = runBlocking {
+        val waiting = album.replace("on_server", "waiting")
+        val part = """{"id":"album","place":"yours","mine_track_count":2}"""
+        val api = session(admin, admin, waiting, """{"removed":[]}""", admin, part,
+            """{"albums":[$part]}""", admin, part)
+        val access = requireNotNull(api.refreshAccess())
+        assertNull(api.updateAlbum("album", AlbumPlace.Waiting, access).second)
+        val result = api.updateAlbum("album", AlbumPlace.Yours, access, completingPart = 2)
+        assertEquals(AlbumPlace.Yours, result.first)
+        assertEquals("POST", calls.last().method)
+        assertTrue(runCatching { api.updateAlbum("album", AlbumPlace.Yours, access, completingPart = 1) }
+            .exceptionOrNull() is RequestChanged)
+        assertEquals(1, calls.count { it.method == "DELETE" })
+    }
+
+    @Test fun albumContinuationKeepsScopeAcrossAnEmptyPageAndQueueRestore() = runBlocking {
+        val empty = """{"items":[{"id":"s","album_id":"a","title":"S","artist_name":"A","album_title":"First","place":"on_server"}],"next":"p3"}"""
+        val mixed = """{"items":[{"id":"t","album_id":"a","title":"T","artist_name":"A","album_title":"First","place":"yours"},
+            {"id":"u","album_id":"a","title":"U","artist_name":"A","album_title":"First","place":"on_server"}]}"""
+        val api = session(admin, empty, mixed, mixed)
+        api.refreshAccess()
+        val original = Continuation("p2", false, false, Pin(Kind.Album, "a", "First"))
+        val snapshot = QueueSnapshot(listOf(song.copy(membership = AlbumPlace.Yours)), 0, 0, 0, original.forAlbum(true))
+        val restored = requireNotNull(QueueSnapshot.decode(snapshot.encode()))
+        assertEquals(snapshot, restored)
+        val page = requireNotNull(restored.next).upcomingPage({ emptyList() }) { it.load(api) }
+        assertEquals(listOf("t"), page.additions.map { it.id })
+        assertNull(page.next)
+        assertEquals("p3", calls.last().url.queryParameter("after"))
+        assertEquals(listOf("t", "u"), original.load(api).tracks.map { it.id })
+    }
+
+    @Test fun songChangesAreScopedAndRecheckPlace() = runBlocking {
+        val yours = """{"id":"t","place":"yours"}"""
+        val server = """{"id":"t","place":"on_server"}"""
+        val api = session(admin, admin, server, """{"tracks":[$yours]}""",
+            admin, yours, """{"tracks":[$server]}""", admin, server)
+        val access = requireNotNull(api.refreshAccess())
+        assertEquals(AlbumPlace.Yours, api.changeTrack("t", AlbumPlace.Server, access))
+        assertEquals("POST", calls.last().method)
+        assertEquals("t", body().getJSONArray("track_ids").getString(0))
+        assertEquals(AlbumPlace.Server, api.changeTrack("t", AlbumPlace.Yours, access))
+        assertEquals("DELETE", calls.last().method)
+        assertTrue(calls.last().url.encodedPath.endsWith("/me/library/tracks"))
+        assertTrue(runCatching { api.changeTrack("t", AlbumPlace.Yours, access) }.exceptionOrNull() is RequestChanged)
+        assertEquals("GET", calls.last().method)
+    }
+
+    @Test fun restoreUsesExactRemovedPartAndLegacyDeleteStillWorks() = runBlocking {
+        val yours = album.replace("on_server", "yours")
+        val receipt = """{"removed":[{"album_id":"album","whole":false,"track_ids":["t"]}]}"""
+        val api = session(admin, admin, yours, receipt, admin, """{"id":"album","title":"First","place":"on_server"}""",
+            """{"albums":[$yours]}""", admin, yours, "")
+        val access = requireNotNull(api.refreshAccess())
+        val undo = requireNotNull(api.updateAlbum("album", AlbumPlace.Yours, access).second)
+        api.restoreAlbums(undo)
+        assertTrue(calls.last().url.encodedPath.endsWith("/me/library/restore"))
+        val item = body().getJSONArray("albums").getJSONObject(0)
+        assertFalse(item.getBoolean("whole"))
+        assertEquals("t", item.getJSONArray("track_ids").getString(0))
+        assertNull(api.updateAlbum("album", AlbumPlace.Yours, access).second)
+    }
+
     @Test fun metadataUsesServerScopeForExactIdsOnlyOnPersonalLibraryServers() = runBlocking {
         val hit = """{"items":[{"id":"t","favorite":true}]}"""
         val miss = """{"items":[{"id":"other","favorite":false}]}"""

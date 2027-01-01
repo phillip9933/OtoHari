@@ -55,6 +55,37 @@ class LibraryCurationTest {
         assertTrue(api.putBackRemoval(receipt).contains("Restored"))
     }
 
+    @Test fun otherListenersRequireExplicitAdminConfirmationWithTheSameRevision() = runBlocking {
+        var role = "trusted"
+        var revision = 12
+        val deletes = mutableListOf<String?>()
+        val api = DroppedNeedle("https://example.test/dn", "client", { req, _ ->
+            when {
+                req.url.encodedPath.endsWith("/me") -> Reply(200, """{"id":"u","role":"$role"}""".toByteArray())
+                req.method == "GET" -> Reply(200, """{"id":"t","row_revision":$revision}""".toByteArray())
+                else -> {
+                    val all = req.url.queryParameter("for_everyone")
+                    deletes += all
+                    if (all == "true") Reply(204, byteArrayOf())
+                    else Reply(409, """{"error":{"code":"OTHERS_HAVE_IT"}}""".toByteArray())
+                }
+            }
+        }, { 0L }, {}).Session("token", "phone")
+        val song = Track("t", "Song", "Mira", "Record", "a")
+        val trusted = runCatching { api.removeLibraryTrack(song) }.exceptionOrNull() as SharedRemoval
+        assertFalse(trusted.canConfirm)
+        role = "admin"
+        assertTrue(runCatching { api.removeLibraryTrack(song, trusted) }.exceptionOrNull() is RequestChanged)
+        val confirmation = runCatching { api.removeLibraryTrack(song) }.exceptionOrNull() as SharedRemoval
+        assertTrue(confirmation.canConfirm)
+        revision++
+        assertTrue(runCatching { api.removeLibraryTrack(song, confirmation) }.exceptionOrNull() is RequestChanged)
+        revision--
+        api.removeLibraryTrack(song, confirmation)
+        assertTrue(runCatching { api.removeLibraryTrack(song, confirmation) }.exceptionOrNull() is RequestChanged)
+        assertEquals(listOf(null, null, "true"), deletes)
+    }
+
     @Test fun standardUserCannotDeleteTrackOrAlbum() = runBlocking {
         val api = DroppedNeedle("https://example.test/dn", "client", { _, _ ->
             Reply(200, """{"id":"u2","role":"user"}""".toByteArray())

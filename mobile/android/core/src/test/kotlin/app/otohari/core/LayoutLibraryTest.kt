@@ -4,6 +4,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LayoutLibraryTest {
+    @Test fun shortcutChangesKeepLayoutAndRespectLocks() {
+        val original = SkinPreset.Studio.create(false)
+        val slot = requireNotNull(original.item(PlayerField.Lyrics))
+        val swapped = requireNotNull(original.changingShortcut(PlayerField.Lyrics, PlayerField.Queue))
+        assertEquals(slot.x, swapped.item(PlayerField.Queue)?.x)
+        assertEquals(original, swapped.changingShortcut(PlayerField.Queue, PlayerField.Lyrics))
+        val changed = requireNotNull(original.changingShortcut(PlayerField.Lyrics, PlayerField.Download))
+        assertNull(changed.item(PlayerField.Lyrics))
+        assertEquals(slot.w, changed.item(PlayerField.Download)?.w)
+        assertEquals(original.skin, changed.skin)
+        assertNull(original.changingShortcut(PlayerField.Toggle, PlayerField.Sleep))
+        assertNull(original.changingShortcut(PlayerField.Lyrics, PlayerField.More))
+        val locked = original.withSkin(requireNotNull(original.skin).copy(locks = setOf("shortcuts")))
+        assertNull(locked.changingShortcut(PlayerField.Lyrics, PlayerField.Favorite))
+        assertEquals(changed, DeviceLayout.read(DeviceLayout.encode(changed)))
+    }
+
     @Test fun crackleFollowsOnlyLocalMusicAtTheChosenVolume() {
         val original = requireNotNull(PlayerGrid.fireplace(true).item(PlayerField.Fireplace))
         assertEquals(0f, original.fireplaceVolume(true, 100), 0f)
@@ -77,10 +94,16 @@ class LayoutLibraryTest {
     @Test fun everyTargetCanBrowseAndSaveAllPresetTypesOffline() {
         for (profile in LayoutTarget.entries) {
             val built = LayoutChoice.builtIns(profile)
-            assertEquals(16, built.map { it.id }.distinct().size)
-            assertEquals(PlayerGrid.record(profile.wide, false).tiles, built.single { it.id == "preset:Record player" }.grid.tiles)
-            assertEquals(PlayerGrid.record(profile.wide, true).tiles, built.single { it.id == "preset:Halo turntable" }.grid.tiles)
-            assertEquals(listOf(5, 4, 4, 3), LayoutCategory.entries.map { k -> built.count { it.category == k } })
+            assertEquals(listOf("Starter", "Studio 33", "Tape deck", "Cassette recorder", "Studio CD deck",
+                "Clear lid CD deck", "Portable CD player", "Record player", "Halo turntable", "Fireplace"),
+                built.map { it.name })
+            assertEquals(PlayerGrid.classicRecord(profile.wide), built.single { it.id == "preset:Record player" }.grid)
+            assertEquals(PlayerGrid.deck(profile.wide, MediaPreset.Halo), built.single { it.id == "preset:Halo turntable" }.grid)
+            assertEquals(listOf("Studio 33", "Tape deck"), built.filter { it.grid.skin != null }.map { it.name })
+            assertNotNull(built.single { it.name == "Portable CD player" })
+            val active = built.single { it.name == "Studio 33" }.grid
+            assertEquals(built, LayoutChoice.local(profile, mapOf(profile to active), emptyList()))
+            assertEquals(listOf(2, 2, 3, 3), LayoutCategory.entries.map { k -> built.count { it.category == k } })
             var shelf = requireNotNull(LayoutShelf.read(null))
             for (item in built) {
                 val copy = requireNotNull(LayoutChoice.saved(item.name, profile, item.grid))
@@ -89,7 +112,64 @@ class LayoutLibraryTest {
                 assertEquals(item.grid.tiles, shelf.copies.single { it.id == copy.id }.grid.tiles)
                 assertNull(shelf.adding(copy))
             }
-            assertEquals(16, shelf.copies.size)
+            assertEquals(built.size, shelf.copies.size)
+        }
+    }
+
+    @Test fun portraitRecordPlayersUseTheCommunityWalnutAndReleasedHalo() {
+        val library = LayoutChoice.builtIns(LayoutTarget.PhonePortrait)
+        val walnut = library.single { it.name == "Record player" }.grid
+        val deck = requireNotNull(walnut.item(PlayerField.Artwork))
+        assertEquals(PlayerFinish.Walnut, deck.playerFinish)
+        assertEquals("walnut", deck.artwork.finish)
+        assertTrue(deck.finishLinked)
+        assertTrue(deck.artwork.classicWalnut)
+        assertTrue(deck.artwork.fullRecord)
+        assertEquals("classic", deck.artwork.armDesign)
+        assertEquals(walnut, PlayerGrid.decode(walnut.encode()))
+        assertTrue(walnut.tiles.filter { it.field.button }.all { it.keyStyle(deck.artwork) == DeckKeyStyle.Push })
+        val label = deck.copy(artwork = deck.artwork.copy(recordCoverage = "label"))
+        val edited = requireNotNull(walnut.putting(label))
+        assertFalse(label.artwork.fullRecord)
+        assertTrue(label.artwork.classicWalnut)
+        assertEquals(edited, PlayerGrid.decode(edited.encode()))
+        assertFalse(deck.extendingFinish(false).finishLinked)
+        assertFalse(PlayerGrid.deck(false, MediaPreset.Turntable).item(PlayerField.Artwork)!!.artwork.classicWalnut)
+        assertFalse(PlayerGrid.record(false, false).item(PlayerField.Artwork)!!.artwork.classicWalnut)
+        assertFalse(PlayerGrid.studio(false).item(PlayerField.Artwork)!!.artwork.classicWalnut)
+        assertFalse(deck.artwork.copy(deckDesign = null).classicWalnut)
+        assertFalse(deck.artwork.copy(deckDesign = "halo").classicWalnut)
+        assertEquals(listOf(0, 0, 30, 22), listOf(deck.x, deck.y, deck.w, deck.h))
+        assertTrue(walnut.tiles.none { it.field.button && it.y < deck.h })
+        assertEquals(29, walnut.item(PlayerField.Rating)?.y)
+        assertEquals(true, walnut.item(PlayerField.Volume)?.rotary)
+
+        val halo = library.single { it.name == "Halo turntable" }.grid
+        val ring = requireNotNull(halo.item(PlayerField.Artwork))
+        assertEquals(PlayerFinish.Graphite, ring.playerFinish)
+        assertEquals("graphite", ring.artwork.finish)
+        assertTrue(ring.artwork.halo)
+        assertEquals(40, ring.h)
+        assertEquals(listOf(PlayerField.Close, PlayerField.Lyrics, PlayerField.Queue, PlayerField.Output, PlayerField.More),
+            halo.tiles.filter { it.field.button && it.y == 0 }.sortedBy { it.x }.map { it.field })
+    }
+
+    @Test fun hiddenDesignsRemainAvailableAsActivePlayersAndSavedCopies() {
+        for (target in LayoutTarget.entries) {
+            val wide = target.wide
+            val hidden = listOf(SkinPreset.Sleeve.create(wide), PlayerGrid.starter(wide, focus = true),
+                PlayerGrid.dials(wide), PlayerGrid.separateKeys(wide),
+                PlayerGrid.record(wide, false), PlayerGrid.record(wide, true)) +
+                listOf(MediaPreset.Turntable, MediaPreset.Cassette, MediaPreset.Portable, MediaPreset.Pocket).map { PlayerGrid.deck(wide, it) }
+            hidden.forEachIndexed { i, grid ->
+                val saved = requireNotNull(LayoutChoice.saved("Custom $i", target, grid))
+                val data = requireNotNull(requireNotNull(LayoutShelf.read(null)).adding(saved))
+                val copies = requireNotNull(LayoutShelf.read(data)).copies
+                val local = LayoutChoice.local(target, mapOf(target to grid), copies)
+                assertEquals(grid, local.single { it.id == "active" }.grid)
+                assertEquals(grid, local.single { it.id == saved.id }.grid)
+                assertFalse(local.any { it.id.startsWith("preset:") && it.grid == grid })
+            }
         }
     }
 

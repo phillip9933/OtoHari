@@ -53,6 +53,7 @@
                 <action android:name="app.otohari.action.PLAY_QUERY" />
                 <action android:name="app.otohari.action.START_RADIO" />
                 <action android:name="app.otohari.action.SET_GUEST_DJ" />
+                <action android:name="app.otohari.action.SET_MUSIC_EQ" />
                 <action android:name="app.otohari.action.TOGGLE_FAVORITE" />
                 <action android:name="app.otohari.action.SET_RATING" />
                 <action android:name="app.otohari.action.SET_SLEEP_TIMER" />

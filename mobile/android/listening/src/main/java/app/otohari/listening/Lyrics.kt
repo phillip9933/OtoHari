@@ -149,8 +149,9 @@ internal fun ColumnScope.Lyrics(session: DroppedNeedle.Session, track: Track, li
         reading = true
         try {
             val fresh = retry > 0 && !session.offlineOnly
+            val saved = if (fresh) null else library.downloads?.lyrics(track)
             val result = if (fresh) library.downloads?.refreshLyrics(track) ?: session.lyrics(track, refresh = true)
-                else library.downloads?.lyrics(track) ?: session.lyrics(track)
+                else saved ?: session.lyrics(track)
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
             val rows = result.lyricSheet()
             if (lines != rows) {
@@ -162,6 +163,12 @@ internal fun ColumnScope.Lyrics(session: DroppedNeedle.Session, track: Track, li
                 list.scrollToItem(0)
             }
             if (rows.isEmpty()) message = InterfaceLabel.NoLyrics
+            if (saved != null && rows.isNotEmpty() && rows.all { it.phrases.isEmpty() }) {
+                reading = false
+                val updated = library.downloads?.upgradeLyrics(track, saved)
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (updated != null) lines = updated.lyricSheet()
+            }
         } catch (e: CancellationException) { throw e }
           catch (_: Exception) {
             message = if (lines.isEmpty()) InterfaceLabel.LyricsError else InterfaceLabel.LyricsRefreshError
@@ -185,7 +192,7 @@ internal fun ColumnScope.Lyrics(session: DroppedNeedle.Session, track: Track, li
         }
     }
     LaunchedEffect(active, follow, lines) {
-        if (follow && timed && active < 0) list.scrollToItem(0)
+        if (follow && timed && active < 0 && timeline.at(positionMs).current == null) list.scrollToItem(0)
         if (follow && active in lines.indices) {
             withFrameNanos { }
             val layout = list.layoutInfo

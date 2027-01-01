@@ -5,14 +5,20 @@ data class LyricPhrase(val text: String, val startMs: Long?, val endMs: Long?) {
     fun active(position: Long) = startMs != null && position >= startMs && (endMs == null || position < endMs)
 }
 
-data class LyricRow(val text: String, val startMs: Long?, val phrases: List<LyricPhrase>) {
+data class LyricRow(val text: String, val startMs: Long?, val phrases: List<LyricPhrase>, val endMs: Long? = null) {
     // A mismatched lyric sheet may outlast this edition. Keep those lines readable.
     fun seekTarget(durationMs: Long) = startMs?.takeIf { it >= 0 && (durationMs <= 0 || it < durationMs) }
 }
 
 private val stamp = Regex("""<([0-9]{1,4}):([0-5][0-9])(?:\.([0-9]{1,3}))?>""")
 
-private fun LyricLine.row(next: Long?): LyricRow {
+private fun LyricLine.row(nextLine: Long?): LyricRow {
+    if (words.isNotEmpty()) {
+        // Backing vocals can extend beyond the lead's end.
+        val until = endMs?.let { maxOf(it, words.maxOf { word -> word.endMs ?: 0 }) }
+        return LyricRow(text, startMs, words, until)
+    }
+    val next = if (endMs != null && (nextLine == null || endMs < nextLine)) endMs else nextLine
     var start = startMs
     var cursor = 0
     var valid = true
@@ -25,12 +31,12 @@ private fun LyricLine.row(next: Long?): LyricRow {
         start = time
         cursor = match.range.last + 1
     }
-    if (cursor == 0) return LyricRow(text, startMs, emptyList())
+    if (cursor == 0) return LyricRow(text, startMs, emptyList(), endMs)
     if (cursor < text.length) phrases += LyricPhrase(text.substring(cursor), start, next)
     // Enhanced LRC can carry word times without a separate line cue.
     val timed = if (valid) phrases else emptyList()
     val cue = startMs ?: timed.firstNotNullOfOrNull { it.startMs }
-    return LyricRow(phrases.joinToString("") { it.text }, cue, timed)
+    return LyricRow(phrases.joinToString("") { it.text }, cue, timed, endMs)
 }
 
 fun List<LyricLine>.lyricSheet(): List<LyricRow> {
@@ -65,7 +71,8 @@ class LyricTimeline(private val rows: List<LyricRow>) {
     // Always read the player clock again after waking. A seek, pause or fade may
     // have moved it independently of the wall clock since the last boundary.
     fun frame(ms: Long, rate: Double): Frame {
-        val (current, next) = at(ms)
+        val (anchor, next) = at(ms)
+        val current = anchor?.takeIf { ms < (rows[it].endMs ?: Long.MAX_VALUE) }
         val phrases = current?.let { rows[it].phrases }.orEmpty()
         val word = phrases.indexOfFirst { it.active(ms) }.takeIf { it >= 0 }
         var until = 200L
@@ -77,6 +84,7 @@ class LyricTimeline(private val rows: List<LyricRow>) {
                 }
             }
             wake(next?.let { rows[it].startMs })
+            wake(current?.let { rows[it].endMs })
             if (word != null) wake(phrases[word].endMs)
             else wake(phrases.firstOrNull { (it.startMs ?: Long.MIN_VALUE) > ms }?.startMs)
         }

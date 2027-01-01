@@ -1,5 +1,6 @@
 package app.otohari.listening
 
+import androidx.compose.ui.geometry.Offset
 import androidx.activity.ComponentActivity
 import app.otohari.core.Visualizer
 import androidx.media3.common.PlaybackException
@@ -29,6 +30,7 @@ import org.robolectric.util.ReflectionHelpers
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
 import app.otohari.core.AppLanguage
+import app.otohari.core.SettingsTopic
 import app.otohari.core.ThemeCopy
 import app.otohari.core.ThemeDraft
 import app.otohari.core.ThemePreset
@@ -136,7 +138,7 @@ class RemoteJourneyTest {
             ui.waitUntil(5_000) {
                 ui.onAllNodesWithTag("queue-cover", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
             }
-        } else if (name in setOf("artists", "albums", "tracks", "filters", "discover", "search-results", "playlists")) {
+        } else if (name in setOf("artists", "albums", "recently-added", "saved-albums", "genre-songs", "tracks", "filters", "discover", "search-results", "playlists")) {
             ui.waitUntil(5_000) {
                 ui.onAllNodes(hasText("♫"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
             }
@@ -404,6 +406,8 @@ class RemoteJourneyTest {
         assertTrue(server.events.isEmpty())
     }
 
+    private var simulatePhoneBars = false
+
     private fun launchLibrary(television: Boolean, rememberQueue: Boolean = false, withDownloads: Boolean = false,
                               account: DroppedNeedle.Session = runBlocking {
                                   server.client(if (television) "otohari-tv" else "otohari").link(if (television) "TV" else "Phone") {}
@@ -419,6 +423,7 @@ class RemoteJourneyTest {
                     val body = Modifier.fillMaxSize()
                     ListeningColumn(player, television, when {
                         television -> body.padding(horizontal = 42.dp, vertical = 26.dp)
+                        simulatePhoneBars -> body.listeningWindowInsets(surface, hasDock = false).listeningInsets(false) { surface.immersive }
                         capturePhone -> body.listeningInsets(false) { surface.immersive }
                         else -> body
                     }) {
@@ -434,7 +439,19 @@ class RemoteJourneyTest {
                         }
                     }
                 }
-                if (capturePhone) ListeningTheme(player, surface, true, television, screen)
+                // Match the host's edge-to-edge backdrop. This fixture supplies the
+                // content gutters. Only inset tests dispatch simulated system bars.
+                if (capturePhone) {
+                    val edges = if (television || surface.immersive || surface.fullscreenFireplace) null else {
+                        val width = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width
+                        with(androidx.compose.ui.platform.LocalDensity.current) {
+                            DockEdges(PhoneSideInset.roundToPx(), PhoneSideInset.roundToPx(), PhoneEndInset.roundToPx(), width)
+                        }
+                    }
+                    CompositionLocalProvider(LocalDockEdges provides edges) {
+                        ListeningTheme(player, surface, true, television, screen)
+                    }
+                }
                 else MaterialTheme(content = screen)
             }
         }
@@ -548,6 +565,83 @@ class RemoteJourneyTest {
     }
 
     @Test @Config(qualifiers = "w320dp-h640dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneAudioSignalPathGainOpensDspDirectlyAndBackReturnsToSettings() {
+        capturePhone = true
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        val topic = mutableStateOf<SettingsTopic?>(SettingsTopic.Gain)
+        ui.setContent {
+            val context = LocalContext.current
+            val library = remember { LibraryPlayer(context, session, rememberQueue = false, background = false) }
+            DisposableEffect(library) { onDispose { library.release() } }
+            ListeningTheme(library, ArtworkSurface(), true) {
+                Column(Modifier.fillMaxSize().padding(16.dp)) {
+                    PlaybackSettings(session, library, false, topic, remember { mutableStateOf(SettingsTab.Audio) },
+                        back = {}, expired = {}, editGrid = {}, history = {}, navigate = {},
+                        layoutEditor = null, downloadOptions = null, signOut = {})
+                }
+            }
+        }
+        ui.onNodeWithText("Audio processing (DSP)").assertIsDisplayed()
+        ui.onNodeWithText("Balance left and right", substring = true).assertIsDisplayed()
+        capture("audio-processing-dsp")
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.runOnIdle { assertNull(topic.value) }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneParametricPreviewRejectsOversizeWithoutSavingPriorDraft() {
+        capturePhone = true
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        lateinit var player: LibraryPlayer
+        ui.setContent {
+            val context = LocalContext.current
+            val library = remember { LibraryPlayer(context, session, rememberQueue = false, background = false).also {
+                player = it
+                it.connectQueue("eq-preview")
+                it.setParametric(null, false)
+            } }
+            DisposableEffect(library) { onDispose { library.release() } }
+            ListeningTheme(library, ArtworkSurface(), true) {
+                Column(Modifier.fillMaxSize().padding(16.dp)) { PeakProfile(library) }
+            }
+        }
+        ui.onNodeWithText("Parametric EQ").performClick()
+        ui.onNodeWithText("Add filter").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Gain").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(3f) }
+        ui.onAllNodesWithText("3.0 dB").onFirst().performScrollTo().assertExists()
+        ui.onNodeWithContentDescription("Filter point 2").performScrollTo().assertIsDisplayed()
+        capture("eq-filter-controls")
+        ui.onNodeWithContentDescription("Filter point 2").performTouchInput {
+            // 1 kHz is 56.6% of the log axis. +3 dB is a quarter of the upper half.
+            val point = Offset(width * .56f, height * .39f)
+            swipe(point, point + Offset(-width * .19f, height * .22f), 400)
+        }
+        ui.onNodeWithText("3.0 dB").assertDoesNotExist()
+        ui.runOnIdle { assertNull(player.preferences.parametric.value.first) }
+        ui.onNodeWithText("Remove filter").performScrollTo().performClick()
+        ui.onNodeWithText("Import or edit Equalizer APO text").performScrollTo().performClick()
+        val field = ui.onNode(hasSetTextAction())
+        field.performTextReplacement("Filter 1: ON PK Fc 500 Hz Gain 5 dB Q 1\nFilter 2: ON PK Fc 4000 Hz Gain -3 dB Q 1")
+        ui.onNodeWithText("Filter response · 48 kHz").performScrollTo().assertIsDisplayed()
+        capture("eq-compact")
+        field.performTextReplacement("音".repeat(5500))
+        ui.onNodeWithText("Over 16 KB", substring = true).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Save profile").assertDoesNotExist()
+        ui.onNodeWithText("Copy profile").assertDoesNotExist()
+        ui.runOnIdle { assertNull(player.preferences.parametric.value.first) }
+        field.performTextReplacement("Preamp: 0 dB\nFilter 1: ON PK Fc 1000 Hz Gain 3 dB Q 1")
+        ui.onNodeWithText("Save profile").performScrollTo().performClick()
+        ui.runOnIdle {
+            val (profile, active) = player.preferences.parametric.value
+            assertEquals(3.0, profile!!.bands.single().gainDB, 0.01)
+            assertFalse(active)
+            player.setParametric(null, false)
+        }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h640dp-port-mdpi")
     fun phoneLibraryJamAllowsPlaylistWithoutPlayback() {
         capturePhone = true
         val session = runBlocking { server.client("otohari").link("Phone") {} }
@@ -558,6 +652,7 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Jams").performScrollTo().performClick()
         ui.waitUntilExactlyOneExists(hasText("Start a Jam"), 5000)
         ui.onNodeWithText("Now Playing queue").assertDoesNotExist()
+        ui.onNodeWithText("Play a song from your library to use Now Playing.").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText("Playlist").assertIsDisplayed()
         ui.onNodeWithText("Saved queue").performClick()
         ui.waitUntilExactlyOneExists(hasText("No saved queues on this device."), 5000)
@@ -867,6 +962,19 @@ class RemoteJourneyTest {
             assertEquals(first, library.occurrence.value)
             assertTrue(server.previews.isEmpty())
         }
+        assertTrue(server.guestCalls.isEmpty())
+        if (television && hosting && !natural && !pick) {
+            server.door = """{"link":{"path":"/share/jam/r?sig=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","guests_wait":true,"code":"003456"}}"""
+            pressLabel("Show guest QR")
+            ui.onNodeWithContentDescription("Scan to join the Jam").assertIsDisplayed()
+            ui.onNodeWithText("003456").assertIsDisplayed()
+            pressLabel("Back")
+            ui.onNodeWithText("003456").assertDoesNotExist()
+            ui.onNodeWithText("Show guest QR").assertIsFocused()
+            assertEquals(listOf("GET"), server.guestCalls)
+        } else if (!television || !hosting) {
+            ui.onNodeWithText("Show guest QR").assertDoesNotExist()
+        }
         if (hosting) {
             val owner = server.hostWrites.first().getString("player")
             assertTrue(server.hostWrites.first().getBoolean("take"))
@@ -1115,6 +1223,10 @@ class RemoteJourneyTest {
         ui.onAllNodes(hasText("Playlists") and hasClickAction()).onFirst().performClick()
         ui.waitUntilExactlyOneExists(hasText("Night stars"), 10_000)
         fun first() = ui.onAllNodes(hasText("Night stars") or hasText("Regular list")).onFirst()
+        ui.onNodeWithText("More playlist options").performClick()
+        ui.onNodeWithText("Compact rows").assertIsOff().performClick()
+        ui.onNodeWithText("More playlist options").performClick()
+        ui.onNodeWithText("Compact rows").assertIsOn().performClick()
         first().assertTextContains("Night stars")
         ui.onNodeWithText("Title ↑").performClick()
         first().assertTextContains("Regular list")
@@ -1193,6 +1305,28 @@ class RemoteJourneyTest {
         ui.waitUntilExactlyOneExists(hasText("Regular list"), 5000)
         ui.onNodeWithText("Regular list").performClick()
         ui.waitUntilExactlyOneExists(hasText("More"), 5000)
+    }
+
+    @Test @Config(qualifiers = "w410dp-h900dp-port-mdpi")
+    fun phonePlaylistResumeKeepsRowsUnlessAccessChanges() {
+        fun profile(mode: String) = mapOf(
+            "/dn/api/v3/me" to """{"id":"listener","role":"user","library_mode":"$mode","adds_need_approval":true}"""
+        )
+        fun resume() {
+            ui.runOnIdle { foreground = false }
+            ui.runOnIdle { foreground = true }
+            ui.waitForIdle()
+        }
+        server.artistCapture = profile("whole")
+        openRegularPlaylist()
+        val reads = server.playlistReads.toList()
+        assertTrue(reads.isNotEmpty())
+        resume()
+        assertEquals(reads, server.playlistReads.toList())
+        ui.onNodeWithText("More").assertExists()
+        server.artistCapture = profile("own")
+        resume()
+        ui.waitUntil(5000) { server.playlistReads.size > reads.size }
     }
 
     @Test @Config(qualifiers = "w410dp-h900dp-port-mdpi")
@@ -1369,10 +1503,21 @@ class RemoteJourneyTest {
                     host.receiveResult(request.intent, android.app.Activity.RESULT_CANCELED, null)
                 } else {
                     val provider = org.robolectric.Shadows.shadowOf(ui.activity.contentResolver)
-                    provider.setCursor(uri, org.robolectric.fakes.RoboCursor().apply {
-                        setColumnNames(listOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE))
-                        setResults(arrayOf(arrayOf<Any>("Songs.m3u8", text.length.toLong())))
-                    })
+                    val metadata = object : android.content.ContentProvider() {
+                        override fun onCreate() = true
+                        override fun getType(uri: android.net.Uri) = "audio/x-mpegurl"
+                        override fun query(uri: android.net.Uri, projection: Array<out String>?, selection: String?,
+                                           selectionArgs: Array<out String>?, sortOrder: String?) =
+                            android.database.MatrixCursor(arrayOf(android.provider.OpenableColumns.DISPLAY_NAME,
+                                android.provider.OpenableColumns.SIZE)).apply {
+                                addRow(arrayOf<Any>("Songs.m3u8", text.length.toLong()))
+                            }
+                        override fun insert(uri: android.net.Uri, values: android.content.ContentValues?) = error("Read only")
+                        override fun delete(uri: android.net.Uri, selection: String?, selectionArgs: Array<out String>?) = error("Read only")
+                        override fun update(uri: android.net.Uri, values: android.content.ContentValues?,
+                                            selection: String?, selectionArgs: Array<out String>?) = error("Read only")
+                    }
+                    org.robolectric.shadows.ShadowContentResolver.registerProviderInternal("test.playlists", metadata)
                     provider.registerInputStreamSupplier(uri) { text.byteInputStream() }
                     host.receiveResult(request.intent, android.app.Activity.RESULT_OK, android.content.Intent().setData(uri))
                 }
@@ -1528,6 +1673,115 @@ class RemoteJourneyTest {
         assertFalse(body.has("idempotency_key"))
     }
 
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneSavedAlbumSectionUsesAlbumLayoutFromHomeAndLibrary() {
+        capturePhone = true
+        val account = runBlocking { server.client("otohari").link("Phone") {} }
+        homeFixture(account)
+        val owner = runBlocking { account.homeKey() }
+        val slot = app.otohari.core.SectionSlot(display = app.otohari.core.ShelfDisplay(false, preview = false))
+        val section = app.otohari.core.FilteredSection(name = "Weekend records", kind = app.otohari.core.SectionKind.Albums,
+            order = app.otohari.core.SectionOrder.Year, home = slot, library = slot)
+        ui.activity.getSharedPreferences("home", 0).edit()
+            .putString("$owner.filters", app.otohari.core.FilteredSection.encode(listOf(section))).apply()
+        val records = albumTitles.mapIndexed { index, title ->
+            """{"id":"record0${index + 1}","title":"$title","artist_name":"The Slow Hours"}"""
+        }
+        server.artistCapture = mapOf("/dn/api/v3/library/albums?sort=year&order=asc" to """{"items":$records}""")
+        launchLibrary(false, account = account)
+        fun openSection() {
+            ui.waitUntilExactlyOneExists(hasText("Weekend records"), 5000)
+            ui.onNodeWithText("Weekend records").performScrollTo().performClick()
+            ui.waitUntilExactlyOneExists(hasText("Back"), 5000)
+            ui.waitUntilExactlyOneExists(hasText("Last Train"), 5000)
+            ui.onNodeWithText("Weekend records").assertIsDisplayed()
+            ui.onNodeWithText("Pin").assertDoesNotExist()
+            ui.onNodeWithText("Sort").assertDoesNotExist()
+        }
+        openSection()
+        capture("saved-albums")
+        fun album(title: String) = ui.onNodeWithText(title).fetchSemanticsNode().boundsInRoot
+        assertTrue(album("Signals").left < album("Return Trip").left)
+        val originalHeight = album("Starboard").top - album("Signals").top
+        ui.onNodeWithText("More options").performClick()
+        ui.onNodeWithText("Compact rows").assertIsOff().performClick()
+        assertTrue(album("Starboard").top - album("Signals").top < originalHeight)
+        ui.onNodeWithText("More options").performClick()
+        ui.onNodeWithText("List view").performClick()
+        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithContentDescription("Settings").assertIsDisplayed()
+        ui.onNode(hasText("Library") and isSelectable()).performClick()
+        openSection()
+        assertTrue(album("Signals").top < album("Return Trip").top)
+        ui.onNodeWithText("More options").performClick()
+        ui.onNodeWithText("Compact rows").assertIsOn().performClick()
+        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithText("Artists").assertIsDisplayed()
+        assertTrue(server.events.isEmpty())
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneGenreSongsKeepNavigationAndPlaybackSeparate() {
+        capturePhone = true
+        val account = runBlocking { server.client("otohari").link("Phone") {} }
+        homeFixture(account)
+        server.ruleGroups = true
+        server.artistCapture = mapOf("/dn/api/v3/library/tracks" to """{"items":[
+            {"id":"1","title":"Northbound","artist_name":"The Slow Hours","album_id":"record01","album_title":"Signals","duration_seconds":128}]}""")
+        launchLibrary(false, account = account)
+        ui.onNode(hasText("Library") and isSelectable()).performClick()
+        ui.onNodeWithText("Genres").performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText("Soul"), 5000)
+        ui.onNodeWithText("Soul").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Northbound"), 5000)
+        capture("genre-songs")
+        ui.onNodeWithText("More for Northbound").assertIsDisplayed()
+        ui.onNodeWithText("Explore genre").assertDoesNotExist()
+        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithText("Café").assertIsDisplayed()
+        ui.onNodeWithText("Soul").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Northbound"), 5000)
+        ui.onNodeWithText("More actions").performClick()
+        ui.onNodeWithText("Genre radio").assertIsDisplayed()
+        ui.onNodeWithText("Explore genre").assertIsDisplayed()
+        ui.onNodeWithText("1 track loaded").assertIsDisplayed()
+        ui.onNodeWithText("Select tracks").assertIsDisplayed()
+        ui.onNodeWithText("Play next").assertIsDisplayed()
+        ui.onNodeWithText("Add to Up Next").assertIsDisplayed()
+        ui.onNodeWithText("Add to queue").assertIsDisplayed()
+        ui.onNodeWithText("Add to playlist").assertIsDisplayed()
+        ui.onNodeWithText("Close").performClick()
+        ui.onNodeWithText("More").assertDoesNotExist()
+        ui.onNodeWithText("More actions").assertIsDisplayed()
+        ui.onNodeWithText("Play").assertIsDisplayed()
+        ui.onNodeWithText("Shuffle").assertIsDisplayed()
+        assertTrue(server.events.isEmpty())
+    }
+
+    @Test @Config(qualifiers = "w375dp-h667dp-port-mdpi")
+    fun phoneEmptyGenreKeepsDiscoveryWithoutPlaybackActions() {
+        server.ruleGroups = true
+        server.artistCapture = mapOf("/dn/api/v3/library/tracks" to """{"items":[]}""")
+        launchLibrary(false)
+        ui.onNode(hasText("Library") and isSelectable()).performClick()
+        ui.onNodeWithText("Genres").performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText("Soul"), 5000)
+        ui.onNodeWithText("Soul").performClick()
+        ui.waitUntilExactlyOneExists(hasText(AppLanguage.en[app.otohari.core.InterfaceLabel.HomeNoMusic]), 5000)
+        ui.onNodeWithText("More actions").performClick()
+        ui.onNodeWithText("Genre radio").assertIsDisplayed()
+        ui.onNodeWithText("Explore genre").assertIsDisplayed()
+        ui.onNodeWithText("Play next").assertDoesNotExist()
+        ui.onNodeWithText("Select tracks").assertDoesNotExist()
+        ui.onNodeWithText("Add to playlist").assertDoesNotExist()
+        ui.onNodeWithText("Close").performClick()
+        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithText("Soul").assertIsDisplayed()
+        assertTrue(server.events.isEmpty())
+    }
+
     @Test @Config(qualifiers = "w410dp-h820dp-port-mdpi")
     fun phoneGenresFilterAndResetWithoutReloading() {
         server.ruleGroups = true
@@ -1563,7 +1817,7 @@ class RemoteJourneyTest {
         tap("Library")
         tap("Playlists")
         ui.waitUntilExactlyOneExists(hasText("New playlist"), 10_000)
-        tap("Playlists") // Open the category menu from the title.
+        ui.onNodeWithContentDescription("Back").performClick()
         tap("Tracks")
         tap("Filter and sort")
         ui.waitUntilExactlyOneExists(hasText("Retry DN filters"), 10_000)
@@ -2385,6 +2639,21 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Save filters as section").assertDoesNotExist()
         ui.onNodeWithText("Select music").assertDoesNotExist()
         capture("album-grid")
+        // This selected control is transparent. Sample its glyph against the actual page
+        // before the popup is composited so a filled-button tint can't hide the ellipsis.
+        val menu = ui.onNodeWithText("More options").assertIsSelected().fetchSemanticsNode().boundsInRoot
+        ui.runOnIdle {
+            val view = ui.activity.findViewById<android.view.View>(android.R.id.content)
+            val image = android.graphics.Bitmap.createBitmap(20, 20, android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(image)
+            canvas.translate(10f - menu.center.x, 10f - menu.center.y)
+            view.draw(canvas)
+            val background = image.getPixel(0, 0)
+            val visible = (0 until 20).any { y -> (0 until 20).any { x ->
+                androidx.core.graphics.ColorUtils.calculateContrast(image.getPixel(x, y), background) >= 3.0
+            } }
+            assertTrue("Active overflow is invisible", visible)
+        }
         ui.onNode(hasContentDescription("Grid columns,", substring = true)).performClick()
         ui.onNodeWithText("4").performClick()
         ui.onNodeWithText("More options").performClick()
@@ -2726,6 +2995,47 @@ class RemoteJourneyTest {
         ui.waitUntilExactlyOneExists(hasText("Signal 1"), 5000)
     }
 
+    @Test @Config(qualifiers = "w375dp-h667dp-port-mdpi")
+    fun phoneLibraryMenuSwitchesWorkWithEmptyDownloadsAndRememberDensityByPage() {
+        val account = runBlocking { server.client("otohari").link("Phone") {} }
+        homeFixture(account)
+        server.artistCapture = mapOf("/dn/api/v3/library/albums" to
+            """{"items":[{"id":"record1","title":"Signal 1","artist_name":"The Slow Hours"}]}""")
+        launchLibrary(false, rememberQueue = true, withDownloads = true, account = account)
+        ui.onNode(hasText("Library") and isSelectable()).performClick()
+        ui.onNodeWithText("Library filters").performClick()
+        ui.onNodeWithText("Show offline music").assertIsEnabled().assertIsOff().performClick()
+        ui.onNodeWithText("Show all music").assertIsDisplayed()
+        ui.onNodeWithText("Library filters").performClick()
+        ui.onNodeWithText("Show offline music").assertIsOn().performClick()
+        ui.onNodeWithText("Show all music").assertDoesNotExist()
+
+        fun options() = ui.onNodeWithText("More options").performClick()
+        ui.onNodeWithText("Albums").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Signal 1"), 5000)
+        options()
+        ui.onNodeWithText("Compact rows").assertIsEnabled().assertIsOff().performClick()
+        options()
+        ui.onNodeWithText("List view").performClick()
+        options()
+        ui.onNodeWithText("Compact rows").assertIsOn().performClick()
+        options()
+        ui.onNodeWithText("Compact rows").assertIsOff().performClick()
+        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithText("Recently added").performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText("Signal 1"), 5000)
+        options()
+        ui.onNodeWithText("Grid view").assertIsDisplayed()
+        ui.onNodeWithText("Compact rows").assertIsOn().performClick()
+        ui.onNodeWithText("Back").performClick()
+        ui.onNodeWithText("Tracks").performScrollTo().performClick()
+        options()
+        ui.onNodeWithText("Compact rows").assertIsOff().performClick()
+        options()
+        ui.onNodeWithText("Compact rows").assertIsOn().performClick()
+        assertTrue(server.events.isEmpty())
+    }
+
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
     fun phoneLibraryTabStartsAtRootAfterLeavingScrolledGrid() {
         capturePhone = true
@@ -2877,6 +3187,57 @@ class RemoteJourneyTest {
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneSectionSwipesKeepOneStationaryPlayerAndDock() {
+        capturePhone = true
+        val account = runBlocking { server.client("otohari").link("Phone") {} }
+        homeFixture(account)
+        val track = app.otohari.core.Track("1", "Morning", "Band", "Record", "record01", 120.0)
+        lateinit var player: LibraryPlayer
+        launchLibrary(false, account = account, rememberQueue = true) {
+            player = it
+            it.preferences.setInterface(it.preferences.interfaceAppearance.value.copy(tabs = listOf("home", "library", "requests")))
+            it.load(app.otohari.core.QueueName(java.util.UUID.randomUUID(), "On the road", 1),
+                app.otohari.core.QueueSnapshot(listOf(track), 0, 2000, 0, null))
+        }
+        ui.waitUntilExactlyOneExists(hasText("Signals"), 5000)
+        fun tab(label: String) = ui.onNode(hasText(label) and isSelectable())
+        fun controls() = listOf(ui.onNodeWithText("Morning"), tab("Home"), tab("Library"), tab("Requests")).map {
+            val node = it.assertIsDisplayed().fetchSemanticsNode()
+            node.id to node.boundsInRoot
+        }
+        for (floating in listOf(false, true)) {
+            ui.runOnIdle {
+                player.preferences.setInterface(player.preferences.interfaceAppearance.value.copy(floating = floating))
+            }
+            ui.waitForIdle()
+            tab("Home").assertIsSelected()
+            val original = controls()
+            val settings = ui.onNodeWithContentDescription("Settings")
+            val start = settings.fetchSemanticsNode().boundsInRoot.left
+            ui.onRoot().performTouchInput {
+                down(center)
+                moveBy(androidx.compose.ui.geometry.Offset(-148f, 0f))
+            }
+            capture("section-drag-" + if (floating) "floating" else "docked")
+            assertTrue(settings.fetchSemanticsNode().boundsInRoot.left < start - 100f)
+            assertEquals(original, controls())
+            tab("Home").assertIsSelected()
+            ui.onRoot().performTouchInput {
+                moveBy(androidx.compose.ui.geometry.Offset(148f, 0f))
+                up()
+            }
+            tab("Home").assertIsSelected()
+            assertEquals(original, controls())
+            for ((leftward, target) in listOf(true to "Library", true to "Requests", false to "Library", false to "Home")) {
+                horizontalDrag(leftward)
+                tab(target).assertIsSelected()
+                assertEquals(original, controls())
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
     fun phoneHomeHeaderPlacesLogoNextToTitleAndHidesHeaderOnInnerSections() {
         val account = runBlocking { server.client("otohari").link("Phone") {} }
         homeFixture(account)
@@ -2916,8 +3277,10 @@ class RemoteJourneyTest {
         val first = app.otohari.core.Track("1", "Morning", "The Slow Hours", "Signals", "record01", 12.0)
         server.favorites = """{"items":[{"id":"2","title":"Northbound","artist_name":"The Slow Hours",
             "album_id":"record02","album_title":"Return Trip","duration_seconds":120}]}"""
-        server.artistCapture = mapOf("/dn/api/v3/library/albums" to
-            """{"items":[{"id":"record03","title":"Last Train","artist_name":"The Slow Hours"}]}""")
+        val catalog = albumTitles.mapIndexed { i, title ->
+            """{"id":"record0${i + 1}","title":"$title","artist_name":"The Slow Hours","year":2024}"""
+        }
+        server.artistCapture = mapOf("/dn/api/v3/library/albums" to """{"items":$catalog}""")
         lateinit var library: LibraryPlayer
         launchLibrary(false) {
             library = it
@@ -2941,8 +3304,25 @@ class RemoteJourneyTest {
         tab("Library").performClick()
         ui.onNodeWithText("Recently added").performScrollTo().performClick()
         ui.waitUntilAtLeastOneExists(hasText("Last Train"), 5000)
+        capture("recently-added")
+        ui.onNodeWithText("Recently added").assertIsDisplayed()
+        ui.onNodeWithText("Added").assertDoesNotExist()
+        ui.onNodeWithText("Back to Library").assertDoesNotExist()
         ui.onNodeWithText("Select music").assertDoesNotExist()
-        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.onNodeWithText("Sort").assertDoesNotExist()
+        ui.onNodeWithText("Morning").assertIsDisplayed()
+        tab("Library").assertIsSelected()
+        fun albumBounds(title: String) = ui.onNodeWithText(title).fetchSemanticsNode().boundsInRoot
+        val firstAlbum = albumBounds("Signals")
+        val secondAlbum = albumBounds("Return Trip")
+        assertTrue(firstAlbum.left < secondAlbum.left && firstAlbum.top == secondAlbum.top)
+        ui.onNodeWithText("More options").performClick()
+        ui.onNodeWithText("List view").performClick()
+        assertTrue(albumBounds("Signals").top < albumBounds("Return Trip").top)
+        capture("recently-added-list")
+        ui.onNodeWithText("More options").performClick()
+        ui.onNodeWithText("Grid view").performClick()
+        ui.onNodeWithText("Back").performClick()
         ui.onNodeWithText("Favorites").performScrollTo().performClick()
         ui.waitUntilAtLeastOneExists(hasText("Northbound"), 5000)
         ui.onNodeWithText("Select music").assertDoesNotExist()
@@ -3227,7 +3607,7 @@ class RemoteJourneyTest {
         }
         chooseSection("Playlists & mixes")
         reveal(hasContentDescription("Add Playlists"))
-        ui.onNodeWithText("On this screen").assertIsDisplayed()
+        ui.onNodeWithText("Add sections").assertIsDisplayed()
         ui.onNodeWithContentDescription("Add Library artists").assertDoesNotExist()
         reveal(hasSetTextAction())
         ui.onNode(hasSetTextAction()).performTextInput("No such section")
@@ -3254,9 +3634,13 @@ class RemoteJourneyTest {
         ui.onNodeWithContentDescription("Add Library artists").performClick()
         chooseSection("Discover")
         reveal(hasContentDescription("Add Requests"))
-        ui.onNodeWithText("On this screen").assertIsDisplayed()
-        ui.onNodeWithText("Back to top").assertIsDisplayed()
+        ui.onNodeWithText("Add sections").assertIsDisplayed()
+        ui.onNodeWithText("On this screen").assertIsNotDisplayed()
+        ui.onNodeWithContentDescription("Back to top").assertIsDisplayed()
         capture("settings-home-scrolled")
+        ui.onNodeWithContentDescription("Back to top").performClick()
+        ui.onNodeWithText("On this screen").assertIsDisplayed()
+        ui.onNodeWithText("Layout on this device").assertIsDisplayed()
         finish("Save layout")
         fun restored() = app.otohari.home.HomeModel(prefs).also { runBlocking { it.connect(account, rememberedPhone = true) } }
         assertEquals(app.otohari.core.HomeShelf.LibraryArtists, restored().layout.shelves.last())
@@ -3640,7 +4024,7 @@ class RemoteJourneyTest {
                 Triple("Appearance", "Button style and transitions", "settings-button-style-and-transitions"),
                 Triple("Audio", "Track fades", "settings-track-fades"),
                 Triple("Audio", "Streaming quality", "settings-streaming-quality"),
-                Triple("Audio", "Output EQ", "settings-equalizer"),
+                Triple("Audio", "Equalizer", "settings-equalizer"),
                 Triple("Audio", "Volume and audio output", "settings-audio-output"),
                 Triple("Storage", "Device storage", "settings-device-storage"),
                 Triple("Storage", "Download preferences", "settings-download-preferences"),
@@ -3694,10 +4078,20 @@ class RemoteJourneyTest {
                     ui.onNodeWithText("Rock").performClick()
                     ui.onNodeWithText("Rock").performClick()
                     ui.onNodeWithText("Off").performClick()
-                    val toggle = ui.onNodeWithText("Enable output EQ")
+                    ui.onNodeWithText("Output EQ").performScrollTo().assertExists()
+                    ui.onNodeWithText("New profile").performScrollTo().performClick()
+                    ui.onNodeWithText("Find headphones").performScrollTo().assertExists()
+                    ui.onNodeWithText("Cancel").performClick()
+                    ui.onNodeWithText("Shared default").performScrollTo().performClick()
+                    val toggle = ui.onNode(hasText("10-band EQ") and isToggleable()).performScrollTo()
                     toggle.assertIsOff().performClick().assertIsOn()
                     ui.onNodeWithText("Output preset").assertExists()
-                    toggle.performClick().assertIsOff()
+                    ui.onNodeWithContentDescription("Increase 1 kHz").performScrollTo().performClick()
+                    ui.onNodeWithText("+1 dB").assertExists()
+                    capture("settings-equalizer-curve")
+                    ui.onNodeWithContentDescription("Decrease 1 kHz").performClick()
+                    toggle.performScrollTo().performClick().assertIsOff()
+                    ui.onNodeWithText("Save").performClick()
                 }
                 if (name == "themes") {
                     ui.onNodeWithText("Dark").performScrollTo().performClick()
@@ -3767,6 +4161,8 @@ class RemoteJourneyTest {
         back()
         tab("Albums").performClick().assertIsSelected()
         tab("Library").assertIsNotSelected()
+        ui.onNodeWithContentDescription("Settings").assertDoesNotExist()
+        tab("Home").performClick()
         enter()
         for (name in listOf("Home", "Library", "Search", "Albums", "Discover")) switch(name).performClick()
         back()
@@ -3779,7 +4175,7 @@ class RemoteJourneyTest {
         back()
         back()
         back()
-        tab("Library").assertIsSelected()
+        tab("Home").assertIsSelected()
         tab("Requests").assertIsDisplayed()
         ui.runOnIdle { assertFalse(player.preferences.interfaceAppearance.value.floating) }
     }
@@ -3986,7 +4382,12 @@ class RemoteJourneyTest {
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
-    fun phoneSwapsTitleAndArtistThenUndoesBoth() {
+    fun phoneSwapsTitleAndArtistThenUndoesBoth() = verifyItemSwap(false)
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phoneSwapsTitleAndArtistAfterPinchZoom() = verifyItemSwap(true)
+
+    private fun verifyItemSwap(zoom: Boolean) {
         launchLibrary(false)
         ui.onNodeWithContentDescription("Settings").performClick()
         ui.onNodeWithText("Appearance").performClick()
@@ -3994,6 +4395,19 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Phone portrait").assertIsDisplayed()
         val title = ui.onNodeWithContentDescription("Track title")
         val artist = ui.onNodeWithContentDescription("Artist")
+        if (zoom) {
+            val height = title.fetchSemanticsNode().boundsInRoot.height
+            title.performTouchInput {
+                val dx = androidx.compose.ui.geometry.Offset(30f, 0f)
+                down(0, center - dx)
+                down(1, center + dx)
+                moveTo(0, center - dx * 1.35f)
+                moveTo(1, center + dx * 1.35f)
+                up(1)
+                up(0)
+            }
+            assertTrue(title.fetchSemanticsNode().boundsInRoot.height > height * 1.2f)
+        }
         val first = title.fetchSemanticsNode().boundsInRoot.center
         val second = artist.fetchSemanticsNode().boundsInRoot.center
         assertTrue(second.y > first.y)
@@ -4006,9 +4420,17 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Undo").assertExists()
         assertEquals(second, title.fetchSemanticsNode().boundsInRoot.center)
         assertEquals(first, artist.fetchSemanticsNode().boundsInRoot.center)
+        title.assertIsSelected()
         ui.onNodeWithText("Undo").performClick()
         assertEquals(first, title.fetchSemanticsNode().boundsInRoot.center)
         assertEquals(second, artist.fetchSemanticsNode().boundsInRoot.center)
+        title.assertIsSelected()
+        artist.performClick()
+        artist.assertIsSelected()
+        ui.onNodeWithText("Redo").performClick()
+        title.assertIsSelected()
+        ui.onNodeWithContentDescription("Remove Track title").assertIsEnabled()
+        assertEquals(second, title.fetchSemanticsNode().boundsInRoot.center)
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
@@ -4476,10 +4898,10 @@ class RemoteJourneyTest {
         val field = ui.onNode(hasSetTextAction())
         field.performTextReplacement("Replay Gain")
         ui.onNodeWithText("ReplayGain").assertExists()
-        ui.onNodeWithText("Output EQ").assertDoesNotExist()
+        ui.onNodeWithText("Equalizer").assertDoesNotExist()
         ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
         field.assertIsFocused()
-        ui.onNodeWithText("Output EQ").assertExists()
+        ui.onNodeWithText("Equalizer").assertExists()
         ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
         ui.onNodeWithText("Settings").assertExists()
         assertTrue(server.events.isEmpty())
@@ -4552,6 +4974,7 @@ class RemoteJourneyTest {
 
     private fun offlinePhone(offline: Boolean = true, index: app.otohari.core.DownloadIndex? = null,
                              television: Boolean = false, guest: Boolean = false, played: Boolean = false,
+                             secondMixSong: Boolean = false,
                              prepare: (app.otohari.home.HomeModel, app.otohari.core.Track) -> Unit): LibraryPlayer {
         val session = runBlocking { server.client("otohari").link("Phone") {} }
         val original = runBlocking { session.discover() }.single().tracks.first()
@@ -4567,6 +4990,14 @@ class RemoteJourneyTest {
         File(directory, "audio").writeBytes(audio)
         File(directory, "track.json").writeText(JSONObject().put("bytes", audio.size)
             .put("song", Pins.encode(listOf(song.pin()))).toString())
+        if (secondMixSong) {
+            val second = song.copy(id = "2", title = "Evening song")
+            val folder = File(requireNotNull(directory.parentFile), "song-" + second.id)
+            check(folder.mkdirs())
+            File(folder, "audio").writeBytes(audio)
+            File(folder, "track.json").writeText(JSONObject().put("bytes", audio.size)
+                .put("song", Pins.encode(listOf(second.pin()))).toString())
+        }
         if (played) {
             val disk = app.otohari.core.OfflineLibrary(requireNotNull(directory.parentFile))
             check(disk.savePlayed(disk.scan().associateBy { it.track.id }, mapOf(song.id to 1000.0)) == 1)
@@ -4712,7 +5143,7 @@ class RemoteJourneyTest {
         server.discoverDocument = """{"sections":[{"key":"daily_mixes","content":{"shape":"mixes","mixes":[
             {"id":"daily-1","name":"Morning","tracks":[{"local_track_id":"1","title":"Morning song",
             "artist_name":"Band","artist_mbid":"$band","file_format":"wav","duration_seconds":12}]}]}}]}"""
-        val library = offlinePhone(offline) { owner, _ ->
+        val library = offlinePhone(offline, secondMixSong = offline) { owner, _ ->
             fun save(title: String, id: String) = owner.saveMix(app.otohari.core.LibraryMix(title,
                 app.otohari.core.MixMode.Artists, listOf(app.otohari.core.MixSeed(id, "Band", "Band", id))))
             save("Late night", "22222222-2222-4222-8222-222222222222")
@@ -4732,13 +5163,27 @@ class RemoteJourneyTest {
         tap("Late night")
         ui.onNodeWithText("No matches in downloaded music.").assertIsDisplayed()
         ui.onNodeWithText("View songs").assertDoesNotExist()
-        tap("Back to mixes")
+        ui.onNodeWithText("Back to mixes").assertDoesNotExist()
+        ui.onNodeWithText("Delete mix").assertDoesNotExist()
+        ui.onNodeWithContentDescription("More actions").performClick()
+        ui.onNodeWithText("Edit mix").assertIsDisplayed()
+        tap("Delete mix")
+        ui.onNodeWithText("Remove Late night and its Home pin from this device?").assertIsDisplayed()
+        tap("Cancel")
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithText("Late night").assertIsDisplayed()
         tap("On the train")
         ui.onNodeWithText("Play mix").assertDoesNotExist()
-        if (offline) capture("offline-mix")
-        tap("Play downloaded (1)")
+        val shown = (if (offline) listOf("Morning song", "Evening song") else listOf("Morning song"))
+            .sortedBy { ui.onNodeWithText(it).assertIsDisplayed().getUnclippedBoundsInRoot().top.value }
+        if (offline) {
+            ui.onNodeWithText("Play downloaded (2)").assertIsDisplayed()
+            capture("offline-mix")
+            tap(shown.last())
+        } else tap("Play downloaded (1)")
         awaitPlayback(library) { library.player.isPlaying }
-        assertEquals(listOf("Morning song"), library.queue.map { it.title })
+        assertEquals(shown, library.queue.map { it.title })
+        assertEquals(shown.lastIndex, library.player.currentMediaItemIndex)
         if (offline) assertTrue(server.events.isEmpty())
         assertEquals(0, server.plans.get())
     }
@@ -4925,6 +5370,18 @@ class RemoteJourneyTest {
         ui.onNodeWithText(if (japanese) "端末上のサイズ" else "Size on device").performScrollTo().assertIsDisplayed()
         ui.onNodeWithText(if (japanese) "手動ダウンロード" else "Manual download").assertIsDisplayed()
         capture(if (japanese) "phone-track-facts-ja" else "phone-track-facts")
+        val credits = if (japanese) "クレジットと解説" else "Credits & liner notes"
+        val offline = if (japanese) "サーバーに接続すると、詳しいクレジットやデジタルブックレットを確認できます。"
+            else "Connect to your server to see more credits and digital booklets."
+        if (japanese) ui.onNodeWithText("Credits & liner notes").assertDoesNotExist()
+        ui.onNodeWithText(credits).performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText(offline), 5_000)
+        ui.onAllNodesWithText(credits).onLast().assertIsDisplayed()
+        ui.onNodeWithText(offline).performScrollTo().assertIsDisplayed()
+        capture(if (japanese) "phone-track-credits-ja" else "phone-track-credits")
+        val creditsSheet = hasAnyAncestor(isDialog() and hasAnyDescendant(hasText(offline)))
+        ui.onNode(hasContentDescription(if (japanese) "閉じる" else "Close") and creditsSheet).performClick()
+        ui.onNodeWithText(offline).assertDoesNotExist()
         ui.onNodeWithText(if (japanese) "楽曲情報" else "Music metadata").performScrollTo().assertIsDisplayed()
         ui.onAllNodesWithText(if (japanese) "閉じる" else "Close").onLast().performTouchInput { click() }
         ui.onNodeWithText(if (japanese) "楽曲情報" else "Music metadata").assertDoesNotExist()
@@ -5190,11 +5647,15 @@ class RemoteJourneyTest {
         ui.onNode(hasText("Library") and isSelectable()).performClick()
         ui.onNodeWithText("Offline music").performScrollTo().performClick()
         ui.onNodeWithText("Morning song").assertExists()
+        ui.onNodeWithText("Filter saved songs").assertIsDisplayed()
+        ui.onNode(hasSetTextAction()).performTextReplacement("Morning")
+        ui.waitUntilExactlyOneExists(hasContentDescription("More actions for Morning song"), 5_000)
+        capture("offline-filter")
         ui.onNodeWithContentDescription("Download tools").performClick()
-        ui.onNodeWithText("Search downloads").assertIsDisplayed()
+        ui.onNodeWithText("Search all downloads").assertIsDisplayed()
         ui.onNodeWithText("Download settings").assertIsDisplayed()
         ui.onNodeWithText("Refresh song details").assertDoesNotExist()
-        ui.onNodeWithText("Morning song").assertIsDisplayed()
+        ui.onNodeWithText("Space used on this device", substring = true).assertIsDisplayed()
         capture("download-tools")
         ui.onNodeWithText("Song details and play history").performClick()
         ui.onNodeWithText("Refresh favorites and ratings").assertExists()
@@ -5203,6 +5664,15 @@ class RemoteJourneyTest {
         capture("download-tools-expanded")
         ui.onNodeWithText("Song details and play history").performScrollTo().performClick()
         ui.onNodeWithText("Save recent plays").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Close").performClick()
+        ui.onNodeWithText("Morning song").assertIsDisplayed()
+        ui.onNodeWithText("Search all downloads").assertDoesNotExist()
+        ui.onNode(hasSetTextAction()).assertTextContains("Morning")
+        ui.onNodeWithContentDescription("Download tools").performClick()
+        ui.onNodeWithText("Search all downloads").performClick()
+        ui.onNode(hasSetTextAction()).assertTextContains("Morning")
+        ui.waitUntilExactlyOneExists(hasContentDescription("More actions for Morning song"), 5_000)
+        capture("offline-search-all")
         assertFalse(library.player.playWhenReady)
     }
 
@@ -5239,12 +5709,15 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Offline music").performScrollTo().performClick()
         ui.onNodeWithText("Saved downloads").assertIsSelected()
         ui.onNodeWithText("1 song saved by you").assertIsDisplayed()
+        ui.onNodeWithText("Filter saved songs").assertIsDisplayed()
         ui.onNodeWithText("Morning song").assertExists()
         ui.onNodeWithText("Automatic downloads").performClick()
         ui.onNodeWithText("0 songs saved from your collections").assertIsDisplayed()
+        ui.onNodeWithText("Filter automatic downloads").assertIsDisplayed()
         ui.onNodeWithText("Morning song").assertDoesNotExist()
         ui.onNodeWithText("Playback cache").performClick()
         ui.onNodeWithText("0 songs kept temporarily after playback").assertIsDisplayed()
+        ui.onNodeWithText("Filter playback cache").assertIsDisplayed()
         ui.onNodeWithText("Morning song").assertDoesNotExist()
         ui.onNodeWithText("Saved downloads").performClick()
         ui.onNode(hasSetTextAction()).performTextReplacement("absent")
@@ -5252,10 +5725,11 @@ class RemoteJourneyTest {
         ui.onNodeWithContentDescription("Clear filter").performClick()
         ui.onNodeWithText("Morning song").assertExists()
         ui.onNodeWithContentDescription("Download tools").performClick()
-        ui.onNodeWithText("Search downloads").assertExists()
+        ui.onNodeWithText("Search all downloads").assertIsDisplayed()
         ui.onNodeWithText("Song details and play history").assertDoesNotExist()
         ui.onNodeWithText("Refresh song details").assertDoesNotExist()
         ui.onNodeWithText("Save recent plays").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Close").performClick()
         assertFalse(library.player.playWhenReady)
         tab("Home").performClick()
         tab("Home").assertIsSelected()
@@ -5275,6 +5749,8 @@ class RemoteJourneyTest {
         awaitPlayback(library) { library.player.currentMediaItemIndex == 1 && library.player.isPlaying }
         occurrences[0].assertIsNotSelected()
         occurrences[1].assertIsSelected()
+        ui.onAllNodesWithContentDescription("More actions for Morning song").assertCountEquals(2)
+        ui.onNodeWithText("More").assertDoesNotExist()
         if (capturePhone) capture("downloaded-repeat")
         ui.onNodeWithText("Play").performClick()
         awaitPlayback(library) { library.player.currentMediaItemIndex == 0 }
@@ -7277,13 +7753,16 @@ class RemoteJourneyTest {
         fun search() {
             tap(artistShortcut)
             ui.onNode(hasSetTextAction()).performTextInput("Harbour")
-            tap("Search")
+            ui.onNodeWithContentDescription("Search").assertIsEnabled().performClick()
+            ui.waitUntilExactlyOneExists(hasText("The Harbour"), 5_000)
             ui.onNodeWithText("The Harbour").assertIsDisplayed()
         }
         fun confirm() {
             tap("Love for Discover")
             ui.onNode(hasText("Love for Discover") and hasAnyAncestor(isDialog()) and hasClickAction()).performClick()
         }
+        ui.onNodeWithText("Choose an artist you love to help DroppedNeedle find albums for you.").assertIsDisplayed()
+        ui.onNodeWithText("My answers").assertIsDisplayed()
         capture("weekly-empty")
         search()
         capture("weekly-add-artist")
@@ -8977,6 +9456,44 @@ class RemoteJourneyTest {
         assertEquals("2", library.current?.id)
         assertFalse(library.player.playWhenReady)
         assertFalse("start:2" in server.events)
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun byEarPhoneBuildsJourneyWithoutStartingPlayback() {
+        server.soundTools = true
+        val player = openByEar(false)
+        server.filteredSongs = """{"items":[{"id":"fresh-seed","title":"River road","artist_name":"Band","album_id":"c","album_title":"River"}]}"""
+        ui.onNodeWithText("Sonic journey").performClick()
+        ui.onNodeWithText("End song").performClick()
+        ui.onNode(hasSetTextAction()).performTextReplacement("Rivers")
+        ui.mainClock.advanceTimeBy(500)
+        ui.waitUntilExactlyOneExists(hasText("River road"), 5000)
+        ui.onNodeWithText("River road").performClick()
+        ui.onNodeWithText("Build journey").performScrollTo().performClick()
+        ui.onNodeWithText("Bridge song").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Biggest change · 76%").performScrollTo().assertIsDisplayed()
+        assertFalse(player.player.playWhenReady)
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun byEarPhoneExploresClockAndMapWithoutAutoplay() {
+        server.soundTools = true
+        val player = openByEar(false)
+        ui.onNodeWithText("Listening clock").performClick()
+        ui.onNodeWithText("Early light · 1").performClick()
+        ui.onNodeWithText("Morning song").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithText("Sound map").performClick()
+        // Projection and nearest-neighbour search both run off the Compose dispatcher.
+        ui.waitUntilExactlyOneExists(hasText("Nearby albums"), 5000)
+        ui.onNodeWithText("Next").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Region album"), 5000)
+        ui.onNodeWithText("Region album").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Build mix · 1").performScrollTo().performClick()
+        ui.onNodeWithText("Map song").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Add to playlist").performScrollTo().assertIsDisplayed()
+        assertFalse(player.player.playWhenReady)
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
@@ -10792,6 +11309,13 @@ class RemoteJourneyTest {
         ui.waitUntilExactlyOneExists(hasText("Second request"), 5000)
         ui.onNodeWithText("First request").assertDoesNotExist()
         capture("browse-requests")
+        server.artistCapture = response("Not available") + ("/dn/api/v3/requests/active" to "{}")
+        pull()
+        ui.waitUntilExactlyOneExists(hasText("Retry"), 5000)
+        server.artistCapture = response("Recovered request")
+        ui.onNodeWithText("Retry").performScrollTo().performClick()
+        ui.waitUntilExactlyOneExists(hasText("Recovered request"), 5000)
+        ui.onNodeWithText("Retry").assertDoesNotExist()
         assertTrue(server.events.isEmpty())
     }
 
@@ -11149,6 +11673,12 @@ class RemoteJourneyTest {
         server.filteredSongs = """{"items":[{"id":"1","title":"Rivers","artist_name":"Band","album_id":"record01","album_title":"Album"}]}"""
         launchLibrary(false)
         ui.onNodeWithText("Rivers").assertIsDisplayed()
+        ui.onNodeWithText("Water").performClick()
+        ui.waitUntilExactlyOneExists(hasText("More for Rivers"), 5000)
+        ui.onNodeWithText("Water").assertIsDisplayed()
+        ui.onNodeWithText("Filter and sort").assertDoesNotExist()
+        ui.onNodeWithText("Back").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Rivers"), 5000)
         server.filteredSongs = "invalid"
         pullHome()
         ui.onNodeWithText("Retry Water").assertIsDisplayed()
@@ -11157,6 +11687,9 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Retry Water").performTouchInput { click() }
         ui.onNodeWithText("Rivers").assertDoesNotExist()
         ui.onNodeWithText("No matches.").assertIsDisplayed()
+        ui.onNodeWithText("Water").performClick()
+        ui.waitUntilExactlyOneExists(hasText("No matches in your library."), 5000)
+        ui.onNodeWithText("Play").assertIsNotEnabled()
         assertTrue(server.events.isEmpty())
     }
 
@@ -11284,8 +11817,8 @@ class RemoteJourneyTest {
             activate("Discover")
             downTo("Morning", 5)
         } else ui.onNodeWithText("Discover").performTouchInput { click() }
-        activate("Pin")
-        ui.onNodeWithText("Unpin").assertIsDisplayed()
+        activate(if (television) "Pin" else "Pin Morning")
+        ui.onNodeWithText(if (television) "Unpin" else "Unpin Morning").assertIsDisplayed()
         val original = library
         ui.runOnIdle { server.mix = "Afternoon"; generation++ }
         ui.waitForIdle()
@@ -11574,7 +12107,12 @@ class RemoteJourneyTest {
         ui.onNodeWithContentDescription("Snowfall").performClick()
         ui.onNodeWithText("2 selected").assertIsDisplayed()
         ui.onNodeWithContentDescription("Cancel selection").performClick()
+        val titleWidth = ui.onNodeWithText("A Different View").fetchSemanticsNode().boundsInRoot.width
+        ui.onNodeWithContentDescription("More actions for A Different View").assertIsDisplayed()
         ui.onNodeWithText("Edit queue").performClick()
+        ui.onNodeWithContentDescription("More actions for A Different View").assertDoesNotExist()
+        ui.onNodeWithContentDescription("Remove from queue · A Different View").assertIsDisplayed()
+        assertTrue(ui.onNodeWithText("A Different View").fetchSemanticsNode().boundsInRoot.width >= titleWidth)
         ui.onNodeWithContentDescription("Remove from queue · Northbound").assertIsDisplayed()
         ui.onNodeWithContentDescription("Move track 2 · A Different View").assertIsDisplayed()
         capture("edit-queue")
@@ -11582,6 +12120,8 @@ class RemoteJourneyTest {
         ui.waitForIdle()
         ui.onNodeWithText("Snowfall").assertDoesNotExist()
         ui.onNodeWithText("Done editing queue").performClick()
+        ui.onNodeWithContentDescription("Remove from queue · A Different View").assertDoesNotExist()
+        ui.onNodeWithContentDescription("More actions for A Different View").assertIsDisplayed()
         ui.onNodeWithText("Now Playing").performClick()
         ui.onNodeWithContentDescription("Pause").assertIsDisplayed()
         ui.runOnIdle {
@@ -12944,7 +13484,7 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Library").performClick()
         ui.onAllNodes(hasText("Playlists") and hasClickAction()).onFirst().performScrollTo().performClick()
         ui.waitForIdle()
-        ui.onAllNodes(hasText("Playlists") and hasClickAction()).onFirst().assertIsDisplayed()
+        ui.onNode(hasText("Playlists") and !hasClickAction()).assertIsDisplayed()
         ui.onNodeWithText("New playlist").assertIsDisplayed()
     }
 
@@ -12966,8 +13506,9 @@ class RemoteJourneyTest {
         }
         fun changeSection(current: String, next: String) {
             if (tv) open(next) else {
-                open(current)
-                ui.onNode(hasText(next) and hasClickAction()).performClick()
+                ui.onNode(hasText(current) and !hasClickAction()).assertExists()
+                ui.onNodeWithContentDescription("Back").performClick()
+                open(next)
                 open("Sort")
             }
         }
@@ -13450,8 +13991,8 @@ class RemoteJourneyTest {
         }
         fun tap(label: String) = ui.onNodeWithText(label).performScrollTo().performTouchInput { click() }
         ui.onNodeWithText("Discover").performTouchInput { click() }
-        tap("Pin")
-        ui.onNodeWithText("Unpin").assertIsDisplayed()
+        tap("Pin Morning")
+        ui.onNodeWithText("Unpin Morning").assertIsDisplayed()
         ui.runOnIdle { server.mix = "Afternoon"; generation++ }
         ui.onNodeWithText("Morning").performTouchInput { click() }
         ui.onNodeWithText("Afternoon song").assertIsDisplayed()
@@ -13518,6 +14059,31 @@ class RemoteJourneyTest {
         ui.onNodeWithText("Library file").assertDoesNotExist()
         assertEquals("2", library.current?.id)
         assertTrue(library.player.isPlaying)
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun phoneRecentlyAddedFromHomePagesInDateOrderAndReturnsToHome() {
+        val account = runBlocking { server.client("otohari").link("Phone") {} }
+        homeFixture(account)
+        val path = "/dn/api/v3/library/albums"
+        val rows = (40 downTo 1).map { """{"id":"id$it","title":"Release $it","artist_name":"Band"}""" }
+        server.artistCapture = mapOf(path to """{"items":$rows,"next":"more"}""")
+        launchLibrary(false, account = account)
+        ui.waitUntilExactlyOneExists(hasText("Signals"), 5000)
+        ui.onNodeWithText("Recently added").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Release 40"), 5000)
+        ui.onNodeWithContentDescription("Jump to letter").assertDoesNotExist()
+        ui.onNodeWithText("Release 40").performTouchInput { longClick() }
+        ui.onNodeWithText("1 selected").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Cancel selection").performClick()
+        server.artistCapture = mapOf(path to """{"items":[{"id":"older","title":"Earlier","artist_name":"Band"}]}""")
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Load more"))
+        ui.onNodeWithText("Load more").assertIsDisplayed().performClick()
+        ui.waitUntilExactlyOneExists(hasText("Earlier"), 5000)
+        ui.onNodeWithText("Back").performClick()
+        ui.waitUntilExactlyOneExists(hasText("Signals"), 5000)
+        ui.onNode(hasText("Home") and isSelectable()).assertIsSelected()
+        assertTrue(server.events.isEmpty())
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
@@ -13635,9 +14201,11 @@ class RemoteJourneyTest {
         File(folder, if (tv) "automatic" else "cached").createNewFile()
         File(folder, "track.json").writeText(JSONObject().put("bytes", audio.size)
             .put("song", metadata.toString()).toString())
+        val owner = runBlocking { session.homeKey() }
         lateinit var library: LibraryPlayer
         launchLibrary(television = tv, rememberQueue = true, withDownloads = true, account = session) {
             library = it
+            it.connectQueue(owner)
             it.setOfflineOnly(true)
         }
         awaitPlayback(library) { library.downloads!!.status.value.ready }
@@ -13670,6 +14238,25 @@ class RemoteJourneyTest {
         ui.onNodeWithText("44100 Hz", substring = true).assertIsDisplayed()
         ui.onNodeWithText("Requested quality", substring = true).assertDoesNotExist()
         capture(if (tv) "signal-download-tv" else "signal-cache-phone")
+        if (!tv) {
+            val profile = app.otohari.core.ParametricEQ.importAPO("Filter 1: ON PK Fc 1000 Hz Gain 3 dB Q 1")
+            ui.runOnIdle {
+                assertTrue(library.preferences.hasListener)
+                library.setParametric(profile, true)
+                assertEquals(profile, library.preferences.effectiveSound().parametric)
+                assertNotNull(library.streamInfo!!.signalSettings(library.preferences.effectiveSound()).parametric)
+            }
+            ui.onNodeWithText("Equalizer · Parametric EQ").assertExists()
+            ui.onNodeWithText("ENHANCED").assertExists()
+            capture("signal-parametric-phone")
+            ui.onNodeWithText("Audio processing").performScrollTo().performClick()
+            ui.onNodeWithText("Active DSP chain").assertIsDisplayed()
+            ui.onNodeWithText("On · Parametric EQ").assertExists()
+            ui.onAllNodesWithText("Close").onLast().performClick()
+            ui.runOnIdle { library.setParametric(null, false) }
+            ui.onNodeWithText("Equalizer · Parametric EQ").assertDoesNotExist()
+            ui.onNodeWithText("BYPASSED").assertExists()
+        }
         if (tv) {
             ui.onNodeWithText("Close").assertIsFocused().performKeyInput { pressKey(Key.DirectionCenter) }
             ui.onNodeWithText("Signal path").assertIsFocused()
@@ -13854,6 +14441,10 @@ class RemoteJourneyTest {
         tap("Selected item")
         ui.onAllNodesWithText("Custom text 2").onLast().performScrollTo().performClick()
         tap("Edit item")
+        ui.onNodeWithText("Remove Custom text 2").performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Arrange").performScrollTo().performClick()
+        ui.onNodeWithText("Vertical alignment").performScrollTo().performClick()
+        ui.onNode(hasText("Top") and hasAnyAncestor(isPopup())).performClick()
         ui.onNodeWithText("Maximum lines").performScrollTo().performClick()
         ui.onAllNodesWithText("Unlimited").onLast().performScrollTo().performClick()
         val text = ui.onNode(hasSetTextAction())
@@ -13870,14 +14461,24 @@ class RemoteJourneyTest {
         capture("caption-editor")
         tap("Apply item")
         ui.onNodeWithText("Left 2:18").assertIsDisplayed()
-        ui.onNodeWithText("Artist Name · Album Title").assertIsDisplayed()
+        ui.onNodeWithText("Mira · After Hours").assertIsDisplayed()
         capture("multiple-captions")
+        ui.onRoot().performKeyInput { pressKey(Key.Delete) }
+        ui.onNodeWithText("Left 2:18").assertDoesNotExist()
+        ui.onNodeWithText("Undo").performClick()
+        ui.onNodeWithText("Left 2:18").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Remove Custom text 2").assertIsEnabled()
+        tap("Redo")
+        ui.onNodeWithText("Left 2:18").assertDoesNotExist()
+        tap("Undo")
+        ui.onNodeWithContentDescription("Remove Custom text 2").assertIsEnabled()
         tap("Apply layout")
         ui.runOnIdle {
             val saved = requireNotNull(player.preferences.grids.value[target])
             assertEquals("{artist} · {album}", saved.item("player-text")?.template)
             assertEquals("Left {remaining}", saved.item("player-text-2")?.template)
             assertEquals(0, saved.item("player-text-2")?.maxLines)
+            assertEquals("start", saved.item("player-text-2")?.appearance?.vAlign)
         }
     }
 
@@ -13889,19 +14490,93 @@ class RemoteJourneyTest {
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun phoneDeckLandscapePresets() = verifyDeckPreviews(app.otohari.core.LayoutTarget.PhoneLandscape)
 
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneRecordPlayersKeepTheirOwnPlaybackAppearance() {
+        capturePhone = true
+        server.sampleCovers["record01"] = sampleCover(0)
+        lateinit var library: LibraryPlayer
+        launchLibrary(false) {
+            library = it
+            serveAudio(it, wave(seconds = 120), java.util.concurrent.CopyOnWriteArrayList())
+        }
+        awaitPlayback(library) { library.preferences.hasListener }
+        val song = app.otohari.core.Track("1", "Midnight Lines", "Mira", "Night Signals", "record01", 120.0)
+        val target = app.otohari.core.LayoutTarget.PhonePortrait
+        val classic = app.otohari.core.PlayerGrid.record(false, false)
+        val halo = app.otohari.core.PlayerGrid.record(false, true)
+        val choices = app.otohari.core.LayoutChoice.builtIns(target)
+        val walnut = choices.single { it.name == "Record player" }.grid
+        val savedWalnut = app.otohari.core.PlayerGrid.deck(false, app.otohari.core.MediaPreset.Turntable)
+        val graphite = choices.single { it.name == "Halo turntable" }.grid
+        ui.runOnIdle {
+            library.preferences.setRecordSpeed(app.otohari.core.RecordSpeed.restore("off"))
+            library.preferences.saveGrid(target, classic)
+            library.play(listOf(song, song.copy(id = "2", title = "Daylight")), 0)
+        }
+        // Capture the same buffered rail on slow and fast test hosts.
+        awaitPlayback(library) {
+            library.player.isPlaying && library.seekable && library.availablePosition >= 119_999
+        }
+        ui.runOnIdle { library.player.pause(); library.seekPosition(60_000) }
+        awaitPlayback(library) {
+            !library.player.isPlaying && library.player.currentPosition >= 59_000 &&
+                library.availablePosition >= 119_999
+        }
+        expandPlayer()
+        for ((idx, grid) in listOf(classic, halo, savedWalnut, graphite, walnut).withIndex()) {
+            ui.runOnIdle { library.preferences.saveGrid(target, grid) }
+            ui.mainClock.advanceTimeBy(1200)
+            ui.waitForIdle()
+            ui.onNodeWithContentDescription("Play").assertIsDisplayed()
+            ui.onNodeWithContentDescription("Lower needle and play").assertDoesNotExist()
+            ui.runOnIdle { assertEquals(grid, library.preferences.grids.value[target]) }
+            if (grid == walnut) {
+                ui.waitUntilExactlyOneExists(hasContentDescription("Rate 5 stars", substring = true), 5000)
+                for (star in listOf(1, 2, 3, 5))
+                    ui.onNodeWithContentDescription("Rate $star star", substring = true).assertIsDisplayed()
+                ui.onNodeWithContentDescription("Clear rating", substring = true).assertIsDisplayed()
+                ui.onNodeWithContentDescription("Volume").assertIsDisplayed()
+                capture("live-walnut")
+                // Only the fixture song is affected. Verify each key sends its own value.
+                for (star in listOf(5, 3, 1, 2, 4)) {
+                    ui.onNodeWithContentDescription("Rate $star star", substring = true).performClick()
+                    ui.waitUntilExactlyOneExists(hasContentDescription("Clear rating, $star of 5"), 5000)
+                    assertEquals(star, server.sampleRating)
+                }
+            } else capture("live-record-" + idx)
+        }
+    }
+
     private fun verifyDeckPreviews(target: app.otohari.core.LayoutTarget) {
         val session = runBlocking { server.client("otohari").link("Phone") {} }
         val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
         var selected by mutableStateOf(app.otohari.core.MediaPreset.Disc)
+        var record by mutableStateOf<Boolean?>(null)
+        var walnut by mutableStateOf(false)
         ui.setContent {
             DisposableEffect(player) { onDispose { player.release() } }
             ListeningTheme(player, ArtworkSurface(), true, false) {
-                val grid = remember(selected) { app.otohari.core.PlayerGrid.deck(target.wide, selected) }
+                val grid = remember(selected, record, walnut) {
+                    if (walnut) app.otohari.core.LayoutChoice.builtIns(target).single { it.name == "Record player" }.grid
+                    else record?.let { app.otohari.core.PlayerGrid.record(target.wide, halo = it) }
+                        ?: app.otohari.core.PlayerGrid.deck(target.wide, selected)
+                }
                 LayoutSample(grid, target, Modifier.fillMaxSize(), phone = true)
             }
         }
+        ui.runOnIdle { walnut = true }
+        ui.waitForIdle()
+        ui.onNodeWithTag("preview-player-artwork", useUnmergedTree = true).assertIsDisplayed()
+        capture("walnut-" + target.id)
+        for (halo in listOf(false, true)) {
+            ui.runOnIdle { walnut = false; record = halo }
+            ui.waitForIdle()
+            ui.onNodeWithTag("preview-player-artwork", useUnmergedTree = true).assertIsDisplayed()
+            capture("record-" + target.id + if (halo) "-Halo" else "-Classic")
+        }
         for (preset in app.otohari.core.MediaPreset.entries) {
-            ui.runOnIdle { selected = preset }
+            ui.runOnIdle { record = null; selected = preset }
             ui.waitForIdle()
             capture("deck-" + target.id + "-" + preset.name)
             ui.runOnIdle {
@@ -13918,6 +14593,92 @@ class RemoteJourneyTest {
 
     @Test @Config(qualifiers = "w320dp-h568dp-port-mdpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneSkinAlignsItemsAndGroupsWithoutOverwritingNeighbours() {
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
+        val target = app.otohari.core.LayoutTarget.PhonePortrait
+        player.connectQueue("test.arrange")
+        val original = app.otohari.core.SkinPreset.Tape.create(false)
+        val prefs = player.preferences
+        prefs.saveGrid(target, original)
+        ui.setContent {
+            DisposableEffect(player) { onDispose { player.release() } }
+            ListeningTheme(player, ArtworkSurface(), true, false) { GridEditor(prefs, target, false) {} }
+        }
+        fun tap(label: String) = ui.onNodeWithText(label).performClick()
+        fun scroll(label: String) = ui.onNodeWithText(label).performScrollTo().assertIsDisplayed()
+        tap("Selected item")
+        scroll("Track title").performClick()
+        ui.onNodeWithContentDescription("Remove Track title").assertIsEnabled()
+        scroll("Edit item").performClick()
+        scroll("Arrange").performClick()
+        scroll("Align on canvas")
+        capture("arrange-item")
+        tap("Align on canvas")
+        tap("Fill available width")
+        ui.onNodeWithContentDescription("Decrease Column").performScrollTo().assertIsNotEnabled()
+        tap("Apply item")
+        ui.runOnIdle {
+            assertEquals(original, prefs.grids.value[target])
+            assertEquals(25, prefs.draft(target)?.item(app.otohari.core.PlayerField.Title)?.w)
+        }
+        scroll("Undo").performClick()
+        ui.runOnIdle { assertNull(prefs.draft(target)) }
+        scroll("Redo").performClick()
+        ui.runOnIdle { assertEquals(25, prefs.draft(target)?.item(app.otohari.core.PlayerField.Title)?.w) }
+        scroll("Undo").performClick()
+        ui.runOnIdle { assertNull(prefs.draft(target)) }
+        tap("Style")
+        scroll("Track card").performClick()
+        scroll("Align on canvas").performClick()
+        tap("Right edge")
+        ui.onNodeWithContentDescription("Move Track card right").performScrollTo().assertIsNotEnabled()
+        capture("arrange-group")
+        tap("Use changes")
+        tap("Apply layout")
+        ui.runOnIdle { assertEquals(original.moveLayer("card", 1, 0), prefs.grids.value[target]) }
+    }
+
+    @Test @Config(qualifiers = "w320dp-h568dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneSkinTapUsesPortraitCanvasBounds() = verifySkinGroupHitTarget(false)
+
+    @Test @Config(qualifiers = "w840dp-h390dp-land-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneSkinTapUsesLandscapeCanvasBounds() = verifySkinGroupHitTarget(true)
+
+    private fun verifySkinGroupHitTarget(wide: Boolean) {
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
+        val target = if (wide) app.otohari.core.LayoutTarget.PhoneLandscape else app.otohari.core.LayoutTarget.PhonePortrait
+        val preset = app.otohari.core.SkinPreset.Tape
+        val grid = preset.create(wide).withSkin(preset.design.copy(locks = setOf("controls")))
+        ui.setContent {
+            DisposableEffect(player) { onDispose { player.release() } }
+            ListeningTheme(player, ArtworkSurface(), true, false) {
+                SkinDesigner(grid, target, television = false,
+                    previewing = false, preview = {}, cancel = {}, use = {})
+            }
+        }
+        fun choose(field: app.otohari.core.PlayerField) {
+            val item = requireNotNull(grid.item(field))
+            ui.onNodeWithTag("skin-group-canvas").performTouchInput {
+                click(androidx.compose.ui.geometry.Offset(width * (item.x + item.w / 2f) / 30f,
+                    height * (item.y + item.h / 2f) / 40f))
+            }
+        }
+        choose(app.otohari.core.PlayerField.Toggle)
+        capture("locked-keys-" + target.id)
+        ui.onNodeWithText("Unlock Playback buttons").performScrollTo().assertIsDisplayed()
+        choose(app.otohari.core.PlayerField.Timeline)
+        ui.onNodeWithText("LCD green").performScrollTo().assertIsDisplayed()
+        choose(app.otohari.core.PlayerField.Queue)
+        ui.onNodeWithText("Use Buttons in the editor to swap actions. Select these items to change their colors together.")
+            .performScrollTo().assertIsDisplayed()
+    }
+
+    @Test @Config(qualifiers = "w320dp-h568dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun phoneSkinCompactInspectorKeepsControlsReachable() {
         val session = runBlocking { server.client("otohari").link("Phone") {} }
         val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
@@ -13926,19 +14687,14 @@ class RemoteJourneyTest {
         ui.setContent {
             DisposableEffect(player) { onDispose { player.release() } }
             ListeningTheme(player, ArtworkSurface(), true, false) {
-                SkinDesigner(grid, target, television = false, keepLayout = true,
+                SkinDesigner(grid, target, television = false,
                     previewing = false, preview = {}, cancel = {}, use = {})
             }
         }
         ui.onNodeWithText(target.title).assertIsDisplayed()
-        ui.onNodeWithText("Keep my layout").assertIsSelected()
-        ui.onNodeWithText("Full design").performClick()
-        val tape = ui.onNodeWithText("Tape deck").performScrollTo()
-        val top = tape.fetchSemanticsNode().boundsInRoot.top
-        tape.performClick()
-        assertEquals(top, ui.onNode(hasText("Tape deck") and hasClickAction()).assertIsSelected().fetchSemanticsNode().boundsInRoot.top, .5f)
+        ui.onNodeWithText("Sections").assertIsSelected()
+        ui.onNodeWithText("Artwork").performScrollTo().assertIsDisplayed()
         capture("skin-compact")
-        ui.onNodeWithText("Layers").performClick()
         ui.onNodeWithContentDescription("Lock Background").performScrollTo().performClick()
         ui.onNodeWithContentDescription("Unlock Background").assertIsOn()
         capture("skin-compact-layers")
@@ -13946,9 +14702,220 @@ class RemoteJourneyTest {
         ui.onNodeWithContentDescription("Lock Background").assertIsOff()
         ui.onNodeWithText("Redo").assertIsDisplayed().performClick()
         ui.onNodeWithContentDescription("Unlock Background").assertIsOn()
-        ui.onNodeWithText("Style").performClick()
+        ui.onNodeWithText("Playback buttons").performScrollTo().performClick()
         ui.onNodeWithText("Gold").performScrollTo().performClick()
         capture("skin-compact-style")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneOutputProfilesCanBeManagedWithoutPlayingAnything() {
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
+        player.connectQueue("test.outputPresets")
+        val prefs = player.preferences
+        ui.setContent {
+            DisposableEffect(player) { onDispose { player.release() } }
+            ListeningTheme(player, ArtworkSurface(), true, false) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    OutputProfiles(player)
+                }
+            }
+        }
+        fun tap(text: String) = ui.onNodeWithText(text).performClick()
+        for (name in listOf("Evening", "Car")) {
+            tap("New profile")
+            ui.onNode(hasSetTextAction()).performTextInput(name)
+            ui.onNodeWithContentDescription("Increase 1 kHz").performScrollTo().performClick()
+            tap("Save")
+            ui.onNodeWithText(name).assertIsDisplayed()
+        }
+        capture("eq-profiles")
+        tap("Shared default")
+        tap("Copy 10-band curve from…")
+        ui.onNode(hasText("Car") and hasAnyAncestor(isPopup())).performClick()
+        tap("Save")
+        ui.runOnIdle { assertEquals(1, prefs.equalizer.value.defaults.levels[5]) }
+        tap("Evening")
+        ui.onNodeWithContentDescription("Increase 1 kHz").performScrollTo().performClick()
+        tap("Cancel")
+        ui.runOnIdle { assertEquals(1, prefs.outputProfiles().first { it.alias == "Evening" }.curve?.levels?.get(5)) }
+        tap("Car")
+        ui.onNodeWithText("Remove profile").performScrollTo().performClick()
+        tap("Remove")
+        ui.onNodeWithText("Car").assertDoesNotExist()
+        ui.runOnIdle {
+            assertEquals(listOf("Evening"), prefs.outputProfiles().filter { it.preset }.map { it.alias })
+            assertEquals(1, prefs.equalizer.value.defaults.levels[5])
+        }
+    }
+
+    private fun showPhoneEditor(player: LibraryPlayer, target: app.otohari.core.LayoutTarget,
+                                fromPlayer: Boolean = false, close: () -> Unit = {}) {
+        ui.setContent {
+            DisposableEffect(player) { onDispose { player.release() } }
+            ListeningTheme(player, ArtworkSurface(), true, false) {
+                var full by remember { mutableStateOf(false) }
+                Column(Modifier.fillMaxSize().listeningInsets(false) { full }) {
+                    GridEditor(player.preferences, target, false, onFullPreview = { full = it != PhoneHeaderMode.Separate },
+                        fromPlayer = fromPlayer, close = close)
+                }
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneHybridSwapsTheActionAndFinishAsOneUndoStep() {
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
+        val target = app.otohari.core.LayoutTarget.PhonePortrait
+        player.connectQueue("test.studio.swap")
+        val original = app.otohari.core.SkinPreset.Studio.create(false)
+        val prefs = player.preferences
+        prefs.saveGrid(target, original)
+        showPhoneEditor(player, target)
+        fun tap(label: String) = ui.onNodeWithText(label).performClick()
+        fun choose(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Shuffle").performClick()
+        ui.onNodeWithContentDescription("Shuffle").performClick()
+        choose("Button action")
+        ui.onNode(hasText("Repeat") and hasAnyAncestor(isPopup())).performScrollTo().performClick()
+        choose("Pixel")
+        tap("Apply item")
+        val shuffle = app.otohari.core.PlayerField.Shuffle
+        val repeat = app.otohari.core.PlayerField.Repeat
+        val expected = original.changingShortcut(shuffle, repeat)!!.styleItems(setOf(repeat.id)) { it.copy(keyArt = "pixel") }
+        ui.runOnIdle { assertEquals(expected, prefs.draft(target)) }
+        tap("Undo")
+        ui.runOnIdle { assertNull(prefs.draft(target)) }
+        tap("Redo")
+        tap("Apply layout")
+        ui.runOnIdle { assertEquals(expected, prefs.grids.value[target]) }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneHybridArtworkEdgeFollowsTheRecordWithoutMovingTheSavedTitle() {
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
+        val target = app.otohari.core.LayoutTarget.PhonePortrait
+        player.connectQueue("test.studio.edge")
+        val original = app.otohari.core.SkinPreset.Studio.create(false)
+        val prefs = player.preferences
+        prefs.saveGrid(target, original)
+        showPhoneEditor(player, target)
+        fun tap(label: String) = ui.onNodeWithText(label).performClick()
+        fun choose(label: String) = ui.onNodeWithText(label).performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Track title").performClick()
+        tap("Edit item")
+        choose("Slab")
+        choose("Follow artwork edge")
+        ui.onNode(hasText("Above") and hasAnyAncestor(isPopup())).performClick()
+        capture("hybrid-curve-edit")
+        tap("Apply item")
+        ui.onNodeWithContentDescription("Previous").performClick()
+        tap("Edit item")
+        choose("Enamel")
+        tap("Apply item")
+        capture("hybrid-composed")
+        tap("Undo")
+        tap("Redo")
+        tap("Apply layout")
+        ui.runOnIdle {
+            val result = requireNotNull(prefs.grids.value[target])
+            val title = requireNotNull(original.item(app.otohari.core.PlayerField.Title))
+            assertEquals(title.copy(typeArt = "slab", rim = "above"), result.item(title.id))
+            assertEquals("enamel", result.item(app.otohari.core.PlayerField.Previous)?.keyArt)
+            assertEquals(result, app.otohari.core.PlayerGrid.decode(result.encode()))
+        }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneLayoutLibraryAppliesWalnutAndRetainsTheSixKeyPlayer() {
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
+        player.connectQueue("test.turntable")
+        val target = app.otohari.core.LayoutTarget.PhonePortrait
+        val prefs = player.preferences
+        val old = app.otohari.core.PlayerGrid.record(false, false)
+        prefs.saveGrid(target, old)
+        var closed = false
+        showPhoneEditor(player, target, fromPlayer = true) { closed = true }
+        ui.onNodeWithText("Layout library").performClick()
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Record player"))
+        ui.onNodeWithText("Record player").performClick()
+        capture("library-walnut")
+        ui.runOnIdle { assertEquals(old, prefs.grids.value[target]) }
+        ui.onNodeWithText("Apply layout").performClick()
+        ui.runOnIdle {
+            assertTrue(closed)
+            assertEquals(app.otohari.core.PlayerGrid.classicRecord(false), prefs.grids.value[target])
+            assertEquals(old, prefs.layoutCopies().single().grid)
+        }
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneLayoutLibraryKeepsOldLayoutAndLeavesButtonsInTheEditor() {
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
+        player.connectQueue("test.unified")
+        val target = app.otohari.core.LayoutTarget.PhonePortrait
+        val prefs = player.preferences
+        val old = app.otohari.core.SkinPreset.Studio.create(false).withSkin(
+            app.otohari.core.SkinPreset.Studio.design.copy(depth = 4))
+        prefs.saveGrid(target, old)
+        var closed = false
+        showPhoneEditor(player, target, fromPlayer = true) { closed = true }
+        fun tap(text: String) = ui.onNodeWithText(text).performClick()
+        ui.onNodeWithText("Buttons").assertIsDisplayed()
+        capture("layouts-editor")
+        tap("Buttons")
+        ui.onNodeWithText("Lyrics").performScrollTo().performClick()
+        ui.onNodeWithText("Download").performScrollTo().performClick()
+        capture("layouts-buttons")
+        ui.runOnIdle { assertEquals(old, prefs.grids.value[target]) }
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.runOnIdle { assertNull(prefs.draft(target)) }
+        tap("Buttons")
+        ui.onNodeWithText("Lyrics").performScrollTo().performClick()
+        ui.onNodeWithText("Download").performScrollTo().performClick()
+        tap("Apply to draft")
+        ui.runOnIdle {
+            assertEquals(old, prefs.grids.value[target])
+            assertEquals(old.changingShortcut(app.otohari.core.PlayerField.Lyrics,
+                app.otohari.core.PlayerField.Download), prefs.draft(target))
+        }
+        tap("Undo")
+        tap("Layout library")
+        ui.onNodeWithText("Community").assertIsDisplayed()
+        ui.onNodeWithText("Your player").assertDoesNotExist()
+        ui.onNodeWithText("Buttons").assertDoesNotExist()
+        ui.onNodeWithText("Edit layout").assertDoesNotExist()
+        capture("layouts-start")
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Studio 33"))
+        tap("Studio 33")
+        ui.onNodeWithContentDescription("Layout preview").performTouchInput { swipeLeft() }
+        ui.onNodeWithText("Tape deck").assertIsDisplayed()
+        tap("Finish only")
+        capture("layouts-finish")
+        ui.onNodeWithContentDescription("Previous layout").performClick()
+        ui.onNodeWithText("Studio 33").assertIsDisplayed()
+        tap("Full layout")
+        capture("layouts-full")
+        ui.onNodeWithContentDescription("Next layout").performClick()
+        ui.onNodeWithText("Tape deck").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Tape deck"))
+        tap("Tape deck")
+        tap("Apply layout")
+        ui.runOnIdle {
+            assertTrue(closed)
+            assertEquals(app.otohari.core.SkinPreset.Tape.create(false), prefs.grids.value[target])
+            assertEquals(old, prefs.layoutCopies().single().grid)
+        }
     }
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
@@ -13960,50 +14927,67 @@ class RemoteJourneyTest {
         val target = app.otohari.core.LayoutTarget.PhonePortrait
         val prefs = player.preferences
         val before = prefs.grids.value
-        ui.setContent {
-            DisposableEffect(player) { onDispose { player.release() } }
-            ListeningTheme(player, ArtworkSurface(), true, false) {
-                GridEditor(prefs, target, false) {}
-            }
-        }
+        // Older editors wrote the unchanged grid back to preferences after Undo.
+        prefs.keepDraft(target, target.playerGrid(before, prefs.timeline.value))
+        showPhoneEditor(player, target)
         fun tap(text: String) = ui.onNodeWithText(text).performClick()
-        tap("Skin")
-        tap("Studio 33")
+        ui.onNodeWithText("Recovered draft").assertDoesNotExist()
+        tap("Layout library")
+        // The pack has not been published. Do not show a broken download link.
+        ui.onNodeWithText("HD player artwork").assertDoesNotExist()
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Studio 33"))
         capture("skin-gallery")
+        tap("Studio 33")
+        tap("Apply to draft")
+        val outerDraft = ui.runOnIdle { requireNotNull(prefs.draft(target)) }
         tap("Style")
+        ui.onNodeWithText("Playback buttons").performScrollTo().performClick()
         tap("Play / pause")
         ui.onNodeWithText("Gold").performScrollTo().performClick()
         capture("skin-style")
-        tap("Designs")
-        tap("My layout")
-        tap("Studio 33")
-        tap("Style")
+        tap("Sections")
+        ui.onNodeWithText("Playback buttons").performScrollTo().performClick()
         tap("Play / pause")
-        ui.onNodeWithText("Gold").assertIsSelected()
+        ui.onNodeWithText("Gold").performScrollTo().assertIsSelected()
         tap("Undo")
         ui.onNodeWithText("Gold").assertIsNotSelected()
         tap("Redo")
         ui.onNodeWithText("Gold").assertIsSelected()
-        tap("Layers")
+        tap("Sections")
         ui.onNodeWithContentDescription("Lock Track card").performScrollTo().performClick()
         capture("skin-layers")
         tap("Cancel")
-        ui.runOnIdle { assertEquals(before, prefs.grids.value) }
-        tap("Skin")
+        ui.runOnIdle {
+            assertEquals(before, prefs.grids.value)
+            assertEquals(outerDraft, prefs.draft(target))
+        }
+        tap("Layout library")
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Tape deck"))
         tap("Tape deck")
+        tap("Apply to draft")
+        tap("Style")
+        ui.onNodeWithText("Artwork").performScrollTo().performClick()
+        ui.onNodeWithText("Vertical position").performScrollTo().assertIsDisplayed()
         capture("skin-tape-editor")
         ui.onNodeWithContentDescription("Preview").performClick()
         ui.onNodeWithContentDescription("Back to designer").assertIsDisplayed()
         capture("skin-tape-full")
         ui.onNodeWithContentDescription("Back to designer").performClick()
-        ui.onNode(hasText("Tape deck") and hasClickAction()).assertIsSelected()
+        tap("Sections")
+        ui.onNodeWithText("Track card").performScrollTo().performClick()
+        ui.onNodeWithText("LCD green").performScrollTo().performClick().assertIsSelected()
+        capture("skin-green")
+        ui.onNodeWithContentDescription("Preview").performClick()
+        capture("skin-green-full")
+        ui.onNodeWithContentDescription("Back to designer").performClick()
         ui.runOnIdle { assertEquals(before, prefs.grids.value) }
-        tap("Use skin")
+        tap("Use changes")
         ui.runOnIdle { assertEquals(before, prefs.grids.value) }
         tap("Apply layout")
         ui.runOnIdle {
             val saved = requireNotNull(prefs.grids.value[target])
-            assertEquals(app.otohari.core.SkinPreset.Tape.create(false), saved)
+            val tape = app.otohari.core.SkinPreset.Tape.create(false)
+            assertEquals(tape.withSkin(tape.skin!!.copy(card = "lcd-green")), saved)
         }
     }
 
@@ -14025,11 +15009,22 @@ class RemoteJourneyTest {
             }
         }
         fun tap(text: String) = ui.onNodeWithText(text).performClick()
-        tap("Skin")
-        ui.onNodeWithText("Studio 33").performScrollTo().performClick()
-        ui.onNodeWithText("Keep my layout").assertIsSelected()
+        val key = ui.onNodeWithContentDescription("Play or pause")
+        key.performClick()
+        key.assertIsSelected().assert(hasStateDescription("Locked"))
+        ui.onNodeWithText("Unlock Playback buttons in Style to edit this item.").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Remove Play or pause").assertIsNotEnabled()
+        ui.onRoot().performKeyInput { pressKey(Key.Delete) }
+        key.assertIsSelected()
+        ui.runOnIdle { assertNull(prefs.draft(target)) }
+        capture("locked-key-wide")
+        tap("Layout library")
+        ui.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Studio 33"))
+        tap("Studio 33")
         capture("skin-keep-wide")
-        tap("Use skin")
+        tap("Finish only")
+        ui.onNodeWithText("Finish only").assertIsSelected()
+        tap("Apply to draft")
         ui.runOnIdle { assertEquals(before, prefs.grids.value[target]) }
         tap("Apply layout")
         ui.runOnIdle {
@@ -14040,13 +15035,125 @@ class RemoteJourneyTest {
 
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
     @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun phoneSkinStylesASelectionWithoutCreatingAnotherLayout() {
+        val session = runBlocking { server.client("otohari").link("Phone") {} }
+        val player = LibraryPlayer(ui.activity, session, rememberQueue = true)
+        val target = app.otohari.core.LayoutTarget.PhonePortrait
+        player.connectQueue("test.multi")
+        val original = app.otohari.core.SkinPreset.Studio.create(false)
+        val prefs = player.preferences
+        prefs.saveGrid(target, original)
+        showPhoneEditor(player, target)
+        fun tap(text: String) = ui.onNodeWithText(text).performClick()
+        fun pick(field: app.otohari.core.PlayerField) {
+            val item = requireNotNull(original.item(field))
+            ui.onNodeWithTag("skin-group-canvas").performTouchInput {
+                click(androidx.compose.ui.geometry.Offset(width * (item.x + item.w / 2f) / 30f,
+                    height * (item.y + item.h / 2f) / 40f))
+            }
+        }
+        tap("Style")
+        tap("Select items")
+        capture("select-start")
+        pick(app.otohari.core.PlayerField.Title)
+        pick(app.otohari.core.PlayerField.Artist)
+        ui.onNodeWithText("2 selected").assertIsDisplayed()
+        ui.onNodeWithText("Green").performScrollTo().performClick().assertIsSelected()
+        capture("select-green")
+        tap("Undo")
+        ui.onNodeWithText("Green").assertIsNotSelected()
+        tap("Redo")
+        ui.onNodeWithText("Choose items").performScrollTo().performClick()
+        ui.onNodeWithText("Playback position").performScrollTo().performClick()
+        tap("Done (3)")
+        ui.onNodeWithText("3 selected").assertIsDisplayed()
+        ui.onNodeWithText("Green").performScrollTo().performClick()
+        ui.onNodeWithText("Vertical alignment").performScrollTo().performClick()
+        tap("Bottom")
+        ui.onNodeWithText("Select all").performScrollTo().performClick()
+        ui.onNodeWithText("Clear selection").assertIsDisplayed()
+        ui.onNodeWithText("LCD · Full track card").assertIsDisplayed()
+        ui.onNodeWithText("Cyan").performScrollTo().performClick()
+        ui.onNodeWithContentDescription("Preview").performClick()
+        capture("select-whole")
+        ui.onNodeWithContentDescription("Back to designer").performClick()
+        ui.onNodeWithText("Key color").performScrollTo().performClick()
+        tap("Red")
+        ui.onNodeWithText("Choose items").performScrollTo()
+        capture("select-all")
+        tap("Undo")
+        tap("Undo")
+        tap("Use changes")
+        val text = setOf(app.otohari.core.PlayerField.Title.id, app.otohari.core.PlayerField.Artist.id)
+        val expected = original.withLcd(app.otohari.core.LcdPanel.Green, text + app.otohari.core.PlayerField.Timeline.id)
+            .styleItems(text) { it.copy(appearance = it.appearance.copy(vAlign = "end")) }
+        ui.runOnIdle {
+            assertEquals(original, prefs.grids.value[target])
+            assertEquals(expected, prefs.draft(target))
+        }
+        tap("Undo")
+        ui.runOnIdle { assertNull(prefs.draft(target)) }
+        tap("Redo")
+        tap("Apply layout")
+        ui.runOnIdle { assertEquals(expected, prefs.grids.value[target]) }
+    }
+
+    @Test @Config(qualifiers = "w840dp-h382dp-land-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun landscapeStudioOverlaysBackAndKeepsTheQueueClear() {
+        capturePhone = true
+        simulatePhoneBars = true
+        server.sampleCovers["album"] = sampleCover(0)
+        val library = pausedPagedQueue(false)
+        ui.runOnIdle {
+            library.preferences.saveGrid(app.otohari.core.LayoutTarget.PhoneLandscape, app.otohari.core.SkinPreset.Studio.create(true))
+            val cutout = android.view.DisplayCutout.Builder()
+                .setSafeInsets(android.graphics.Insets.of(56, 0, 0, 0))
+                .setBoundingRectLeft(android.graphics.Rect(0, 120, 56, 200)).build()
+            val bars = android.view.WindowInsets.Builder()
+                .setInsets(android.view.WindowInsets.Type.systemBars(), android.graphics.Insets.of(0, 24, 48, 0))
+                .setDisplayCutout(cutout).build()
+            ui.activity.findViewById<android.view.View>(android.R.id.content).dispatchApplyWindowInsets(bars)
+        }
+        expandPlayer()
+        ui.mainClock.advanceTimeBy(500)
+        capture("studio-landscape")
+        val back = ui.onNodeWithContentDescription("Back to music").assertIsDisplayed().assertHasClickAction()
+        val arrow = back.fetchSemanticsNode().boundsInRoot
+        val queue = ui.onNodeWithText("Play queue").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("Back inside camera and status insets: $arrow", arrow.left >= 56 && arrow.top >= 24)
+        assertTrue("Queue beside back, clear of navigation: $queue, $arrow",
+            queue.top < arrow.bottom && queue.left > arrow.right && queue.right <= 840 - 48)
+        ui.onNodeWithContentDescription("Track position").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Lower needle and play").assertIsDisplayed()
+        back.performTouchInput { click(center) }
+        ui.mainClock.advanceTimeBy(500)
+        ui.onNodeWithContentDescription("Back to music").assertDoesNotExist()
+        expandPlayer()
+        ui.onNodeWithText("Play queue").performTouchInput { click(center) }
+        ui.onNodeWithText("Earlier").assertIsDisplayed()
+        ui.runOnIdle { ui.activity.onBackPressedDispatcher.onBackPressed() }
+        ui.mainClock.advanceTimeBy(500)
+        ui.onNodeWithContentDescription("Track position").performTouchInput {
+            swipe(center, center.copy(y = center.y - 180f), 250)
+        }
+        ui.mainClock.advanceTimeBy(500)
+        val heading = ui.onNodeWithText("Earlier").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("Restore normal queue insets: $heading", heading.left >= 56 + 16 && heading.top >= 24 + 8)
+        capture("studio-landscape-queue")
+    }
+
+    @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
     fun phoneSkinDuringPlayback() {
         capturePhone = true
         server.sampleCovers["record01"] = sampleCover(0)
         lateinit var library: LibraryPlayer
         launchLibrary(false) {
             library = it
-            serveAudio(it, wave(seconds = 120), java.util.concurrent.CopyOnWriteArrayList())
+            // Advancing to track 2 also prepares the third song in this queue.
+            serveAudio(it, wave(seconds = 120), java.util.concurrent.CopyOnWriteArrayList(),
+                extraStreams = setOf("/dn/api/v3/stream/local/3"))
         }
         awaitPlayback(library) { library.preferences.hasListener }
         val song = app.otohari.core.Track("1", "Midnight Lines", "Mira", "Night Signals", "record01", 120.0)
@@ -14060,10 +15167,36 @@ class RemoteJourneyTest {
         awaitPlayback(library) { library.player.isPlaying && library.seekable }
         expandPlayer()
         ui.waitUntilAtLeastOneExists(hasContentDescription("Track position"), 5000)
-        ui.onNodeWithContentDescription("Pause").assertIsDisplayed().performClick()
+        ui.onNodeWithContentDescription("Pause").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Lift needle and pause").assertIsDisplayed().performTouchInput { click(center) }
         awaitPlayback(library) { !library.player.isPlaying }
         ui.onNodeWithContentDescription("Play").assertIsDisplayed().assertHasClickAction()
+        capture("studio-paused")
+        ui.onNodeWithContentDescription("Lower needle and play").assertIsDisplayed().performTouchInput { click(center) }
+        awaitPlayback(library) { library.player.isPlaying }
         capture("studio-playing")
+        // Observe the live hit target, which shares the rendered arm's pivot.
+        // All three test songs deliberately have the same artwork.
+        fun needleLeft(): Float {
+            ui.mainClock.advanceTimeBy(750)
+            return ui.onNodeWithContentDescription("Lift needle and pause").fetchSemanticsNode().boundsInRoot.left
+        }
+        val outer = needleLeft()
+        ui.runOnIdle { library.seekPosition(60_000) }
+        awaitPlayback(library) { library.player.isPlaying && library.player.currentPosition >= 59_000 }
+        val middle = needleLeft()
+        capture("studio-middle")
+        ui.runOnIdle { library.seekPosition(110_000) }
+        awaitPlayback(library) { library.player.isPlaying && library.player.currentPosition >= 109_000 }
+        val inner = needleLeft()
+        capture("studio-inner")
+        assertTrue("Needle left positions: $outer, $middle, $inner", outer > middle + 12 && middle > inner + 12)
+        ui.runOnIdle { library.next() }
+        awaitPlayback(library) { library.player.isPlaying && library.player.currentMediaItemIndex == 1 }
+        assertEquals(outer, needleLeft(), 6f)
+        capture("studio-next")
+        ui.onNodeWithContentDescription("Pause").assertIsDisplayed().performClick()
+        awaitPlayback(library) { !library.player.isPlaying }
         ui.runOnIdle { library.preferences.setRecordSpeed(app.otohari.core.RecordSpeed.normal) }
         ui.mainClock.autoAdvance = false
         try {
@@ -14234,7 +15367,7 @@ class RemoteJourneyTest {
         preview.performClick()
         if (wide) {
             ui.onNodeWithText("Play queue").assertIsDisplayed()
-            ui.onNodeWithText("Daylight").assertIsDisplayed()
+            ui.onNodeWithText("A bright new morning in a small room overlooking the Pacific").assertIsDisplayed()
         } else {
             val elapsed = ui.onNodeWithText("1:24").fetchSemanticsNode().boundsInRoot
             val duration = ui.onNodeWithText("3:42").fetchSemanticsNode().boundsInRoot
@@ -17245,8 +18378,8 @@ class RemoteJourneyTest {
     private fun pinAndReopen(japanese: Boolean) {
         launchLibrary(television = false)
         ui.onNodeWithText(if (japanese) "見つける" else "Discover").performTouchInput { click() }
-        ui.onNodeWithText(if (japanese) "ピン留め" else "Pin").performScrollTo().performTouchInput { click() }
-        ui.onNodeWithText(if (japanese) "ピン留めを外す" else "Unpin").assertIsDisplayed()
+        ui.onNodeWithText(if (japanese) "「Morning」をピン留め" else "Pin Morning").performScrollTo().performTouchInput { click() }
+        ui.onNodeWithText(if (japanese) "「Morning」のピン留めを外す" else "Unpin Morning").assertIsDisplayed()
         ui.runOnIdle { server.mix = null; generation++ }
         ui.onNodeWithText("Morning").performTouchInput { click() }
         ui.onNodeWithText(if (japanese) "このデイリーミックスには現在再生できる曲がありません。" else "No playable songs in this daily mix right now.").assertIsDisplayed()

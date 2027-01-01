@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -441,7 +443,7 @@ private fun SavedQueueContents(library: LibraryPlayer, store: SavedQueues,
 }
 
 @Composable
-private fun QueueReview(library: LibraryPlayer, cacheOnly: Boolean, row: QueueName, state: QueueSnapshot, television: Boolean, close: () -> Unit,
+internal fun QueueReview(library: LibraryPlayer, cacheOnly: Boolean, row: QueueName, state: QueueSnapshot, television: Boolean, close: () -> Unit,
                         playlist: (() -> Unit)?, queue: ((QueuePlacement) -> Unit)?, load: (QueueHit) -> Unit) {
     val language = LocalLanguage.current.active
     var finding by remember { mutableStateOf(false) }
@@ -452,6 +454,12 @@ private fun QueueReview(library: LibraryPlayer, cacheOnly: Boolean, row: QueueNa
     val seconds = state.offsetMs / 1000
     val time = (seconds / 60).toString() + ":" + (seconds % 60).toString().padStart(2, '0')
     val skipped = row.count - tracks.size
+    val notice = if (skipped > 0) language[if (skipped == 1) InterfaceLabel.QueueSkipOne else InterfaceLabel.QueueSkipMany]
+        .replace("{n}", skipped.toString()) else null
+    val resumeLabel = language[InterfaceLabel.QueueStartAt].replace("{time}", time) + " · " + resume.title
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = if (television) state.index else 0)
+    val scope = rememberCoroutineScope()
+    fun loadBookmark() = load(QueueHit(state.index, resume.id))
     BackHandler(onBack = close)
     val back = remember { FocusRequester() }
     LaunchedEffect(row.id) {
@@ -463,10 +471,16 @@ private fun QueueReview(library: LibraryPlayer, cacheOnly: Boolean, row: QueueNa
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (television) Box(Modifier.focusRequester(back)) { Key(language[InterfaceLabel.Back], click = close) }
         else AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_arrow_left, raised = false, click = close)
-        Text(row.name, Modifier.weight(1f), color = lime, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Key(language[InterfaceLabel.LoadPaused]) { load(QueueHit(state.index, resume.id)) }
-        if (television) Key(language[InterfaceLabel.QueueMenu]) { options = true }
-        else AlbumIcon(language[InterfaceLabel.QueueMenu], R.drawable.oh_ellipsis_vertical) { options = true }
+        if (television) {
+            Text(row.name, Modifier.weight(1f), color = lime, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Key(language[InterfaceLabel.LoadPaused], click = ::loadBookmark)
+            Key(language[InterfaceLabel.QueueMenu]) { options = true }
+        } else {
+            Text(row.name, Modifier.weight(1f).semantics { heading() }, color = lettering,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            AlbumIcon(language[InterfaceLabel.QueueMenu], R.drawable.oh_ellipsis_vertical) { options = true }
+        }
     }
     if (options) AlertDialog(onDismissRequest = { options = false },
         title = { Text(language.trackCount(tracks.size)) },
@@ -478,6 +492,10 @@ private fun QueueReview(library: LibraryPlayer, cacheOnly: Boolean, row: QueueNa
                         withFrameNanos { }
                         firstAction.requestFocus()
                     }
+                }
+                if (!television) Key(language[InterfaceLabel.LoadPaused]) {
+                    options = false
+                    loadBookmark()
                 }
                 Box(Modifier.focusRequester(firstAction)) {
                     Key(language[InterfaceLabel.FindInQueue]) { options = false; finding = true }
@@ -494,14 +512,33 @@ private fun QueueReview(library: LibraryPlayer, cacheOnly: Boolean, row: QueueNa
         finding = false
         if (hit.matches(tracks)) selected = hit
     }
-    if (skipped > 0) {
-        val notice = language[if (skipped == 1) InterfaceLabel.QueueSkipOne else InterfaceLabel.QueueSkipMany]
-        Text(notice.replace("{n}", skipped.toString()), color = lime)
+    if (television) {
+        notice?.let { Text(it, color = lime) }
+        Text(resumeLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(language[InterfaceLabel.QueuePickStart], color = muted)
     }
-    Text(language[InterfaceLabel.QueueStartAt].replace("{time}", time) + " · " + resume.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    Text(language[InterfaceLabel.QueuePickStart], color = muted)
-    LazyColumn(Modifier.fillMaxSize(), state = rememberLazyListState(initialFirstVisibleItemIndex = state.index),
-        contentPadding = PaddingValues(vertical = 16.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(vertical = 16.dp)) {
+        // Always show the skipped-song warning first. Only the list index has
+        // a summary offset. The saved queue and repeated songs keep their positions.
+        if (!television) item(key = "summary") {
+            Column(Modifier.fillMaxWidth().padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                notice?.let { Text(it, color = lime) }
+                Text(resumeLabel, color = lettering, style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PrimaryButton(onClick = ::loadBookmark) { Text(language[InterfaceLabel.LoadPaused]) }
+                    if (state.index > 0) {
+                        val hint = language[InterfaceLabel.QueueJumpHint]
+                        SecondaryButton(onClick = { scope.launch { list.scrollToItem(state.index + 1) } },
+                            modifier = Modifier.semantics { onClick(label = hint, action = null) }) {
+                            Icon(painterResource(R.drawable.oh_bookmark), null, Modifier.size(18.dp))
+                            Text(language[InterfaceLabel.QueueResume], Modifier.padding(start = 6.dp))
+                        }
+                    }
+                }
+                Text(language[InterfaceLabel.QueuePickStart], color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+        }
         itemsIndexed(tracks) { index, song ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text((index + 1).toString(), color = muted)
@@ -514,15 +551,18 @@ private fun QueueReview(library: LibraryPlayer, cacheOnly: Boolean, row: QueueNa
     selected?.let { hit ->
         AlertDialog(onDismissRequest = { selected = null },
             title = { Text(language[InterfaceLabel.QueueHere]) },
-            text = { Text((hit.position + 1).toString() + " · " + tracks[hit.position].title +
-                if (hit.position == state.index) " · " + time else " · 0:00") },
+            text = {
+                val detail = (hit.position + 1).toString() + " · " + tracks[hit.position].title +
+                    if (hit.position == state.index) " · " + time else " · 0:00"
+                Text(detail, if (television) Modifier else Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()))
+            },
             confirmButton = { Key(language[InterfaceLabel.LoadPaused]) { selected = null; load(hit) } },
             dismissButton = { Key(language[InterfaceLabel.Cancel]) { selected = null } })
     }
 }
 
 @Composable
-private fun ActiveQueueStatusCard(
+internal fun ActiveQueueStatusCard(
     current: QueueName?,
     trackCount: Int,
     canSave: Boolean,
@@ -540,30 +580,22 @@ private fun ActiveQueueStatusCard(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
+            itemVerticalAlignment = Alignment.CenterVertically) {
             ActiveQueueBadge()
-            Text(
-                current?.name ?: "Unsaved queue",
-                Modifier.weight(1f),
-                color = lettering,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                language.trackCount(trackCount),
-                color = muted,
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1
-            )
+            Text(language.trackCount(trackCount), color = muted, style = MaterialTheme.typography.bodySmall)
         }
+        Text(
+            current?.name ?: language[InterfaceLabel.QueueNotSaved],
+            color = lettering,
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
         if (current != null) {
             Text(
-                "Changes to playback order stay in this queue",
+                language[InterfaceLabel.QueueKeepsOrder],
                 color = muted,
                 style = MaterialTheme.typography.bodySmall
             )
@@ -584,7 +616,7 @@ private fun ActiveQueueBadge() {
         shape = CircleShape
     ) {
         Text(
-            "Active",
+            LocalLanguage.current.active[InterfaceLabel.QueueActiveBadge],
             Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Bold,

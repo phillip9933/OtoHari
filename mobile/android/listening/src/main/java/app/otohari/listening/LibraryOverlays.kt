@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -17,6 +16,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -300,6 +300,7 @@ internal fun ColumnScope.LibraryPlaylistManagerOverlay(frame: LibraryFrame): Boo
     val tab = frame.tab
     val detail = frame.detail
 
+    if (frame.playlistBrowser) PlaylistFolderHost(state, frame.foreground)
     if (state.smart || state.newPlaylist) {
         fun closeSmart() {
             state.newPlaylist = false
@@ -327,6 +328,7 @@ internal fun ColumnScope.LibraryPlaylistManagerOverlay(frame: LibraryFrame): Boo
                     if (creation != null) {
                         state.board.invalidate(LibraryBlock.Playlists)
                         if (state.newPlaylist && !frame.phoneSearch) {
+                            state.folders.all()
                             state.playlistFilter = null
                             state.search = ""
                             state.source = state.source.copy(query = "")
@@ -684,6 +686,7 @@ internal fun ColumnScope.LibraryExpandedPlayerOverlay(frame: LibraryFrame, curre
             feedbackChanged = frame::feedbackChanged,
             waveformActive = frame.foreground && !jamOpen,
             trackRadio = { state.radioTrack = current },
+            expired = state.signOut,
             listenTogether = if (!account.offlineOnly) ({ jamOpen = true }) else null,
             upFocus = topBarUpFocus
         )
@@ -702,6 +705,23 @@ internal fun LibraryCoverAction(frame: LibraryFrame, pin: Pin, pencil: Boolean =
             if (parent.page.picks.none { it.pin.key == pin.key }) continue
             val updated = parent.page.picks.map { if (it.pin.key == pin.key) it.copy(art = result.art) else it }
             state.history[i] = parent.copy(page = parent.page.copy(picks = updated))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PhoneCollectionSheet(title: String, close: () -> Unit, rows: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(onDismissRequest = close, containerColor = panel,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
+            Text(title, Modifier.padding(vertical = 12.dp), color = lettering,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            rows()
+        }
+        HorizontalDivider()
+        Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.End) {
+            Key(LocalLanguage.current.active[InterfaceLabel.Close], click = close)
         }
     }
 }
@@ -749,17 +769,19 @@ internal fun ColumnScope.LibraryPlaylistTools(frame: LibraryFrame): Boolean {
                 RemoteDialogAction("Add to playlist") { state.tool = PlaylistTool.Add(songs); state.batch = null }
                 return
             }
-            if (detail != null || songs == tracks) MenuAction(false, R.drawable.oh_list_checks, "Select tracks") {
+            val language = LocalLanguage.current.active
+            if (detail != null || songs == tracks) MenuAction(false, R.drawable.oh_list_checks, language[InterfaceLabel.QueueSelectTracks]) {
                 frame.startSelecting = true
                 state.batch = null
             }
-            MenuAction(television, R.drawable.oh_skip_forward, "Play next") { library.enqueue(songs, QueuePlacement.Next); state.batch = null }
-            MenuAction(television, R.drawable.oh_list_video, "Add to Up Next") { library.enqueue(songs, QueuePlacement.UpNext); state.batch = null }
-            MenuAction(television, R.drawable.oh_list_end, "Add to queue") { library.enqueue(songs, QueuePlacement.End); state.batch = null }
-            MenuAction(television, R.drawable.oh_list_music, "Add to playlist") { state.tool = PlaylistTool.Add(songs); state.batch = null }
+            MenuAction(television, R.drawable.oh_skip_forward, language[InterfaceLabel.AlbumNext]) { library.enqueue(songs, QueuePlacement.Next); state.batch = null }
+            MenuAction(television, R.drawable.oh_list_video, language[InterfaceLabel.AddToUpNext]) { library.enqueue(songs, QueuePlacement.UpNext); state.batch = null }
+            MenuAction(television, R.drawable.oh_list_end, language[InterfaceLabel.AlbumQueueEnd]) { library.enqueue(songs, QueuePlacement.End); state.batch = null }
+            MenuAction(television, R.drawable.oh_list_music, language[InterfaceLabel.QueueToPlaylist]) { state.tool = PlaylistTool.Add(songs); state.batch = null }
         }
         if (!television && detail?.hasCoverEditor == true) {
-            PhonePlaylistSheet({ state.batch = null }) {
+            PhoneCollectionSheet("Playlist actions", { state.batch = null }) {
+                CollectionActionHeading(InterfaceLabel.SignalLibraryActions)
                 PinButton(detail, home) { _, click ->
                     MenuAction(
                         false,
@@ -778,6 +800,15 @@ internal fun ColumnScope.LibraryPlaylistTools(frame: LibraryFrame): Boolean {
                         frame.playlistEdits.editing = true
                     }
                 }
+                if (songs.isNotEmpty() || detail.libraryRadio != null) {
+                    HorizontalDivider()
+                    CollectionActionHeading(InterfaceLabel.SignalPlayback)
+                    detail.libraryRadio?.let { station ->
+                        MenuAction(false, R.drawable.oh_radio, "Playlist radio") { state.batch = null; frame.go(tab, station) }
+                    }
+                    queueActions()
+                    HorizontalDivider()
+                }
                 LibraryCoverAction(frame, detail)
                 if (document?.canShare == true) MenuAction(false, R.drawable.oh_users_round, LocalLanguage.current.active[InterfaceLabel.SharePlaylist]) {
                     state.batch = null; state.tool = PlaylistTool.Sharing(detail, leave = false)
@@ -788,10 +819,6 @@ internal fun ColumnScope.LibraryPlaylistTools(frame: LibraryFrame): Boolean {
                     }
                 }
                 WebDetail(account.webPage(detail), "Open playlist in web app") { state.batch = null }
-                detail.libraryRadio?.let { station ->
-                    MenuAction(false, R.drawable.oh_radio, "Playlist radio") { state.batch = null; frame.go(tab, station) }
-                }
-                queueActions()
                 if (store != null) {
                     home.storageKey?.let { PlaylistShortcutButton(it, detail, menu = true) }
                     if (tracks.isNotEmpty()) {
@@ -821,8 +848,28 @@ internal fun ColumnScope.LibraryPlaylistTools(frame: LibraryFrame): Boolean {
                     }
                 }
             }
+        } else if (!television && detail?.kind == Kind.Genre) {
+            val station = detail.libraryRadio
+            val guide = genreGuide(detail.id)
+            val language = LocalLanguage.current.active
+            PhoneCollectionSheet(detail.title, { state.batch = null }) {
+                if (station != null) MenuAction(false, R.drawable.oh_radio, language[InterfaceLabel.ExploreGenreRadio]) {
+                    state.batch = null
+                    frame.go(tab, station)
+                }
+                if (guide != null) MenuAction(false, R.drawable.oh_tags, language[InterfaceLabel.ExploreGenre]) {
+                    state.batch = null
+                    state.guide = guide
+                }
+                if (songs.isNotEmpty()) {
+                    if (station != null || guide != null) HorizontalDivider()
+                    val count = if (songs.size == 1) InterfaceLabel.SortLoadedTrack else InterfaceLabel.SortLoadedTracks
+                    CollectionActionHeading(language[count].replace("{n}", songs.size.toString()))
+                    queueActions()
+                }
+            }
         } else if (!television && detail?.kind == Kind.Album) {
-            PhoneAlbumActions({ state.batch = null }) {
+            PhoneCollectionSheet("Album actions", { state.batch = null }) {
                 @Composable fun pinRow(pin: Pin) {
                     PinButton(pin, home) { _, click ->
                         val pinned = pin in home.layout
@@ -833,9 +880,16 @@ internal fun ColumnScope.LibraryPlaylistTools(frame: LibraryFrame): Boolean {
                     }
                 }
                 album.profile?.stats?.takeIf { it.isNotBlank() }?.let { Text(it, color = muted) }
-                pinRow(if (store != null && state.ready && !state.failed) detail.remembering(tracks) else detail)
+                CollectionActionHeading(InterfaceLabel.SignalPlayback)
+                queueActions()
                 (album.profile?.radio ?: detail.libraryRadio)?.let { radio ->
                     MenuAction(false, R.drawable.oh_radio, "Play album radio") { state.batch = null; frame.go(tab, radio) }
+                }
+                MenuAction(false, R.drawable.oh_list_music, "Play queue") { state.batch = null; state.quickQueue = true }
+                HorizontalDivider()
+                CollectionActionHeading(InterfaceLabel.SignalLibraryActions)
+                pinRow(if (store != null && state.ready && !state.failed) detail.remembering(tracks) else detail)
+                (album.profile?.radio ?: detail.libraryRadio)?.let { radio ->
                     pinRow(radio)
                 }
                 MenuAction(false, R.drawable.oh_disc_3, "Copies & editions") { state.batch = null; state.editions = true }
@@ -843,7 +897,6 @@ internal fun ColumnScope.LibraryPlaylistTools(frame: LibraryFrame): Boolean {
                 if (frame.showRequests && !account.offlineOnly) album.profile?.group?.let { group ->
                     MenuAction(false, R.drawable.oh_download, "DN downloads") { state.batch = null; state.albumTransfers = group }
                 }
-                queueActions()
                 if (store != null && tracks.isNotEmpty()) {
                     DownloadControl(store, tracks, menu = true)
                     val policy = offline?.index?.policy
@@ -852,12 +905,11 @@ internal fun ColumnScope.LibraryPlaylistTools(frame: LibraryFrame): Boolean {
                         CollectionAction(policy, collection, menu = true) { state.batch = null; state.downloadDraft = it }
                     }
                 }
-                MenuAction(false, R.drawable.oh_list_music, "Play queue") { state.batch = null; state.quickQueue = true }
                 if (!account.offlineOnly && album.profile?.place == AlbumPlace.Yours) state.access?.let { access ->
                     AlbumMembership(account, access, detail, AlbumPlace.Yours, signOut, {
                         state.batch = null
                         state.libraryChanged()
-                    }, inMenu = true)
+                    }, inMenu = true, mine = album.profile?.mineTrackCount)
                 }
             }
         } else AlertDialog(
@@ -874,6 +926,15 @@ internal fun ColumnScope.LibraryPlaylistTools(frame: LibraryFrame): Boolean {
         )
     }
     return false
+}
+
+@Composable
+private fun CollectionActionHeading(label: InterfaceLabel) = CollectionActionHeading(LocalLanguage.current.active[label])
+
+@Composable
+private fun CollectionActionHeading(label: String) {
+    Text(label, Modifier.semantics { heading() }.padding(horizontal = 10.dp, vertical = 8.dp),
+        color = lime, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
 }
 
 @Composable
@@ -1016,6 +1077,7 @@ internal fun LibraryTrackActionsMenu(frame: LibraryFrame, track: Track) {
             },
             songActions = {
                 if (!account.offlineOnly) addToPlaylist()
+                SongMembership(account, track, signOut) { state.actions = null; state.libraryChanged() }
                 if (store != null) DownloadControl(store, listOf(track), single = true, menu = true)
                 links()
                 PinButton(track.pin(), home, specifyKind = true) { label, click ->
@@ -1035,7 +1097,7 @@ internal fun LibraryTrackActionsMenu(frame: LibraryFrame, track: Track) {
                 if (account.offlineOnly) {
                     MenuSectionCard {
                         Text(
-                            "Connect to DroppedNeedle to start a radio or sonic mix.",
+                            LocalLanguage.current.active[InterfaceLabel.QueueMixRadio],
                             Modifier.padding(14.dp),
                             color = muted,
                             style = MaterialTheme.typography.bodyMedium
@@ -1133,19 +1195,23 @@ internal fun LibraryTrackActionsMenu(frame: LibraryFrame, track: Track) {
     )
 }
 
-private fun GuestDJMode.icon(): Int = when (this) {
-    GuestDJMode.Off -> R.drawable.oh_minus
-    GuestDJMode.Twofer -> R.drawable.oh_repeat
-    GuestDJMode.Stretch -> R.drawable.oh_audio_lines
-    GuestDJMode.DeepCuts -> R.drawable.oh_compass
-    GuestDJMode.ArtistMix -> R.drawable.oh_users_round
-    GuestDJMode.OfflineLocal -> R.drawable.oh_download
+@Composable
+internal fun availableMixModes(library: LibraryPlayer, offlineOnly: Boolean): List<GuestDJMode> {
+    val sound by library.soundMixesAvailable.collectAsState()
+    LaunchedEffect(library, offlineOnly) { if (!offlineOnly) library.checkSoundMixes() }
+    return GuestDJMode.entries.filter { mode ->
+        !mode.serverOnly || (!offlineOnly && sound == true && (mode != GuestDJMode.Scout || library.scoutAvailable))
+    }
 }
 
 @Composable
 internal fun GuestDJCard(library: LibraryPlayer, offlineOnly: Boolean) {
     val activeMode by library.guestDJ.collectAsState()
-    val hasDownloads = library.downloads?.status?.collectAsState()?.value?.songs?.isNotEmpty() == true
+    val language = LocalLanguage.current.active
+    val jam by library.listeningAlong.collectAsState()
+    val downloads = library.downloads?.status?.collectAsState()?.value
+    val empty = downloads?.ready == true && downloads.songs.isEmpty()
+    val status = language[if (jam != null) InterfaceLabel.QueueMixJam else InterfaceLabel.QueueMixHint]
     MenuSectionCard {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1155,42 +1221,28 @@ internal fun GuestDJCard(library: LibraryPlayer, offlineOnly: Boolean) {
             Icon(painterResource(R.drawable.oh_headphones), null, Modifier.size(20.dp), tint = lime)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    "Queue Mix",
+                    language[InterfaceLabel.QueueMixTitle],
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = lettering
                 )
                 Text(
-                    if (activeMode.active) activeMode.description else "Add songs between the tracks in your queue.",
+                    status,
                     style = MaterialTheme.typography.bodySmall,
-                    color = muted,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Surface(
-                color = if (activeMode.active) actionFill else phoneRaised,
-                contentColor = if (activeMode.active) actionInk else muted,
-                shape = CircleShape
-            ) {
-                Text(
-                    activeMode.label,
-                    Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = muted
                 )
             }
         }
         MenuRowDivider()
-        GuestDJMode.entries.forEachIndexed { index, mode ->
+        val modes = availableMixModes(library, offlineOnly)
+        modes.forEachIndexed { index, mode ->
             val available = !offlineOnly || !mode.requiresNetwork
             val selected = mode == activeMode
             val subtitle = when {
-                !available -> "Connect to DroppedNeedle to use"
-                mode == GuestDJMode.OfflineLocal && !hasDownloads -> "Needs downloaded tracks on this device"
-                else -> mode.description
+                selected && !available -> language[InterfaceLabel.QueueMixLocal]
+                !available -> language[InterfaceLabel.QueueMixConnected]
+                mode == GuestDJMode.OfflineLocal && empty -> language[InterfaceLabel.QueueMixEmpty]
+                else -> mode.description(language)
             }
             Row(
                 Modifier
@@ -1206,7 +1258,7 @@ internal fun GuestDJCard(library: LibraryPlayer, offlineOnly: Boolean) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Icon(
-                    painterResource(mode.icon()),
+                    painterResource(mode.queueIcon()),
                     null,
                     Modifier.size(19.dp),
                     tint = when {
@@ -1217,35 +1269,31 @@ internal fun GuestDJCard(library: LibraryPlayer, offlineOnly: Boolean) {
                 )
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        mode.label,
+                        mode.label(language),
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         color = when {
                             selected -> lime
                             available -> lettering
-                            else -> muted.copy(alpha = 0.55f)
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                            else -> muted
+                        }
                     )
                     Text(
                         subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (available) muted else muted.copy(alpha = 0.45f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        color = muted
                     )
                 }
                 if (selected) {
                     Icon(
                         painterResource(R.drawable.oh_check),
-                        contentDescription = "Active",
+                        contentDescription = null,
                         modifier = Modifier.size(18.dp),
                         tint = lime
                     )
                 }
             }
-            if (index < GuestDJMode.entries.lastIndex) MenuRowDivider()
+            if (index < modes.lastIndex) MenuRowDivider()
         }
     }
 }

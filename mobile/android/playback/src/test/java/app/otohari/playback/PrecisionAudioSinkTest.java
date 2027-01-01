@@ -235,6 +235,26 @@ public final class PrecisionAudioSinkTest {
                         new app.otohari.core.Loudness(), null, null, null))).build();
     }
 
+    @Test public void usbDirectModeRespectsManualFadesAndPerSongOverride() throws Exception {
+        gain.usbExclusiveMode = true;
+        PrecisionAudioSink full = new PrecisionAudioSink(new FadingAudioSink(output, gain), gain,
+                (r, c) -> true, (r, c, e) -> new PrecisionAudioSink.UsbDirectProbe(true, true, "DAC", null));
+        full.configure(song(C.ENCODING_PCM_FLOAT, 10.0), 0, null);
+        full.setOutputStreamOffsetUs(PTS);
+        assertTrue(gain.usbOutput.getValue().getBitPerfectActive());
+
+        gain.fades = gain.fades.changing(null, new app.otohari.core.TrackFades(500, 0));
+        assertTrue(full.handleBuffer(floats(1, -1), PTS + 250000, 1));
+        assertFalse(gain.usbOutput.getValue().getBitPerfectActive());
+        assertArrayEquals(new float[]{.5f, -.5f}, output.floats(), 0f);
+
+        gain.fades = gain.fades.changing("a", new app.otohari.core.TrackFades());
+        output.written.reset();
+        assertTrue(full.handleBuffer(floats(1, -1), PTS + 250000, 1));
+        assertTrue(gain.usbOutput.getValue().getBitPerfectActive());
+        assertArrayEquals(new float[]{1, -1}, output.floats(), 0f);
+    }
+
     @Test public void albumJoinBypassesBothRampsAndASeekRestoresTheIntro() throws Exception {
         checkProtectedEdge(false);
     }

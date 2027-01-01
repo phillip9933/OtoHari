@@ -79,6 +79,7 @@ internal fun playlistPicks(json: JSONObject, ownedOnly: Boolean = false) = json.
 
 /** Read only the missing summary lists, independently of the visible Home rows.
  * A heading-only shortcut has no data. Device rules never require a DN request. */
+@ConsistentCopyVisibility
 data class PinnedCovers private constructor(val shelves: List<HomeShelf>, val keys: Set<String>) {
     companion object {
         fun needed(layout: HomeLayout, headings: Set<HomeShelf>): PinnedCovers? {

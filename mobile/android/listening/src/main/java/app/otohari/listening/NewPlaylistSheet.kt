@@ -22,7 +22,8 @@ internal class PlaylistCreation {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun PlaylistEditorSheet(target: Pin?, close: () -> Unit, content: @Composable ColumnScope.(PlaylistCreation) -> Unit) {
+internal fun PlaylistEditorSheet(target: Pin?, close: () -> Unit,
+                                 content: @Composable ColumnScope.(PlaylistCreation) -> Unit) {
     val creation = remember(target?.key) { PlaylistCreation() }
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true,
         confirmValueChange = { it != SheetValue.Hidden || !creation.saving.value })

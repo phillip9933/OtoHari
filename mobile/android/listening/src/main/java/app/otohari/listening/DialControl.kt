@@ -53,6 +53,10 @@ internal fun DialFace(tile: PlayerTile, fraction: Float, caption: String, modifi
     val face = panel
     val ticks = tile.knobStyle == "listening-room"
     val progress = fraction.coerceIn(0f, 1f)
+    if (LocalClassicWalnut.current != null && tile.field == PlayerField.Volume && tile.knobStyle == null && controls == null) {
+        ClassicVolume(tile, progress, caption, modifier)
+        return
+    }
     Box(modifier, contentAlignment = Alignment.Center) {
         val sizing = if (tile.appearance.iconMode == "fill") Modifier.aspectRatio(1f) else Modifier.size(tile.diameter.dp)
         BoxWithConstraints(sizing, contentAlignment = Alignment.Center) {

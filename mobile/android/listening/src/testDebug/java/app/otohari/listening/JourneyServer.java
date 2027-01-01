@@ -111,6 +111,7 @@ final class JourneyServer {
     volatile boolean includeSuggestion;
     volatile String soundPreview;
     volatile String discoverDocument;
+    volatile boolean soundTools;
     volatile String registry;
     volatile String homeWidgetLayout;
     volatile String favorites;
@@ -168,6 +169,7 @@ final class JourneyServer {
     final java.util.concurrent.atomic.AtomicInteger sharedCoverReads = new java.util.concurrent.atomic.AtomicInteger();
     final java.util.List<String> suggestionSeeds = new java.util.concurrent.CopyOnWriteArrayList<>();
     final java.util.List<String> playlistReads = new java.util.concurrent.CopyOnWriteArrayList<>();
+    volatile int sampleRating = 4;
     final java.util.Map<String, byte[]> sampleCovers = new java.util.HashMap<>();
     final java.util.List<String> swipeAlbums = new java.util.concurrent.CopyOnWriteArrayList<>();
     volatile boolean swipeSongs;
@@ -252,7 +254,15 @@ final class JourneyServer {
     }
     final java.util.List<String> searches = new java.util.concurrent.CopyOnWriteArrayList<>();
     final java.util.concurrent.atomic.AtomicInteger profileWrites = new java.util.concurrent.atomic.AtomicInteger();
+    volatile String spotifyListing;
+    volatile int spotifyReads;
+    volatile String spotifyPost;
     volatile boolean playlistFixture;
+    volatile int folderReads;
+    volatile String parentFolderName = "Personal";
+    volatile boolean folderUnfiled, noFolders, failSecondMove, createdFolder;
+    volatile int folderWrites;
+    volatile String firstFolder = "child", secondFolder;
     volatile String createdPlaylist;
     final java.util.List<String> imported = new java.util.concurrent.CopyOnWriteArrayList<>();
     volatile boolean ruleGroups, rulesUnavailable;
@@ -645,6 +655,51 @@ final class JourneyServer {
             }
             if (allowAppends && request.url().encodedPath().equals("/dn/api/v3/playlists/reorder/tracks"))
                 return editPlaylist(request);
+            if (spotifyListing != null && request.url().encodedPath().startsWith("/dn/api/v3/acquire/spotify/")) {
+                if (request.method().equals("GET") && request.url().encodedPath().endsWith("/playlists")) {
+                    spotifyReads++;
+                    return new Reply(200, spotifyListing.getBytes(StandardCharsets.UTF_8), "application/json");
+                }
+                if (!request.method().equals("POST") || spotifyPost != null)
+                    throw new AssertionError("Unexpected Spotify mutation");
+                spotifyPost = request.url().encodedPath();
+                return new Reply(200, "{\"playlist_id\":\"existing\"}".getBytes(StandardCharsets.UTF_8), "application/json");
+            }
+            if (playlistFixture && (request.url().encodedPath().equals("/dn/api/v3/playlist-folders") ||
+                    request.url().encodedPath().matches("/dn/api/v3/playlists/(reorder|new)/folder"))) {
+                if (noFolders) return new Reply(404, new byte[0], "application/json");
+                try {
+                    if (request.method().equals("GET")) folderReads++;
+                    else {
+                        var buffer = new okio.Buffer();
+                        request.body().writeTo(buffer);
+                        var body = new org.json.JSONObject(buffer.readUtf8());
+                        if (request.method().equals("POST") && request.url().encodedPath().endsWith("/playlist-folders")) {
+                            if (!body.getString("name").equals("Late night") || createdFolder)
+                                throw new AssertionError("Unexpected folder creation");
+                            createdFolder = true;
+                        } else if (request.method().equals("PUT") && request.url().encodedPath().endsWith("/folder")) {
+                            if (++folderWrites == 2 && failSecondMove) return new Reply(409, new byte[0], "application/json");
+                            var target = body.get("folder_id").equals(org.json.JSONObject.NULL) ? null : body.getString("folder_id");
+                            if (request.url().encodedPath().endsWith("/reorder/folder")) {
+                                firstFolder = target;
+                                folderUnfiled = target == null;
+                            } else secondFolder = target;
+                        } else throw new AssertionError("Unexpected folder mutation");
+                    }
+                    var entries = new org.json.JSONArray();
+                    if (firstFolder != null)
+                        entries.put(new org.json.JSONObject().put("folder_id", firstFolder).put("playlist_id", "reorder"));
+                    if (secondFolder != null)
+                        entries.put(new org.json.JSONObject().put("folder_id", secondFolder).put("playlist_id", "new"));
+                    var snapshot = """
+                        {"folders":[{"id":"parent","name":%s},{"id":"child","name":"Favourites","parent_id":"parent"}%s],
+                         "placements":%s}
+                        """.formatted(org.json.JSONObject.quote(parentFolderName),
+                            createdFolder ? ",{\"id\":\"created\",\"name\":\"Late night\"}" : "", entries);
+                    return new Reply(200, snapshot.getBytes(StandardCharsets.UTF_8), "application/json");
+                } catch (Exception e) { throw new AssertionError(e); }
+            }
             if (playlistFixture && (request.url().encodedPath().equals("/dn/api/v3/playlists") ||
                     request.url().encodedPath().equals("/dn/api/v3/playlists/import") ||
                     request.url().encodedPath().startsWith("/dn/api/v3/smart-playlists")))
@@ -956,7 +1011,16 @@ final class JourneyServer {
                 case "/dn/api/v3/albums/track-popularity" -> """
                     {"recordings":{"11111111-1111-4111-8111-111111111111":{"listeners":21,"listens":306}}}
                     """;
-                case "/dn/api/v3/ratings/lookup" -> sampleCovers.isEmpty() ? null : "{\"tracks\":{\"1\":4}}";
+                case "/dn/api/v3/ratings/lookup" -> sampleCovers.isEmpty() ? null : "{\"tracks\":{\"1\":" + sampleRating + "}}";
+                case "/dn/api/v3/ratings/track/1" -> {
+                    if (sampleCovers.isEmpty() || !request.method().equals("PUT")) throw new AssertionError("Unexpected rating");
+                    try {
+                        okio.Buffer buffer = new okio.Buffer();
+                        request.body().writeTo(buffer);
+                        sampleRating = new org.json.JSONObject(buffer.readUtf8()).getInt("rating");
+                    } catch (Exception e) { throw new AssertionError(e); }
+                    yield "{\"kind\":\"track\",\"item_id\":\"1\",\"rating\":" + sampleRating + "}";
+                }
                 case "/dn/api/v3/playback/conversion" -> conversion != null ? conversion : quickPanels ? "{\"conversion\":\"off\"}" : null;
                 case "/dn/api/v3/library/stats" -> libraryStats;
                 case "/dn/api/v3/library/artists" -> quickPanels ?
@@ -1080,6 +1144,29 @@ final class JourneyServer {
                     """;
                 case "/dn/api/v3/library/tracks/fresh-seed/similar" -> """
                     {"tracks":[{"track_id":"fresh-match","title":"New match","artist_name":"Band"}]}
+                    """;
+                case "/dn/api/v3/sound/status" -> soundTools ? """
+                    {"enabled":true,"albums_mapped":1,"analysed_count":12}
+                    """ : null;
+                case "/dn/api/v3/sound/journey" -> """
+                    {"steps":[{"track_id":"seed","title":"First","album_id":"a","place":"yours","playable":true},
+                              {"track_id":"mid","title":"Bridge song","album_id":"b","place":"yours","playable":true,"smoothness_pct":93},
+                              {"track_id":"fresh-seed","title":"River road","album_id":"c","place":"yours","playable":true,"smoothness_pct":76}],
+                     "weakest_hop_index":2}
+                    """;
+                case "/dn/api/v3/sound/clock" -> """
+                    {"hourly_plays":[0,0,0,0,0,0,1,1,2,3,4,0,0,0,0,0,0,0,0,0,0,0,0,0],"current_slot":"morning",
+                     "mixes":[{"slot":"morning","name":"Early light","tracks":[{"track_id":"x","album_id":"a",
+                     "title":"Morning song","artist_name":"River","playable":true,"place":"yours"}]}]}
+                    """;
+                case "/dn/api/v3/sound/map" -> """
+                    {"xs":[0],"ys":[0],"album_ids":["a"],"primary_tags":[0],"regions":[]}
+                    """;
+                case "/dn/api/v3/sound/map/inspect" -> """
+                    {"albums":[{"title":"Region album","album_id":"a","place":"yours","playable":true}]}
+                    """;
+                case "/dn/api/v3/sound/map/tracks" -> """
+                    {"tracks":[{"track_id":"x","album_id":"a","title":"Map song","artist_name":"Band","playable":true,"place":"yours"}]}
                     """;
                 case "/dn/api/v3/library/tracks/seed/similar" -> """
                     {"tracks":[{"track_id":"match","title":"Sunrise","artist_name":"Band","closeness":"very_close"},

@@ -55,10 +55,13 @@ final class PrecisionAudioSink extends ForwardingAudioSink {
     private final DirectSupport directSupport;
     private PlaybackParameters parameters = PlaybackParameters.DEFAULT;
     private boolean skipSilence, floatAvailable, floatRejected;
-    private boolean bitPerfectActive, directRejected, nativeDirectPass;
+    private boolean nativeDirectPass, directPending, lastNeedsProcessing, lastTrackFades;
+    private long lastUsbRoute;
+    private UsbDirectProbe usbProbe;
+    private String usbFallback;
     private Format source, standardFormat;
     private int[] channelMap;
-    private int bufferSize, outputEncoding, standardChannels;
+    private int bufferSize, outputEncoding;
     private boolean lastUsbExclusive;
     private ByteBuffer pending;
     private int pendingStart;
@@ -211,59 +214,39 @@ final class PrecisionAudioSink extends ForwardingAudioSink {
         return skipSilence || gain.currentSettings().skipSilence || !PlaybackParameters.DEFAULT.equals(parameters);
     }
 
-    private void evaluateUsbBitPerfect(Format format, int resolvedChannels, int outEncoding) {
-        directRejected = false;
-        nativeDirectPass = false;
-        if (!gain.usbExclusiveMode) {
-            bitPerfectActive = false;
-            gain.bitPerfectBypass = false;
-            gain.usbFallbackReason = null;
-            gain.activeSampleRate = format.sampleRate;
-            gain.activeBitDepth = bitDepthOf(outEncoding);
-            gain.activeEncodingLabel = encodingLabel(outEncoding);
-            gain.notifyUsbState();
-            return;
-        }
-        UsbDirectProbe probe = directSupport.probe(format.sampleRate, resolvedChannels, format.pcmEncoding);
-        gain.usbDacConnected = probe.usbConnected;
-        gain.usbDeviceName = probe.deviceName;
-        if (!probe.usbConnected) {
-            bitPerfectActive = false;
-            gain.bitPerfectBypass = false;
-            gain.usbFallbackReason = "No USB DAC connected";
-            gain.activeSampleRate = format.sampleRate;
-            gain.activeBitDepth = bitDepthOf(outEncoding);
-            gain.activeEncodingLabel = encodingLabel(outEncoding);
-            gain.notifyUsbState();
-            return;
-        }
-        if (!PlaybackParameters.DEFAULT.equals(parameters) || skipSilence) {
-            bitPerfectActive = false;
-            gain.bitPerfectBypass = false;
-            gain.usbFallbackReason = "Playback speed must be 1.0× for bit-perfect mode";
-            gain.activeSampleRate = format.sampleRate;
-            gain.activeBitDepth = bitDepthOf(outEncoding);
-            gain.activeEncodingLabel = encodingLabel(outEncoding);
-            gain.notifyUsbState();
-            return;
-        }
-        if (!probe.supported) {
-            bitPerfectActive = false;
-            gain.bitPerfectBypass = false;
-            gain.usbFallbackReason = probe.fallbackReason;
-            gain.activeSampleRate = format.sampleRate;
-            gain.activeBitDepth = bitDepthOf(outEncoding);
-            gain.activeEncodingLabel = encodingLabel(outEncoding);
-            gain.notifyUsbState();
-            return;
-        }
-        bitPerfectActive = true;
-        gain.bitPerfectBypass = true;
-        gain.usbFallbackReason = null;
-        gain.activeSampleRate = format.sampleRate;
-        gain.activeBitDepth = bitDepthOf(format.pcmEncoding);
-        gain.activeEncodingLabel = encodingLabel(format.pcmEncoding);
-        gain.notifyUsbState();
+    private boolean canUseDirect(Format format) {
+        lastUsbExclusive = gain.usbExclusiveMode;
+        lastUsbRoute = gain.usbRouteRevision;
+        lastNeedsProcessing = standardProcessingNeeded();
+        usbProbe = null;
+        usbFallback = null;
+        if (!lastUsbExclusive) return false;
+        lastTrackFades = gain.hasTrackFades();
+        int channels = channelMap == null ? format.channelCount : channelMap.length;
+        usbProbe = directSupport.probe(format.sampleRate, channels, format.pcmEncoding);
+        if (!usbProbe.usbConnected) usbFallback = "No USB DAC connected";
+        else if (!usbProbe.supported) usbFallback = usbProbe.fallbackReason != null
+                ? usbProbe.fallbackReason : "Direct PCM unavailable";
+        else if (lastTrackFades) usbFallback = "Track fades require standard PCM processing";
+        else if (lastNeedsProcessing) usbFallback = "Direct PCM requires normal speed and silence skipping off";
+        else if (format.encoderDelay != 0 || format.encoderPadding != 0)
+            usbFallback = "Encoder trimming requires standard PCM processing";
+        else if (channelMap != null || !MimeTypes.AUDIO_RAW.equals(format.sampleMimeType)
+                || super.getFormatSupport(format) != SINK_FORMAT_SUPPORTED_DIRECTLY)
+            usbFallback = "Audio output requires PCM conversion";
+        return usbFallback == null;
+    }
+
+    private void publishOutput(Format format, boolean direct) {
+        gain.publishUsbOutput(new UsbDacState(
+                usbProbe != null && usbProbe.usbConnected, usbProbe == null ? null : usbProbe.deviceName,
+                lastUsbExclusive, direct, usbFallback, format.sampleRate,
+                bitDepthOf(format.pcmEncoding), encodingLabel(format.pcmEncoding)));
+    }
+
+    private void clearOutput() {
+        nativeDirectPass = directPending = false;
+        gain.publishUsbOutput(new UsbDacState());
     }
 
     @Override public int getFormatSupport(Format format) {
@@ -277,63 +260,53 @@ final class PrecisionAudioSink extends ForwardingAudioSink {
     @Override public void configure(Format format, int specifiedBufferSize, int[] channels)
             throws ConfigurationException {
         gain.bind(format);
-        int resolvedChannels = channels == null ? format.channelCount : channels.length;
-        if (!MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) || !Util.isEncodingHighResolutionPcm(format.pcmEncoding)) {
-            standardFormat = format;
-            standardChannels = Math.max(1, resolvedChannels);
-            lastUsbExclusive = gain.usbExclusiveMode;
-            evaluateUsbBitPerfect(format, standardChannels, format.pcmEncoding);
-            super.configure(format, specifiedBufferSize, channels);
-            source = null;
-            forwardProcessingSettings();
-            return;
-        }
-        standardFormat = null;
-        lastUsbExclusive = gain.usbExclusiveMode;
-        if (format.channelCount <= 0) throw new ConfigurationException("Invalid PCM channel count.", format);
-        source = format;
         channelMap = channels;
         bufferSize = specifiedBufferSize;
-        if (frameBuf.length < format.channelCount) frameBuf = new double[format.channelCount];
-        // A speed or silence-skip change can reconfigure the output partway through a track.
-        // Keep trimmed streams in the standard pipeline so that never reapplies encoder padding.
-        floatAvailable = format.encoderDelay == 0 && format.encoderPadding == 0
-                && floatSupport.supports(format.sampleRate, resolvedChannels);
-        evaluateUsbBitPerfect(format, resolvedChannels, desiredEncoding());
-        if (bitPerfectActive && format.encoderDelay == 0 && format.encoderPadding == 0
-                && super.getFormatSupport(format) == SINK_FORMAT_SUPPORTED_DIRECTLY) {
-            try {
-                dsp.reset();
-                super.configure(format, bufferSize, channelMap);
-                outputEncoding = format.pcmEncoding;
-                nativeDirectPass = true;
-                forwardProcessingSettings();
-                return;
-            } catch (ConfigurationException ignored) {
-                nativeDirectPass = false;
-            }
-        }
+        nativeDirectPass = directPending = false;
         try {
-            configureOutput(desiredEncoding());
-        } catch (ConfigurationException failure) {
-            if (!bitPerfectActive) throw failure;
-            fallbackFromBitPerfect("USB DAC rejected direct PCM configuration");
-            configureOutput(desiredEncoding());
+            if (!MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) || !Util.isEncodingHighResolutionPcm(format.pcmEncoding)) {
+                source = null;
+                standardFormat = format;
+                boolean direct = canUseDirect(format);
+                super.configure(format, bufferSize, channels);
+                forwardProcessingSettings();
+                publishOutput(format, direct);
+                return;
+            }
+            standardFormat = null;
+            if (format.channelCount <= 0) throw new ConfigurationException("Invalid PCM channel count.", format);
+            source = format;
+            if (frameBuf.length < format.channelCount) frameBuf = new double[format.channelCount];
+            // Keep padded streams in the same processing pipeline throughout the track.
+            floatAvailable = format.encoderDelay == 0 && format.encoderPadding == 0
+                    && floatSupport.supports(format.sampleRate, channels == null ? format.channelCount : channels.length);
+            configurePrecisionOutput();
+        } catch (ConfigurationException | RuntimeException failure) {
+            clearOutput();
+            throw failure;
         }
     }
 
-    private void fallbackFromBitPerfect(String reason) {
-        directRejected = true;
-        bitPerfectActive = false;
+    private void configurePrecisionOutput() throws ConfigurationException {
         nativeDirectPass = false;
-        gain.bitPerfectBypass = false;
-        gain.usbFallbackReason = reason;
-        gain.notifyUsbState();
+        if (canUseDirect(source)) {
+            try {
+                dsp.reset();
+                super.configure(source, bufferSize, channelMap);
+                outputEncoding = source.pcmEncoding;
+                forwardProcessingSettings();
+                nativeDirectPass = true;
+                publishOutput(source, true);
+                return;
+            } catch (ConfigurationException rejected) {
+                usbFallback = "USB DAC rejected direct PCM configuration";
+            }
+        }
+        configureOutput(desiredEncoding());
     }
 
     private int desiredEncoding() {
-        boolean bypassForBitPerfect = gain.usbExclusiveMode && !directRejected && bitPerfectActive;
-        return floatAvailable && !floatRejected && (bypassForBitPerfect || !standardProcessingNeeded())
+        return floatAvailable && !floatRejected && !standardProcessingNeeded()
                 ? C.ENCODING_PCM_FLOAT : C.ENCODING_PCM_16BIT;
     }
 
@@ -342,11 +315,8 @@ final class PrecisionAudioSink extends ForwardingAudioSink {
         dsp.reset();
         super.configure(format, bufferSize, channelMap);
         outputEncoding = encoding;
-        gain.activeSampleRate = source.sampleRate;
-        gain.activeBitDepth = bitDepthOf(bitPerfectActive ? source.pcmEncoding : encoding);
-        gain.activeEncodingLabel = encodingLabel(bitPerfectActive ? source.pcmEncoding : encoding);
-        gain.notifyUsbState();
         forwardProcessingSettings();
+        publishOutput(format, false);
     }
 
     private void forwardProcessingSettings() {
@@ -370,32 +340,39 @@ final class PrecisionAudioSink extends ForwardingAudioSink {
 
     @Override public boolean handleBuffer(ByteBuffer buffer, long timeUs, int units)
             throws InitializationException, WriteException {
-        if (source == null) {
-            if (standardFormat != null && lastUsbExclusive != gain.usbExclusiveMode) {
-                lastUsbExclusive = gain.usbExclusiveMode;
-                evaluateUsbBitPerfect(standardFormat, standardChannels, standardFormat.pcmEncoding);
+        // Never reconfigure a partially consumed buffer. Probe once per route or
+        // processing change, not on every buffer when the DAC rejects a format.
+        if (pending == null && !directPending && (lastUsbExclusive != gain.usbExclusiveMode
+                || (gain.usbExclusiveMode && (lastUsbRoute != gain.usbRouteRevision
+                        || lastNeedsProcessing != standardProcessingNeeded() || lastTrackFades != gain.hasTrackFades())))) {
+            if (source != null) {
+                try {
+                    configurePrecisionOutput();
+                } catch (ConfigurationException failure) {
+                    clearOutput();
+                    throw initializationFailure(desiredEncoding(), failure);
+                }
+            } else if (standardFormat != null) {
+                publishOutput(standardFormat, canUseDirect(standardFormat));
             }
-            return super.handleBuffer(buffer, timeUs, units);
         }
-        if (nativeDirectPass) {
+        if (source == null || nativeDirectPass) {
             try {
-                return super.handleBuffer(buffer, timeUs, units);
+                directPending = !super.handleBuffer(buffer, timeUs, units);
+                return !directPending;
             } catch (InitializationException rejected) {
-                fallbackFromBitPerfect("USB DAC rejected direct PCM playback");
+                boolean retry = nativeDirectPass && !directPending;
+                clearOutput();
+                if (!retry) throw rejected;
+                usbFallback = "USB DAC rejected direct PCM playback";
+                if (source.pcmEncoding == C.ENCODING_PCM_FLOAT) floatRejected = true;
                 changeOutput(desiredEncoding());
-                return handleBuffer(buffer, timeUs, units);
+            } catch (WriteException failure) {
+                clearOutput();
+                throw failure;
             }
         }
         if (pending == null) {
-            if (!gain.usbExclusiveMode && bitPerfectActive) {
-                bitPerfectActive = false;
-                gain.bitPerfectBypass = false;
-                gain.usbFallbackReason = null;
-                gain.notifyUsbState();
-            } else if (gain.usbExclusiveMode && !bitPerfectActive && !directRejected && source != null) {
-                int resolvedChannels = channelMap == null ? source.channelCount : channelMap.length;
-                evaluateUsbBitPerfect(source, resolvedChannels, outputEncoding);
-            }
             int desired = desiredEncoding();
             if (desired != outputEncoding) changeOutput(desired);
             prepare(buffer);
@@ -433,7 +410,6 @@ final class PrecisionAudioSink extends ForwardingAudioSink {
         } catch (InitializationException rejected) {
             // Initialization failed before the sink accepted samples. Retry those same samples once.
             if (outputEncoding != C.ENCODING_PCM_FLOAT || converted.position() != 0) throw rejected;
-            if (bitPerfectActive) fallbackFromBitPerfect("USB DAC rejected float PCM handoff");
             floatRejected = true;
             try {
                 changeOutput(C.ENCODING_PCM_16BIT);
@@ -450,10 +426,15 @@ final class PrecisionAudioSink extends ForwardingAudioSink {
         try {
             configureOutput(encoding);
         } catch (ConfigurationException error) {
-            throw new InitializationException(AudioTrack.STATE_UNINITIALIZED, source.sampleRate,
-                    channelMask(channelMap == null ? source.channelCount : channelMap.length),
-                    encoding, bufferSize, source, false, error);
+            clearOutput();
+            throw initializationFailure(encoding, error);
         }
+    }
+
+    private InitializationException initializationFailure(int encoding, ConfigurationException error) {
+        return new InitializationException(AudioTrack.STATE_UNINITIALIZED, source.sampleRate,
+                channelMask(channelMap == null ? source.channelCount : channelMap.length),
+                encoding, bufferSize, source, false, error);
     }
 
     private void prepare(ByteBuffer buffer) {
@@ -470,8 +451,7 @@ final class PrecisionAudioSink extends ForwardingAudioSink {
                 encoding == C.ENCODING_PCM_24BIT_BIG_ENDIAN || encoding == C.ENCODING_PCM_32BIT_BIG_ENDIAN
                         ? ByteOrder.BIG_ENDIAN : ByteOrder.LITTLE_ENDIAN);
         // In standard mode the existing 16-bit processor applies the DSP chain.
-        boolean bypass = bitPerfectActive || gain.bitPerfectBypass;
-        boolean runDsp = floats && dsp.prepare(gain.currentSettings(), source.sampleRate, channels, bypass);
+        boolean runDsp = floats && dsp.prepare(gain.currentSettings(), source.sampleRate, channels, false);
         if (frameBuf.length < channels) frameBuf = new double[channels];
         int frameBytes = channels * inputBytes;
         while (samples.remaining() >= frameBytes) {
@@ -503,12 +483,14 @@ final class PrecisionAudioSink extends ForwardingAudioSink {
     }
 
     @Override public void flush() {
+        directPending = false;
         pending = null;
         dsp.reset();
         super.flush();
     }
 
     @Override public void reset() {
+        clearOutput();
         pending = null;
         source = null;
         standardFormat = null;

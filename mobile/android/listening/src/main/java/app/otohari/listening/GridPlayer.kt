@@ -31,10 +31,22 @@ import app.otohari.playback.LibraryPlayer
 import app.otohari.playback.RadioStatus
 import kotlinx.coroutines.delay
 
+internal const val GRID_SAMPLE_MS = 300
+
 private data class GridLayoutSignature(
     val grid: PlayerGrid,
     val orientation: Int
 )
+
+@Composable
+private fun PlayerTileSurface(tile: PlayerTile, surface: Modifier, content: @Composable () -> Unit) {
+    Box(Modifier.fillMaxSize().padding(tile.contentPadding.dp).tileBoxStyle(tile).then(surface),
+        contentAlignment = Alignment.Center) {
+        // Narrow custom caps inside the control, keeping the full button accessible.
+        if (tile.frameInsideKey && (LocalDeckKey.current != null || LocalPhoneGridButton.current != null)) content()
+        else TileContent(tile, content)
+    }
+}
 
 @Composable
 private fun UpNextKey(tile: PlayerTile, fallback: String, open: () -> Unit) {
@@ -62,15 +74,16 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
     val jam by library.listeningAlong.collectAsState()
     val finding = radio == RadioStatus.Finding
     val mode by library.preferences.visualizer.collectAsState()
-    var position by remember(track) { mutableLongStateOf(player.currentPosition) }
-    var length by remember(track) { mutableLongStateOf(library.duration) }
-    var buffered by remember(track) { mutableLongStateOf(library.availablePosition) }
+    val occurrence by library.occurrence.collectAsState()
+    var position by remember(track, occurrence) { mutableLongStateOf(player.currentPosition) }
+    var length by remember(track, occurrence) { mutableLongStateOf(library.duration) }
+    var buffered by remember(track, occurrence) { mutableLongStateOf(library.availablePosition) }
     // Media3 state is not observable by Compose. Refresh even when the duration
     // and playWhenReady stay unchanged while a stream starts or recovers.
     var buffering by remember(player, track) { mutableStateOf(player.playbackState == androidx.media3.common.Player.STATE_BUFFERING) }
     var failed by remember(player, track) { mutableStateOf(library.playbackFailed) }
     var seekable by remember(track) { mutableStateOf(false) }
-    if (active || waveformActive) LaunchedEffect(player, track) {
+    if (active || waveformActive) LaunchedEffect(player, track, occurrence) {
         while (true) {
             buffering = player.playbackState == androidx.media3.common.Player.STATE_BUFFERING
             failed = library.playbackFailed
@@ -78,7 +91,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
             position = player.currentPosition
             length = library.duration
             seekable = library.seekable && length > 0
-            delay(300)
+            delay(GRID_SAMPLE_MS.toLong())
         }
     }
     val peaks = waveformPeaks(library, track, length, waveformActive, requested = grid.usesWaveform)
@@ -101,6 +114,7 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
     fun renderGrid(activeGrid: PlayerGrid) {
         val target = remember(activeGrid) { DeckTarget(focus) }
         val immersive = activeGrid.immersive
+        val headerMode = activeGrid.phoneHeader(windowTarget(television), lyricPanel.open)
         val fallback = activeGrid.needsToggle && !target.attached
         if (television && active && (!immersive || activeGrid.splitTransport || activeGrid.displayTiles.any { it.field == PlayerField.Toggle })) {
             LaunchedEffect(activeGrid, fallback) {
@@ -126,17 +140,18 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                     val surface = if (tile.showsFader)
                         Modifier.background(Color(0xff1b2328).copy(alpha = (tile.appearance.faderOpacity ?: 100) / 100f), RoundedCornerShape(6.dp))
                     else Modifier
-                    Box(Modifier.fillMaxSize().padding(tile.padding.dp).tileBoxStyle(tile).then(surface), contentAlignment = Alignment.Center) {
+                    PlayerTileSurface(tile, surface) {
                         when (tile.field) {
                             PlayerField.Fireplace -> Fireplace(tile, active, if (active) fireplaceVolume(tile, library) else 0f, immersive = immersive)
                             PlayerField.Clock -> PlayerClock(tile, active)
+                            PlayerField.Vu -> StereoVu(library, active)
                             PlayerField.Artwork -> CompositionLocalProvider(LocalDeckArtwork provides tile,
                                 LocalDeckTarget provides target.takeIf { activeGrid.needsToggle && deck }) {
                                 ArtworkOrLyrics(lyricPanel, Modifier.fillMaxSize(), account, library, track, lyrics) {
                                     val skin = activeGrid.skin
                                     if (skin != null && skin.media != "original" && !mode.audioReactive) {
                                         SkinArtwork(skin, tile, Modifier.fillMaxSize().trackSwipe(library, !television),
-                                            library, active, (position.toFloat() / length.coerceAtLeast(1)).coerceIn(0f, 1f))
+                                            library, active, if (length > 0) position.toDouble() / length else 0.0, occurrence)
                                     } else DeckPlacement {
                                         val cover = when {
                                             television || !tile.fadedCover -> Modifier.aspectRatio(1f)
@@ -270,8 +285,8 @@ internal fun GridPlayer(grid: PlayerGrid, account: DroppedNeedle.Session, librar
                 Column(colModifier, content = body)
             }
         } else Box(swipe) {
-            if (activeGrid.hasCustomBackground) GridBackgroundOverlay(activeGrid, library, track, Modifier.matchParentSize())
-            PhoneGridFrame(activeGrid, activeGrid.overlayHeader && !lyricPanel.open,
+            if (activeGrid.hasCustomBackground && headerMode != PhoneHeaderMode.Corner) GridBackgroundOverlay(activeGrid, library, track, Modifier.matchParentSize())
+            PhoneGridFrame(activeGrid, headerMode,
                 openQueue = showQueue, header = { PhonePlaybackHeader(library, activeGrid, close, showQueue) }) {
                 Column(Modifier.fillMaxSize(), content = body)
             }

@@ -21,6 +21,11 @@ class WearHostTest {
     private class RecordingWearTransport : WearTransport {
         val snapshots = mutableListOf<String>()
         var activeListener: WearCommandListener? = null
+        var browser: WearLibraryListener? = null
+
+        override fun setLibraryListener(listener: WearLibraryListener?) {
+            browser = listener
+        }
 
         override fun publishSnapshot(json: String) {
             snapshots += json
@@ -42,6 +47,60 @@ class WearHostTest {
         ).apply {
             offlineOnly = true
         }
+
+    @Test fun browseIsScopedToOneViewerAndInvalidatedOnLogoutAndOffline() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val album = Pin(Kind.Album, "id", "Pinned")
+        val playlist = Pin(Kind.Smart, "mix", "Recent")
+        var online = true
+        val played = mutableListOf<Pin>()
+        val host = WearLibraryHost(scope, { online }, { listOf(album) to listOf(playlist) }) { pin ->
+            played.add(pin)
+        }
+        fun send(node: String, request: String): String {
+            var result = ""
+            host.onRequest(node, request) { result = it }
+            shadowOf(Looper.getMainLooper()).idle()
+            return result
+        }
+        try {
+            val one = WearLibrary.decode(send("one", WearLibrary.OPEN))!!
+            val two = WearLibrary.decode(send("two", WearLibrary.OPEN))!!
+            assertEquals(WearLibrary.STALE, send("one", two.command(1)!!))
+            assertTrue(played.isEmpty())
+            assertEquals(WearLibrary.PLAYING, send("two", two.command(1)!!))
+            assertEquals(WearLibrary.STALE, send("two", two.command(1)!!))
+            assertEquals(WearLibrary.PLAYING, send("one", one.command(0)!!))
+            val third = WearLibrary.decode(send("one", WearLibrary.OPEN))!!
+            online = false
+            assertEquals(WearLibrary.OFFLINE, send("one", third.command(1)!!))
+            online = true
+            assertEquals(WearLibrary.STALE, send("one", third.command(1)!!))
+            val logout = WearLibrary.decode(send("two", WearLibrary.OPEN))!!
+            host.clear()
+            assertEquals(WearLibrary.STALE, send("two", logout.command(1)!!))
+            assertEquals(listOf(playlist, album), played)
+        } finally {
+            host.clear()
+            scope.cancel()
+        }
+    }
+
+    @Test fun pendingPagesNeverEscapeAfterDetach() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val slow = kotlinx.coroutines.CompletableDeferred<Pair<List<Pin>, List<Pin>>>()
+        val host = WearLibraryHost(scope, { true }, { slow.await() }) { false }
+        val replies = mutableListOf<String>()
+        try {
+            host.onRequest("node", WearLibrary.OPEN) { replies += it }
+            host.clear()
+            slow.complete(listOf(Pin(Kind.Album, "secret", "Private")) to emptyList())
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(replies.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
 
     @Test fun detachedBridgeRejectsCommandsAndAttachesCleanly() {
         val transport = RecordingWearTransport()
@@ -65,6 +124,9 @@ class WearHostTest {
         val attachment = bridge.attach(context, session, library, scope)
         try {
             assertTrue(bridge.isAttached)
+            var reply = ""
+            transport.browser!!.onRequest("node", WearLibrary.OPEN) { reply = it }
+            assertEquals(WearLibrary.OFFLINE, reply)
             val tracks = (0 until 30).map { i ->
                 Track("t$i", "Song $i", "Artist $i", "Album $i", "a$i", 180.0)
             }

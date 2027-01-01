@@ -52,7 +52,13 @@ class CommunityLayoutsTest {
             assertEquals(category, choice.category)
             assertEquals(layout, LayoutShelf.read(LayoutShelf.read(null)!!.adding(choice))!!.copies.single().grid)
             assertNull(read(revision(1, item.put("style", "unsupported"))).single().verified(bytes))
-            assertTrue(read(revision(1, item.put("formatVersion", 6))).isEmpty())
+            assertTrue(read(revision(1, item.put("formatVersion", 7))).isEmpty())
+            val studio = layout.withStudio(LayoutStudio(remix = listOf("surface")))
+            val data = studio.encode().toByteArray()
+            val v6 = asset(data, "tv", category.title.lowercase()).put("formatVersion", 6)
+            val local = read(revision(1, v6)).single()
+            assertEquals(studio, local.verified(data)?.grid)
+            assertNull(local.verified(bytes))
         }
     }
 

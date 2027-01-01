@@ -56,6 +56,7 @@ private fun itemDetails(field: PlayerField) = when (field) {
     PlayerField.Artwork -> ItemCategory.Artwork to R.drawable.oh_disc_3
     PlayerField.Fireplace -> ItemCategory.Artwork to R.drawable.oh_sun
     PlayerField.Clock -> ItemCategory.Artwork to R.drawable.oh_timer
+    PlayerField.Vu -> ItemCategory.Artwork to R.drawable.oh_gauge
     PlayerField.Levels -> ItemCategory.Artwork to R.drawable.oh_audio_lines
     PlayerField.Sleep -> ItemCategory.More to R.drawable.oh_timer
     PlayerField.Settings -> ItemCategory.More to R.drawable.oh_sliders_horizontal

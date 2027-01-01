@@ -5,4 +5,5 @@ if (providers.gradleProperty('otohari.tvOnly').getOrElse('false') == 'true') {
     include ':wear'
 } else {
     include ':phone'
+    if (providers.gradleProperty('otohari.direct').orNull == 'true') include ':directUpdater'
 }

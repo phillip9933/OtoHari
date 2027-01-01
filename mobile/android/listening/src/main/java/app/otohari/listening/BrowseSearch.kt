@@ -14,7 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -159,18 +161,24 @@ internal fun PhoneSearchHeader(
     Spacer(Modifier.height(8.dp))
 }
 
+@Composable
+internal fun PhoneRetryButton(label: String, retry: () -> Unit) {
+    SecondaryButton(onClick = retry, contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+        Icon(painterResource(R.drawable.oh_refresh_cw), null, Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun PhoneSearchFailure(retry: () -> Unit, downloads: (() -> Unit)?) {
+internal fun PhoneLoadFailure(message: String, downloads: (() -> Unit)? = null, retry: () -> Unit) {
     val language = LocalLanguage.current.active
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(language[InterfaceLabel.SearchFailed], color = lettering)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            SecondaryButton(onClick = retry) {
-                Icon(painterResource(R.drawable.oh_refresh_cw), null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(language[InterfaceLabel.Retry])
-            }
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(message, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, color = lettering,
+            style = MaterialTheme.typography.bodyMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PhoneRetryButton(language[InterfaceLabel.Retry], retry)
             if (downloads != null) TextButton(onClick = downloads) { Text(language[InterfaceLabel.SearchDownloads]) }
         }
     }

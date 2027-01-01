@@ -12,6 +12,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -24,16 +26,22 @@ import app.otohari.playback.LibraryPlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 
+// Recently added has its own route and order, but shares the Albums view preferences.
+internal val Destination.categoryDisplayPage: Destination
+    get() = if (this == Destination.Added) Destination.Albums else this
+
+private fun Destination.categoryTitle(language: AppLanguage) =
+    LibraryBlock.entries.firstOrNull { it.destination == this }?.let { language[it.heading] }
+        ?: if (this == Destination.All) language[InterfaceLabel.SavedAll] else name
+
 @Composable
-internal fun LibraryCategoryHeader(tab: Destination, saved: Boolean, back: () -> Unit, choose: (Destination) -> Unit,
-                                   queue: () -> Unit, settings: () -> Unit, downloads: () -> Unit, year: () -> Unit) {
+internal fun LibraryCategoryHeader(source: BrowseSource, back: () -> Unit) {
+    val tab = source.destination
     val language = LocalLanguage.current.active
-    fun title(item: Destination) = LibraryBlock.entries.firstOrNull { it.destination == item }
-        ?.let { language[it.heading] } ?: if (item == Destination.All) language[InterfaceLabel.SavedAll] else item.name
-    var open by remember(tab) { mutableStateOf(false) }
     val icon = when (tab) {
         Destination.Artists -> R.drawable.oh_users_round
         Destination.Albums -> R.drawable.oh_disc_3
+        Destination.Added -> R.drawable.oh_calendar_plus
         Destination.Genres -> R.drawable.oh_tags
         Destination.Playlists -> R.drawable.oh_list_music
         Destination.Favorites -> R.drawable.oh_heart
@@ -41,24 +49,10 @@ internal fun LibraryCategoryHeader(tab: Destination, saved: Boolean, back: () ->
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_chevron_left, raised = false, click = back)
-        Box(Modifier.weight(1f)) {
-            Row(Modifier.heightIn(min = 48.dp).clickable(onClickLabel = language[InterfaceLabel.SortCategory], role = Role.Button) { open = true },
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(painterResource(icon), null, Modifier.size(24.dp), tint = lettering)
-                PageTitle(false, title(tab))
-            }
-            ListeningMenu(open, { open = false }) {
-                for (item in Destination.library) if (item != tab)
-                    DropdownMenuItem(text = { Text(title(item)) }, onClick = { open = false; choose(item) })
-                if (saved) {
-                    DropdownMenuItem(text = { Text(language[InterfaceLabel.Downloads]) }, onClick = { open = false; choose(Destination.Downloads) })
-                    DropdownMenuItem(text = { Text(language[InterfaceLabel.SearchDownloads]) }, onClick = { open = false; downloads() })
-                }
-                DropdownMenuItem(text = { Text(language[InterfaceLabel.DiscoverYear]) }, onClick = { open = false; year() })
-                DropdownMenuItem(text = { Text(language[InterfaceLabel.PlayQueue]) }, onClick = { open = false; queue() })
-            }
+        Icon(painterResource(icon), null, Modifier.padding(start = 6.dp).size(24.dp), tint = lettering)
+        Box(Modifier.weight(1f).padding(start = 6.dp)) {
+            PageTitle(false, source.section?.name ?: tab.categoryTitle(language))
         }
-        PhoneIcon(LocalLanguage.current.active[InterfaceLabel.Settings], R.drawable.oh_menu, settings)
     }
 }
 
@@ -80,13 +74,13 @@ internal enum class CategoryAction(val label: String, val icon: Int) {
 
 @Composable
 internal fun CategoryToolbar(source: BrowseSource, count: Int, hasMore: Boolean, shuffleControl: ShuffleControl,
-                             grid: Boolean, columns: Int, resize: (Int) -> Unit, toggleGrid: () -> Unit,
+                             viewOptions: @Composable (() -> Unit) -> Unit,
                              reverse: () -> Unit, panel: CategoryPanel?, toggle: (CategoryPanel) -> Unit,
-                             genreMinimum: Int, filterGenres: (Int) -> Unit, act: (CategoryAction) -> Unit) {
+                             genreMinimum: Int, filterGenres: (Int) -> Unit,
+                             sectionActions: @Composable (() -> Unit) -> Unit, act: (CategoryAction) -> Unit) {
     val tab = source.destination
     val filtered = source.hasLibraryFilters || source.account != null || tab == Destination.Artists && source.artistScope != ArtistScope.Albums
     val language = LocalLanguage.current.active
-    val sort = source.librarySort.title(language)
     var options by remember(source) { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -125,9 +119,9 @@ internal fun CategoryToolbar(source: BrowseSource, count: Int, hasMore: Boolean,
                 options = true
             }
             ListeningMenu(options, { options = false }) {
-                Text(tab.name, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = lime,
+                Text(source.section?.name ?: tab.categoryTitle(language), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = lime,
                     style = MaterialTheme.typography.titleSmall)
-                if (tab == Destination.Albums) {
+                if (tab.categoryDisplayPage == Destination.Albums) {
                     DropdownMenuItem(text = { Text(CategoryAction.ShuffleAlbums.label) }, enabled = count > 0,
                         leadingIcon = { Icon(painterResource(CategoryAction.ShuffleAlbums.icon), null, Modifier.size(20.dp)) },
                         onClick = { options = false; act(CategoryAction.ShuffleAlbums) })
@@ -137,20 +131,18 @@ internal fun CategoryToolbar(source: BrowseSource, count: Int, hasMore: Boolean,
                         leadingIcon = { Icon(painterResource(action.icon), null, Modifier.size(20.dp)) },
                         onClick = { options = false; act(action) })
                 }
+                if (source.section != null) sectionActions { options = false }
                 if (source.filterable) DropdownMenuItem(
                     text = { Text(if (panel == CategoryPanel.Options) "Close track tools" else "Track tools") },
                     leadingIcon = { Icon(painterResource(R.drawable.oh_list_music), null, Modifier.size(20.dp)) },
                     onClick = { options = false; toggle(CategoryPanel.Options) })
-                if (tab != Destination.Genres) {
-                    HorizontalDivider()
-                    DropdownMenuItem(text = { Text(if (grid) "List view" else "Grid view") },
-                        leadingIcon = { Icon(painterResource(if (grid) R.drawable.oh_list else R.drawable.oh_grid_2x2),
-                            null, Modifier.size(20.dp)) }, onClick = { options = false; toggleGrid() })
-                    if (grid) GridColumnSetting(columns) { options = false; resize(it) }
-                }
+                viewOptions { options = false }
             }
         }
     }
+    // A saved section owns its query and sort. Changing either here would leave the section.
+    if (tab == Destination.Added || source.section != null) return
+    val sort = source.librarySort.title(language)
     HorizontalDivider(color = muted.copy(alpha = .4f))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(sort, Modifier.weight(1f).clickable(onClickLabel = language[InterfaceLabel.SortReverse], role = Role.Button, onClick = reverse)
@@ -182,6 +174,17 @@ internal fun EmptyFavorites(filtered: Boolean, reset: () -> Unit) {
         if (filtered) TextButton(onClick = reset) { Text("Show all favorites") }
         else Text("Tap the heart on a song to save it here.", color = muted, style = MaterialTheme.typography.bodyMedium)
     }
+}
+
+// The whole row owns the action and its checked state, including taps on the switch.
+@Composable
+internal fun LibraryMenuToggle(label: InterfaceLabel, checked: Boolean, change: (Boolean) -> Unit) {
+    DropdownMenuItem(
+        modifier = Modifier.semantics { toggleableState = ToggleableState(checked) },
+        text = { Text(LocalLanguage.current.active[label]) },
+        trailingIcon = { ListeningSwitch(checked, onCheckedChange = null) },
+        onClick = { change(!checked) }
+    )
 }
 
 @Composable
@@ -245,8 +248,8 @@ internal fun CategoryBatch(action: CategoryAction, selection: CollectionSelectio
 }
 
 @Composable
-internal fun CategoryCollection(account: DroppedNeedle.Session, pick: Pick, grid: Boolean, home: HomeModel, compact: Boolean = false,
-                                hold: () -> Unit, open: () -> Unit) {
+internal fun CategoryCollection(account: DroppedNeedle.Session, pick: Pick, grid: Boolean, home: HomeModel, compact: Boolean,
+                                ring: DownloadRingState?, badge: String?, hold: () -> Unit, open: () -> Unit) {
     val pin = pick.pin
     val artist = pin.takeIf { it.kind == Kind.Artist }
     val press = Modifier.combinedClickable(role = Role.Button, onClick = open, onLongClick = hold, onLongClickLabel = "Select music")
@@ -281,9 +284,13 @@ internal fun CategoryCollection(account: DroppedNeedle.Session, pick: Pick, grid
                     modifier = Modifier.semantics { text = AnnotatedString(pin.detail) })
             }
         } else {
-            Cover(account, pin.id, Modifier.size(if (compact) 40.dp else 48.dp), artist = artist, group = pin.seed?.album)
+            Box(Modifier.size(if (compact) 40.dp else 48.dp)) {
+                Cover(account, pin.id, Modifier.fillMaxSize(), artist = artist, group = pin.seed?.album)
+                if (ring != null) DownloadProgressRing(ring, Modifier.align(Alignment.BottomEnd), size = 18.dp)
+            }
             MusicRow(pin.title, pick.subtitle, false, compact = compact, hold = hold, holdLabel = "Select music",
                 maxLines = categoryLabelLines(), click = open)
+            if (badge != null) CodecBadgePill(badge, Modifier.padding(horizontal = 4.dp), subtle = true)
         }
         menu()
     }

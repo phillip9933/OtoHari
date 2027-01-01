@@ -24,6 +24,11 @@ data class UpcomingOrder internal constructor(val shuffled: Boolean, internal va
 
     fun picked(index: Int) = ranks.getOrNull(index) == -1
 
+    // Pending picks can be noncontiguous. A manually moved next song is fixed too.
+    internal fun allowsMixAfter(current: Int, size: Int) =
+        current in ranks.indices && count == size && ranks.getOrNull(current + 1) != 0 &&
+            insertion(current, QueuePlacement.UpNext) == current + 1
+
     enum class Group { Picks, Original }
 
     /** Only label transitions after the playing occurrence, including noncontiguous picks. */

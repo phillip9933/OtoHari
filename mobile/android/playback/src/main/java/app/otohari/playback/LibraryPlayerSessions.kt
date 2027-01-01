@@ -5,6 +5,7 @@ package app.otohari.playback
 import android.os.SystemClock
 import androidx.media3.common.Player
 import app.otohari.core.Codec
+import app.otohari.core.GuestDJBoundary
 import app.otohari.core.GuestDJContext
 import app.otohari.core.GuestDJMode
 import app.otohari.core.GuestDJPlanner
@@ -16,7 +17,9 @@ import app.otohari.core.JamMove
 import app.otohari.core.JamPage
 import app.otohari.core.QueuePlacement
 import app.otohari.core.QueueSnapshot
+import app.otohari.core.QueueSuggestions
 import app.otohari.core.Station
+import app.otohari.core.StationResume
 import app.otohari.core.StationVote
 import app.otohari.core.Track
 import app.otohari.core.UpcomingOrder
@@ -24,9 +27,11 @@ import app.otohari.core.canHostHere
 import app.otohari.core.canListenAlong
 import app.otohari.core.jamEvents
 import app.otohari.core.jams
+import app.otohari.core.soundStatus
 import app.otohari.playback.LibraryPlayer.Guest
 import app.otohari.playback.LibraryPlayer.Previous
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -37,8 +42,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun LibraryPlayer.performStartStation(station: Station, tracks: List<Track>, index: Int = 0) {
     if (index !in tracks.indices) return
-    replace(QueueSnapshot(tracks, index, 0, Player.REPEAT_MODE_OFF, null), null, true)
-    feed.attach(station)
+    replace(QueueSnapshot(tracks, index, 0, Player.REPEAT_MODE_OFF, null,
+        station = StationResume(station, false)), null, true)
     checkpoint()
     fillStation()
 }
@@ -282,8 +287,26 @@ internal fun LibraryPlayer.performRestorePrevious() {
     replace(prior.state, prior.label, prior.playing)
 }
 
+// Status was introduced with Queue DJ. Cache it per player, never across accounts.
+internal suspend fun LibraryPlayer.loadGuestDJAvailability() {
+    if (session.offlineOnly || (guestDjSound.value != null &&
+        SystemClock.elapsedRealtime() - guestDjCheckedAt < 300_000L)) return
+    val available = try {
+        session.soundStatus().enabled
+    } catch (cancel: CancellationException) {
+        throw cancel
+    } catch (_: Exception) {
+        false
+    }
+    if (!session.offlineOnly) {
+        guestDjSound.value = available
+        guestDjCheckedAt = SystemClock.elapsedRealtime()
+    }
+}
+
 internal fun LibraryPlayer.performSetGuestDJ(mode: GuestDJMode) {
-    val changed = guestDjState.value != mode
+    if (guestDjState.value == mode) return
+    guestDjAnchor = null
     guestDjState.value = mode
     guestDjPrefs.edit().putString("${session.offlineScope}.guestDJ", mode.key).apply()
     guestDjJob?.cancel()
@@ -292,9 +315,7 @@ internal fun LibraryPlayer.performSetGuestDJ(mode: GuestDJMode) {
         guestDjStreak = 0
         return
     }
-    if (changed) {
-        shapeQueueForCurrentTrack(ignoreCurrentInjected = true)
-    }
+    shapeQueueForCurrentTrack()
 }
 
 internal fun LibraryPlayer.recordRecentTrack(id: String) {
@@ -304,59 +325,65 @@ internal fun LibraryPlayer.recordRecentTrack(id: String) {
     while (guestDjRecentIds.size > 200) guestDjRecentIds.removeFirst()
 }
 
-internal fun LibraryPlayer.shapeQueueForCurrentTrack(ignoreCurrentInjected: Boolean = false) {
-    val mode = guestDjState.value
-    if (!mode.active || !scope.isActive || away || replacing || guest != null ||
-        feed.active || radio.waiting || preview.status.value != null ||
-        engine.repeatMode == Player.REPEAT_MODE_ONE) return
-    val originTrack = current ?: return
-    val originIndex = engine.currentMediaItemIndex
-    val originQueueID = queueID
-    val originOccurrence = occurrence.value
-    recordRecentTrack(originTrack.id)
-    val currentInjected = !ignoreCurrentInjected && originTrack.id in guestDjInjectedIds
-    val nextTrack = queue.getOrNull(originIndex + 1)
-    val nextInjected = nextTrack != null && nextTrack.id in guestDjInjectedIds
-    if (currentInjected || nextInjected) return
-    val upcomingWindow = queue.drop(originIndex + 1).take(50)
-    val recentSnapshot = guestDjRecentIds.toSet()
-    val injectedSnapshot = guestDjInjectedIds.toSet()
-    val streakSnapshot = guestDjStreak
-    val localLibrary = downloads?.takeIf { it.status.value.ready }?.localLibrary()
+private fun LibraryPlayer.guestDJBoundary(): GuestDJBoundary? {
+    if (!scope.isActive || away || replacing || guest != null || feed.active || radio.waiting ||
+        preview.status.value != null || engine.playbackState == Player.STATE_ENDED || engine.playerError != null) return null
+    return GuestDJBoundary.capture(guestDjState.value, queueID, occurrence.value, queue,
+        engine.currentMediaItemIndex, order.value, guestDjInjectedIds, engine.repeatMode,
+        canPageForward, session.offlineOnly)
+}
 
+internal fun LibraryPlayer.shapeQueueForCurrentTrack() {
     guestDjJob?.cancel()
+    val originTrack = current ?: return
+    if (guestDjState.value.active) recordRecentTrack(originTrack.id)
+    if (guestDjState.value == GuestDJMode.Freeze && guestDjAnchor == null) guestDjAnchor = originTrack.id
+    val boundary = guestDJBoundary() ?: return
+    if (queue.getOrNull(boundary.index)?.id != originTrack.id) return
+    val mode = if (boundary.offlineOnly) GuestDJMode.OfflineLocal else boundary.mode
+    val saved = downloads?.takeIf { it.status.value.ready }
+
     guestDjJob = scope.launch {
-        val effectiveMode = if (session.offlineOnly && mode.requiresNetwork) GuestDJMode.OfflineLocal else mode
+        if (guestDJBoundary() != boundary) return@launch
+        val serverPicks: List<Track>?
         val pool = try {
-            GuestDJSource.loadPool(session, effectiveMode, originTrack, localLibrary)
+            if (mode.serverMode != null) loadGuestDJAvailability()
+            ensureActive()
+            if (guestDJBoundary() != boundary) return@launch
+            serverPicks = if (mode.serverMode != null && guestDjSound.value == true) {
+                val upcoming = queue.asSequence().drop(boundary.index + 1).take(100).map { it.id }.toList()
+                GuestDJSource.serverPicks(session, mode, originTrack, queue.getOrNull(boundary.index + 1),
+                    guestDjAnchor, upcoming + guestDjRecentIds.toList().asReversed())
+            } else null
+            if (serverPicks == null) {
+                if (mode.serverOnly) return@launch
+                val library = withContext(Dispatchers.Default) { saved?.localLibrary() }
+                GuestDJSource.loadPool(session, mode, originTrack, library)
+            } else null
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {
             return@launch
         }
         ensureActive()
-        if (!isActive || guestDjState.value != mode || queueID != originQueueID ||
-            occurrence.value != originOccurrence || guest != null || away ||
-            feed.active || radio.waiting || engine.repeatMode == Player.REPEAT_MODE_ONE) return@launch
-        val planned = GuestDJPlanner.plan(
-            GuestDJContext(
-                mode = effectiveMode,
-                currentTrack = originTrack,
-                upcomingQueue = upcomingWindow,
-                recentTrackIds = recentSnapshot,
-                injectedTrackIds = injectedSnapshot,
-                currentWasInjected = false,
-                nextWasInjected = false,
-                streakCount = streakSnapshot
-            ),
-            pool
+        if (guestDJBoundary() != boundary) return@launch
+        // Freeze player-owned collections before leaving the application thread.
+        val context = GuestDJContext(
+            mode = mode,
+            currentTrack = originTrack,
+            upcomingQueue = queue.drop(boundary.index + 1),
+            recentTrackIds = guestDjRecentIds.toSet(),
+            injectedTrackIds = guestDjInjectedIds.toSet(),
+            streakCount = guestDjStreak
         )
-        val picks = if (session.offlineOnly) {
-            planned.filter { downloads?.playable(it.id) != null }
-        } else {
-            planned
-        }
-        if (picks.isNotEmpty() && enqueueQuick(originQueueID, picks, QueuePlacement.Next)) {
+        val planned = serverPicks ?: withContext(Dispatchers.Default) { GuestDJPlanner.plan(context, checkNotNull(pool)) }
+        if (planned.isEmpty()) return@launch
+        val playable = if (mode == GuestDJMode.OfflineLocal) withContext(Dispatchers.IO) {
+            planned.filter { saved?.playable(it.id) != null }
+        } else planned
+        if (guestDJBoundary() != boundary) return@launch
+        val picks = boundary.available(playable, queue)
+        if (picks.isNotEmpty() && enqueueQuick(boundary.queueID, picks, QueuePlacement.UpNext)) {
             picks.forEach { guestDjInjectedIds.add(it.id) }
             guestDjStreak++
             checkpoint()

@@ -67,7 +67,8 @@ internal fun UpdateScreen(
                             LinearProgressIndicator(Modifier.fillMaxWidth())
                         }
                         state.available == null && state.lastChecked > 0 && error == null ->
-                            Text("You’re up to date on the ${state.channel.name.lowercase()} channel.",
+                            Text("No newer phone update found on the ${state.channel.name.lowercase()} channel. " +
+                                "Releases with missing or duplicate phone APKs are skipped.",
                                 Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     }
                     SecondaryButton(onClick = actions::check, enabled = idle, modifier = Modifier.fillMaxWidth()) {

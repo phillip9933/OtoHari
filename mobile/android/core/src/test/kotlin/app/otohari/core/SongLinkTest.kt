@@ -7,6 +7,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SongLinkTest {
+    @Test fun spotifyShortCodeIsPassedToDNWithoutTracking() {
+        val link = "https://spotify.link/hRkBrwub9xb"
+        assertEquals(link, SongLink.extract("Track $link?si=private#ref"))
+        for (bad in listOf("$link/other", "$link%2F", "https://spotify.link.evil/abc",
+            "https://spotify.link/../abc", "https://spotify.link/" + "x".repeat(41))) assertNull(SongLink.extract(bad))
+    }
+
     private val link = "https://music.apple.com/jp/song/407"
     private val caption = "Private caption https://music.apple.com/JP/album/a/201?i=407&share=secret#test"
     private val hits = """{"link":"read","tracks":[{"kind":"track","in_library":true,"id":"track01","title":"Here","artist":"Band","track":{"album_id":"album01","album_title":"Disc","duration_seconds":162}},{"kind":"track","in_library":true,"id":"other","title":"Here","artist":"Band","remote_track":{},"track":{"album_id":"album01","album_title":"Disc","duration_seconds":162}},{"kind":"track","in_library":false,"requested":false,"title":"Missing","artist":"Band","musicbrainz_id":"12345678-1234-4234-8234-123456789012","remote_track":{"album_title":"Disc","duration_seconds":129}}]}"""

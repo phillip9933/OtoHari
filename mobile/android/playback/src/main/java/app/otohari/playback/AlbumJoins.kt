@@ -9,6 +9,7 @@ internal class AudioEntry(val track: Track) {
     @Volatile var sourceMime: String? = null
     @Volatile var buffer: SongSpool? = null
     @Volatile var localFile = false
+    @Volatile var localMeasurement: LocalLoudness.Measurement? = null
     @Volatile var converted = false
     @Volatile var compatibility: DecoderRecovery? = null
     @Volatile var signal: StreamInfo? = null

@@ -37,7 +37,7 @@ class GenreDiscoveryTest {
         val calls = mutableListOf<okhttp3.Request>()
         val session = DroppedNeedle("https://example.test/dn", "client", { call, _ ->
             calls.add(call)
-            Reply(200, """{"genre":"R&B / Soul","library":{"albums":[{"title":"Local","local_id":"L","in_library":true}],
+            Reply(200, """{"genre":"R&B / Soul","genre_artwork":{"albums":[{"album_id":"L"},{"album_id":"L"},{"album_id":"https://invalid/unsafe"},{"album_id":"two"},{"album_id":"three"},{"album_id":"four"},{"album_id":"five"}]},"library":{"albums":[{"title":"Local","local_id":"L","in_library":true}],
                 "artists":[{"name":"Band","in_library":true,"local_id":"A"}]},
                 "popular":{"albums":[{"title":"New","artist_name":"Singer","in_library":false,"local_id":"bad","release_date":"1998"}],
                 "artists":[{"name":"Popular artist","musicbrainz_id":"11111111-1111-4111-8111-111111111111"}],
@@ -45,6 +45,7 @@ class GenreDiscoveryTest {
         }, { 0L }, {}).Session("token", "TV")
         val pin = genreGuide(" R&B / Soul ")!!.genre!!
         val first = session.genrePage(pin)
+        assertEquals(listOf("album:L", "album:two", "album:three", "album:four"), first.genreCovers)
         assertEquals(listOf("Local", "Band", "New", "Popular artist"), first.items.map { it.title })
         assertEquals("In your library", first.heading(0))
         assertEquals("Popular", first.heading(2))

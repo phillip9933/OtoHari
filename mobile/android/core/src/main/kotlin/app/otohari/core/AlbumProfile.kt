@@ -5,7 +5,11 @@ import org.json.JSONObject
 
 data class AlbumProfile(val artist: Pin?, val stats: String, val group: String?, val radio: Pin?,
                         val copyLabel: String, val release: String?, val credit: String = "", val trackCount: Int? = null,
-                        val place: AlbumPlace? = null)
+                        val place: AlbumPlace? = null, val mineTrackCount: Int? = null) {
+    val ownershipLabel: String? get() = mineTrackCount?.let { mine ->
+        trackCount?.let { total -> "$mine of $total tracks in your library" }
+    }
+}
 data class AlbumNotes(val summary: String, val tags: List<String>)
 enum class Flame { Standout, WidelyPlayed }
 
@@ -25,7 +29,8 @@ suspend fun DroppedNeedle.Session.albumProfile(pin: Pin): AlbumProfile {
         (row.opt("edition_label") as? String)?.takeIf { it.isNotBlank() }?.let { add(it) }
     }.joinToString(" · ")
     return AlbumProfile(artist, stats, seed?.album, pin.copy(seed = seed).libraryRadio, row.copyLabel(), row.mbid("release_mbid"),
-        (row.opt("artist_name") as? String)?.trim().orEmpty(), row.optInt("track_count").takeIf { it > 0 }, row.place())
+        (row.opt("artist_name") as? String)?.trim().orEmpty(), row.optInt("track_count").takeIf { it > 0 }, row.place(),
+        (row.opt("mine_track_count") as? Int)?.takeIf { it >= 0 })
 }
 
 suspend fun DroppedNeedle.Session.albumNotes(group: String): AlbumNotes {
@@ -75,8 +80,30 @@ data class AlbumPopularity(
     val listens: Map<String, Long> = emptyMap()
 )
 
-enum class AlbumTrackOrder(val label: String) {
-    Number("Track number"), Reverse("Reverse track number"), Most("Most listens"), Fewest("Fewest listens");
+/** ListenBrainz only ranks a complete album. A reported zero still counts as data. */
+enum class AlbumListenStatus(val label: InterfaceLabel, val canSort: Boolean = false) {
+    Offline(InterfaceLabel.AlbumCountsOffline), Paged(InterfaceLabel.AlbumCountsPaged),
+    Loading(InterfaceLabel.AlbumCountsLoading), Missing(InterfaceLabel.AlbumCountsMissing),
+    Partial(InterfaceLabel.AlbumCountsPartial, true), Ready(InterfaceLabel.AlbumCountsReady, true);
+
+    companion object {
+        fun resolve(offline: Boolean, paged: Boolean, loading: Boolean, tracks: List<Track>,
+                    listens: Map<String, Long>): AlbumListenStatus = when {
+            offline -> Offline
+            paged -> Paged
+            loading -> Loading
+            listens.isEmpty() || tracks.none { it.id in listens } -> Missing
+            tracks.any { it.id !in listens } -> Partial
+            else -> Ready
+        }
+    }
+}
+
+enum class AlbumTrackOrder(val title: InterfaceLabel) {
+    Number(InterfaceLabel.AlbumNumber), Reverse(InterfaceLabel.AlbumReverse),
+    Most(InterfaceLabel.AlbumMost), Fewest(InterfaceLabel.AlbumFewest);
+
+    val label get() = AppLanguage.en[title]
 
     val byListens get() = this == Most || this == Fewest
 

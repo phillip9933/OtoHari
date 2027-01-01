@@ -335,6 +335,7 @@ internal class WaveformAudio(
     private val decodePlaying: (SongSpool, Long, AnalysisJob) -> List<Float> = { file, duration, job ->
         decodeWaveform(file.decoderSource(job), duration, job)
     },
+    private val measurement: (String, File) -> LocalGain.Scan? = { _, _ -> null },
     private val stream: (Track, StreamQuality) -> Request
 ) {
     private companion object {
@@ -353,7 +354,7 @@ internal class WaveformAudio(
         file(track.id)?.let { local ->
             cached(track.id)?.let { return it }
             diskCache?.get(key)?.let { return it }
-            val result = decodeWaveform(local, duration, job)
+            val result = decodeWaveform(local, duration, job, measurement(track.id, local))
             if (result.isNotEmpty()) diskCache?.put(key, result)
             return result
         }
@@ -424,11 +425,11 @@ private fun isMp4Header(header: ByteArray): Boolean =
     header.size >= 8 && header[4] == 'f'.code.toByte() && header[5] == 't'.code.toByte() &&
         header[6] == 'y'.code.toByte() && header[7] == 'p'.code.toByte()
 
-internal fun decodeWaveform(file: File, duration: Long, job: AnalysisJob): List<Float> {
+internal fun decodeWaveform(file: File, duration: Long, job: AnalysisJob, measurement: LocalGain.Scan? = null): List<Float> {
     job.check()
     require(file.length() in 1..WAVEFORM_MAX_BYTES)
     return try {
-        decodeWaveform(duration, job) { extractor ->
+        decodeWaveform(duration, job, measurement) { extractor ->
             file.inputStream().use { extractor.setDataSource(it.fd) }
         }
     } catch (unsupported: Exception) {
@@ -471,7 +472,7 @@ private fun decodeAlacWaveform(file: File?, data: MediaDataSource?, duration: Lo
     }
 }
 
-private fun decodeWaveform(duration: Long, job: AnalysisJob, open: (MediaExtractor) -> Unit): List<Float> {
+private fun decodeWaveform(duration: Long, job: AnalysisJob, measurement: LocalGain.Scan? = null, open: (MediaExtractor) -> Unit): List<Float> {
     val extractor = MediaExtractor()
     try {
         open(extractor)
@@ -485,14 +486,22 @@ private fun decodeWaveform(duration: Long, job: AnalysisJob, open: (MediaExtract
             val peaks = TrackPeaks(length, job.report)
             extractor.selectTrack(index)
             // TrackPeaks accumulates O(1) memory (112 bins); time limit bounds CPU instead of a 256 MiB PCM cap.
-            EdgeDecoder.readWaveformPcm(extractor, format, mime, length, job) { data, decoded, at ->
+            val meter = measurement?.takeIf {
+                (mime == "audio/flac" || mime == "audio/raw") && format.containsKey(MediaFormat.KEY_DURATION) &&
+                    format.getLong(MediaFormat.KEY_DURATION) > 0 &&
+                    (!format.containsKey(MediaFormat.KEY_ENCODER_DELAY) || format.getInteger(MediaFormat.KEY_ENCODER_DELAY) == 0) &&
+                    (!format.containsKey(MediaFormat.KEY_ENCODER_PADDING) || format.getInteger(MediaFormat.KEY_ENCODER_PADDING) == 0)
+            }
+            val complete = EdgeDecoder.readWaveformPcm(extractor, format, mime, length, job) { data, decoded, at ->
                 val encoding = if (decoded.containsKey(MediaFormat.KEY_PCM_ENCODING))
                     decoded.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
-                peaks.add(data, decoded.getInteger(MediaFormat.KEY_CHANNEL_COUNT),
-                    decoded.getInteger(MediaFormat.KEY_SAMPLE_RATE), encoding, at)
+                val channels = decoded.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                val rate = decoded.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                meter?.append(data, channels, rate, encoding, at)
+                peaks.add(data, channels, rate, encoding, at)
             }
             job.check()
-            return peaks.finish()
+            return peaks.finish().also { if (it.isNotEmpty()) meter?.finish(complete, length) }
         }
         return emptyList()
     } finally { extractor.release() }

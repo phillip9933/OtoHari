@@ -3,8 +3,6 @@ package app.otohari.listening
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -38,10 +36,10 @@ private fun playlistFilterName(shelf: String?) = when (shelf) {
 }
 
 @Composable
-internal fun PhonePlaylistBar(count: Int, grid: Boolean, descending: Boolean, search: String, change: (String) -> Unit,
-                              shelves: List<String>, shelf: String?, chooseShelf: (String?) -> Unit,
-                              submit: () -> Unit, clear: () -> Unit, sort: () -> Unit, view: () -> Unit,
-                              create: () -> Unit, mix: () -> Unit, columns: Int, resize: (Int) -> Unit,
+internal fun PhonePlaylistBar(count: Int, descending: Boolean, search: String, change: (String) -> Unit,
+                              folderOrder: Boolean, folders: PhonePlaylistFolders, shelves: List<String>, shelf: String?, chooseShelf: (String?) -> Unit,
+                              submit: () -> Unit, clear: () -> Unit, sort: () -> Unit,
+                              viewOptions: @Composable (() -> Unit) -> Unit, create: () -> Unit, mix: () -> Unit,
                               importFile: (@Composable (Boolean) -> Unit)?) {
     var searching by remember { mutableStateOf(search.isNotEmpty()) }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
@@ -60,14 +58,13 @@ internal fun PhonePlaylistBar(count: Int, grid: Boolean, descending: Boolean, se
                 ListeningMenu(menu, onDismissRequest = { menu = false }) {
                     Text("Playlists", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         color = lime, style = MaterialTheme.typography.titleSmall)
+                    if (folders.available) DropdownMenuItem(text = { Text("New folder") },
+                        leadingIcon = { Icon(painterResource(R.drawable.oh_folder), null) },
+                        onClick = { menu = false; folders.sheet = FolderAction.Create(folders.activeId) })
                     DropdownMenuItem(text = { Text("Mix Builder") },
                         leadingIcon = { Icon(painterResource(R.drawable.oh_blend), null) },
                         onClick = { menu = false; mix() })
-                    HorizontalDivider()
-                    DropdownMenuItem(text = { Text(if (grid) "List view" else "Grid view") },
-                        leadingIcon = { Icon(painterResource(if (grid) R.drawable.oh_list else R.drawable.oh_layout_grid), null) },
-                        onClick = { menu = false; view() })
-                    if (grid) GridColumnSetting(columns) { count -> menu = false; resize(count) }
+                    viewOptions { menu = false }
                 }
             }
         }
@@ -77,9 +74,11 @@ internal fun PhonePlaylistBar(count: Int, grid: Boolean, descending: Boolean, se
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) {
             TextButton(onClick = sort, contentPadding = PaddingValues(0.dp)) {
-                Text(if (descending) "Title ↓" else "Title ↑", color = muted)
+                Text(if (folderOrder) "Folder order" else if (descending) "Title ↓" else "Title ↑", color = muted)
             }
         }
+        if (folders.available) AlbumIcon("Playlist folders", R.drawable.oh_folder, raised = false,
+            active = folders.scoped, click = folders::toggle)
         Box {
             var menu by remember { mutableStateOf(false) }
             AlbumIcon("Filter playlists", R.drawable.oh_filter, raised = false, active = shelf != null) { menu = true }
@@ -105,7 +104,8 @@ internal fun PhonePlaylistBar(count: Int, grid: Boolean, descending: Boolean, se
             keyboardActions = KeyboardActions(onSearch = { submit() }))
         PhoneIcon("Search", R.drawable.oh_search, submit)
     }
-    Text(if (count == 1) "1 item" else "$count items", Modifier.padding(bottom = 8.dp),
+    if (folders.scoped) PlaylistBreadcrumbs(folders)
+    else Text(if (count == 1) "1 item" else "$count items", Modifier.padding(bottom = 8.dp),
         style = MaterialTheme.typography.bodySmall, color = muted)
 }
 
@@ -172,13 +172,13 @@ internal fun playlistPlayer(session: DroppedNeedle.Session, layout: HomeLayout, 
 @Composable
 internal fun PhonePlaylistCard(session: DroppedNeedle.Session, home: HomeModel, pick: Pick, grid: Boolean,
                                compact: Boolean = false, select: (() -> Unit)?, manage: () -> Unit,
-                               play: ((Pin, Boolean) -> Unit)?, open: () -> Unit) {
+                               play: ((Pin, Boolean) -> Unit)?, file: (() -> Unit)?, open: () -> Unit) {
     val pin = pick.pin
     val parts = pick.art.parts.ifEmpty { home.gallery.art(pin.key).parts }
     val tap = Modifier.combinedClickable(role = Role.Button, onClick = open, onLongClick = select,
         onLongClickLabel = if (select != null) "Select music" else null)
     @Composable fun controls() {
-        if (!pin.hasCoverEditor && !home.canPin && play == null) return
+        if (!pin.hasCoverEditor && !home.canPin && play == null && file == null) return
         var expanded by remember(pin.key) { mutableStateOf(false) }
         Box {
             PhoneIcon("Manage " + pin.title, R.drawable.oh_ellipsis_vertical) { expanded = true }
@@ -192,6 +192,9 @@ internal fun PhonePlaylistCard(session: DroppedNeedle.Session, home: HomeModel, 
                 if (pin.hasCoverEditor) DropdownMenuItem(text = { Text(if (pin.kind == Kind.Playlist) "Open playlist" else "Edit smart playlist") },
                     leadingIcon = { Icon(painterResource(if (pin.kind == Kind.Playlist) R.drawable.oh_list_music else R.drawable.oh_pencil), null) },
                     onClick = { expanded = false; if (pin.kind == Kind.Playlist) open() else manage() })
+                if (file != null) DropdownMenuItem(text = { Text("Move to folder") },
+                    leadingIcon = { Icon(painterResource(R.drawable.oh_folder), null) },
+                    onClick = { expanded = false; file() })
                 PinButton(pin, home) { label, action ->
                     DropdownMenuItem(text = { Text(label) },
                         leadingIcon = { Icon(painterResource(R.drawable.oh_pin), null) },
@@ -267,7 +270,7 @@ internal fun PhonePlaylistActions(total: Int, hasMatches: Boolean, loaded: Boole
 
 @Composable
 internal fun PlaylistTransport(total: Int, hasMatches: Boolean, shuffleControl: ShuffleControl, play: () -> Unit,
-                              shuffle: () -> Unit, refresh: (() -> Unit)?, refreshing: Boolean, more: () -> Unit) {
+                              shuffle: () -> Unit, refresh: (() -> Unit)?, refreshing: Boolean, more: (() -> Unit)?) {
     FlowRow(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         val padding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
         if (total > 0) PrimaryButton(onClick = play, enabled = hasMatches, contentPadding = padding) {
@@ -285,24 +288,7 @@ internal fun PlaylistTransport(total: Int, hasMatches: Boolean, shuffleControl: 
         if (refresh != null) AlbumIcon(LocalLanguage.current.active[if (refreshing) InterfaceLabel.DiscoverRefresh else InterfaceLabel.HomeRefreshMatches], R.drawable.oh_refresh_cw) {
             if (!refreshing) refresh()
         }
-        AlbumIcon(LocalLanguage.current.active[InterfaceLabel.MorePick], R.drawable.oh_ellipsis_vertical, click = more)
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun PhonePlaylistSheet(close: () -> Unit, rows: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onDismissRequest = close, containerColor = panel,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
-            Text("Playlist actions", Modifier.padding(vertical = 12.dp), color = lettering,
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            rows()
-        }
-        HorizontalDivider()
-        Row(Modifier.fillMaxWidth().padding(10.dp), horizontalArrangement = Arrangement.End) {
-            Key("Close", click = close)
-        }
+        if (more != null) AlbumIcon(LocalLanguage.current.active[InterfaceLabel.MorePick], R.drawable.oh_ellipsis_vertical, click = more)
     }
 }
 

@@ -7,6 +7,15 @@ import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 
+/** Explain a rejected share. Only the account snapshot authorizes starting a Jam. */
+fun jamQueueHint(songs: Int, radio: Boolean, partial: Boolean): InterfaceLabel = when {
+    radio -> InterfaceLabel.JamQueueRadio
+    songs > 500 -> InterfaceLabel.JamQueueLarge
+    partial -> InterfaceLabel.JamQueuePartial
+    songs == 0 -> InterfaceLabel.JamQueueEmpty
+    else -> InterfaceLabel.JamQueueUnavailable
+}
+
 data class JamInvite(val id: String, val name: String, val host: String)
 data class JamPerson(val id: Long, val name: String, val state: String, val host: Boolean,
                      val guest: Boolean, val self: Boolean) {
@@ -154,6 +163,7 @@ suspend fun DroppedNeedle.Session.jams(following: JamPage? = null): JamPage? {
 }
 
 /** A preview never opens a playlist for playback or resolves its missing sources on DN. */
+@ConsistentCopyVisibility
 data class JamPlaylist internal constructor(val queue: QueueSnapshot?, val unavailable: Int, val limited: Boolean)
 
 suspend fun DroppedNeedle.Session.jamPlaylist(pin: Pin, layout: HomeLayout): JamPlaylist {

@@ -1,6 +1,11 @@
 package app.otohari.core
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.Request
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -12,6 +17,7 @@ import org.junit.Test
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
+import java.util.concurrent.CopyOnWriteArrayList
 
 class ServerRouteTest {
     private val remote = "https://music.example/dn"
@@ -156,6 +162,12 @@ class ServerRouteTest {
         )
         val track = Track("t1", "Track", "Artist", "Album", "a1")
 
+        // An unavailable name must never silently bypass the allowlist.
+        session.updateRouteNetwork(ServerRouteNetwork(ServerRouteNetwork.Transport.Wifi))
+        assertEquals("3.6.0", session.serverVersion())
+        assertEquals("music.example", calls.single().url.host)
+        calls.clear()
+
         // Non-matching Wi-Fi SSID skips LAN probe and uses WAN directly.
         session.updateRouteNetwork(ServerRouteNetwork(ServerRouteNetwork.Transport.Wifi, "CafeWiFi"))
         assertEquals("3.6.0", session.serverVersion())
@@ -280,6 +292,132 @@ class ServerRouteTest {
         assertEquals(1, calls.size)
         assertEquals("nas.local", calls.single().url.host)
         assertEquals(false, session.routeState.lanReachable)
+    }
+
+    private fun autoSession(fetch: suspend (Request) -> Reply) =
+        DroppedNeedle(remote, "otohari", { request, _ -> fetch(request) }, { 100_000L }, {})
+            .Session("fixture", "Phone").apply {
+                configureRoute(ServerRouteConfig(lanURL = lanHTTPS))
+                updateRouteNetwork(ServerRouteNetwork(ServerRouteNetwork.Transport.Ethernet))
+            }
+
+    @Test fun ambiguousFolderWritesAreNeverReplayed() = runBlocking {
+        val folders = """{"folders":[{"id":"a","name":"A"},{"id":"b","name":"B"}],"placements":[]}"""
+        val changes = listOf(
+            PlaylistFolderChange.Create("C", null), PlaylistFolderChange.Move("b", "a"),
+            PlaylistFolderChange.File(Pin(Kind.Playlist, "p", "Songs"), "a"), PlaylistFolderChange.Delete("b")
+        )
+        for (change in changes) for (failure in listOf(null, 502, 503, 504)) {
+            val writes = mutableListOf<String>()
+            val session = autoSession { request ->
+                when (request.method) {
+                    "HEAD", "GET" -> Reply(200, folders.toByteArray())
+                    else -> {
+                        writes += request.url.host
+                        if (failure == null || request.url.host == "music.example") throw SocketTimeoutException()
+                        Reply(failure, byteArrayOf())
+                    }
+                }
+            }
+            val before = session.playlistFolders()
+            assertTrue(runCatching { session.changePlaylistFolders(before, change) }.exceptionOrNull() is IOException)
+            assertEquals(listOf("nas.local"), writes)
+            assertTrue(session.routeState.fallbackActive)
+        }
+    }
+
+    @Test fun automaticReadHasOnlyOneFallbackAndNeverRetriesCancellation() = runBlocking {
+        for (cancel in listOf(false, true)) {
+            val hosts = mutableListOf<String>()
+            val session = autoSession { request ->
+                if (request.method == "HEAD") return@autoSession Reply(200, byteArrayOf())
+                hosts += request.url.host
+                if (cancel) throw CancellationException()
+                if (request.url.host == "nas.local") Reply(504, byteArrayOf()) else throw SocketTimeoutException()
+            }
+            val error = runCatching { session.serverVersion() }.exceptionOrNull()
+            if (cancel) {
+                assertTrue(error is CancellationException)
+                assertEquals(listOf("nas.local"), hosts)
+            } else {
+                assertTrue(error is SocketTimeoutException)
+                assertEquals(listOf("nas.local", "music.example"), hosts)
+            }
+        }
+    }
+
+    @Test fun writeCanFailOverWhenConnectionWasNeverEstablished() = runBlocking {
+        val hosts = mutableListOf<String>()
+        val session = autoSession { request ->
+            if (request.method == "HEAD") return@autoSession Reply(200, byteArrayOf())
+            hosts += request.url.host
+            if (request.url.host == "nas.local") throw ConnectException()
+            Reply(204, byteArrayOf())
+        }
+        session.revoke()
+        assertEquals(listOf("nas.local", "music.example"), hosts)
+    }
+
+    @Test fun offlineSwitchCancelsWarmProbeAndAllowsLaterRecovery() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Unit>()
+        val methods = CopyOnWriteArrayList<String>()
+        // The local-phone constructor enables production network events with an injected transport.
+        val session = DroppedNeedle.localPhone("http://music.local") { call, _ ->
+            methods += call.method
+            if (methods.size == 1) {
+                started.complete(Unit)
+                try { awaitCancellation() } finally { stopped.complete(Unit) }
+            }
+            Reply(200, """{"version":"3.6.0"}""".toByteArray())
+        }.Session("fixture", "Phone")
+        val wifi = ServerRouteNetwork(ServerRouteNetwork.Transport.Wifi)
+        val cellular = ServerRouteNetwork(ServerRouteNetwork.Transport.Cellular)
+        session.updateRouteNetwork(cellular)
+        session.configureRoute(ServerRouteConfig(lanURL = lanHTTPS))
+        session.updateRouteNetwork(wifi)
+        withTimeout(5000) { started.await() }
+        session.offlineOnly = true
+        withTimeout(5000) { stopped.await() }
+        session.updateRouteNetwork(cellular)
+        session.updateRouteNetwork(wifi)
+        assertFalse(session.testRouteConnection().reachable)
+        assertEquals(listOf("HEAD"), methods)
+        session.offlineOnly = false
+        assertEquals("3.6.0", session.serverVersion())
+        assertEquals(listOf("HEAD", "HEAD", "GET"), methods)
+        assertEquals(ServerRouteKind.LAN, session.routeState.activeRoute)
+    }
+
+    @Test fun offlineSwitchStopsExplicitConnectionTestWithoutWanFallback() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val hosts = mutableListOf<String>()
+        val session = autoSession { request ->
+            hosts += request.url.host
+            started.complete(Unit)
+            awaitCancellation()
+        }
+        withTimeout(5000) {
+            val probe = async { session.testRouteConnection() }
+            started.await()
+            session.offlineOnly = true
+            assertFalse(probe.await().reachable)
+        }
+        assertEquals(listOf("nas.local"), hosts)
+        assertNull(session.routeState.lanReachable)
+    }
+
+    @Test fun offlineDuringProbeBlocksGetAndFallback() = runBlocking {
+        val methods = mutableListOf<String>()
+        lateinit var session: DroppedNeedle.Session
+        session = autoSession { request ->
+            methods += request.method
+            session.offlineOnly = true
+            Reply(405, byteArrayOf())
+        }
+        assertTrue(runCatching { session.serverVersion() }.exceptionOrNull() is ConnectException)
+        assertEquals(listOf("HEAD"), methods)
+        assertNull(session.routeState.lanReachable)
     }
 
     @Test fun perRouteProxyHeadersAndModeOverrides() = runBlocking {

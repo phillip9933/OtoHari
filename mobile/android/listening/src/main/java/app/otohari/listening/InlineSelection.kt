@@ -9,7 +9,9 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -239,7 +241,8 @@ internal class PlaylistRemoval(val title: String, val entries: List<String>, val
 @Composable
 internal fun SelectionBar(state: InlineSelection, session: DroppedNeedle.Session, layout: HomeLayout, player: LibraryPlayer,
                           expired: () -> Unit, playlist: (List<Track>) -> Unit, removal: PlaylistRemoval? = null,
-                          manageDownloads: Boolean = false) {
+                          manageDownloads: Boolean = false, libraryChanged: (() -> Unit)? = null, singleRow: Boolean = false,
+                          filePlaylists: ((List<Pin>) -> Unit)? = null) {
     val rows = state.rows ?: return
     val store = if (manageDownloads && rows.offline && rows.albums == null) player.downloads else null
     val copies = remember(store, session, rows, state.chosen) {
@@ -317,8 +320,32 @@ internal fun SelectionBar(state: InlineSelection, session: DroppedNeedle.Session
           catch (_: Exception) { state.error = "Couldn’t load the selection. Try again." }
         finally { pending = null; state.busy = false }
     }
+    var reviewing by remember(state, rows, session) { mutableStateOf<List<Pin>?>(null) }
+    val albums = remember(rows, state.chosen) {
+        rows.albums?.rows?.let { available ->
+            val chosen = state.chosen
+            chosen.mapNotNull(available::getOrNull).takeIf { list ->
+                list.isNotEmpty() && list.size == chosen.size && list.all { it.kind == Kind.Album }
+            }
+        }
+    }
+    reviewing?.let { selected ->
+        AlbumBatchReview(session, selected, serverRequestsAllowed, expired, { reviewing = null }) {
+            reviewing = null
+            state.close()
+            libraryChanged?.invoke()
+        }
+    }
+    if (singleRow) state.error?.let { message ->
+        // A multi-line failure could otherwise cover the last selectable row.
+        val close = { state.error = null }
+        AlertDialog(onDismissRequest = close,
+            text = { Text(message, Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = close) { Text(LocalLanguage.current.active[InterfaceLabel.Close]) } })
+    }
     PhoneSelectionBar(state.chosen.size, state::all, offline = session.offlineOnly || rows.offline,
-        canDownload = player.downloads != null, busy = state.busy, error = state.error, close = state::close,
+        canDownload = player.downloads != null, busy = state.busy, error = if (singleRow) null else state.error, close = state::close,
+        singleRow = singleRow,
         perform = { action ->
             if (!state.busy && state.chosen.isNotEmpty()) {
                 state.error = null
@@ -326,6 +353,19 @@ internal fun SelectionBar(state: InlineSelection, session: DroppedNeedle.Session
                 pending = action
             }
         }) { dismiss ->
+        if (filePlaylists != null && rows.albums != null) {
+            val selected = state.chosen.mapNotNull(rows.albums.rows::getOrNull)
+            val supported = selected.isNotEmpty() && selected.size == state.chosen.size && selected.all { it.kind == Kind.Playlist }
+            DropdownMenuItem(
+                text = { Text(if (supported) "Move to folder" else "Folders require regular playlists") },
+                enabled = supported && !state.busy,
+                leadingIcon = { Icon(painterResource(R.drawable.oh_folder), null, Modifier.size(20.dp)) },
+                onClick = { dismiss(); state.close(); filePlaylists(selected) })
+        }
+        if (albums != null && libraryChanged != null && !session.offlineOnly && session.libraryAccess != null)
+            DropdownMenuItem(text = { Text("Edit my library") },
+                leadingIcon = { Icon(painterResource(R.drawable.oh_library_big), null, Modifier.size(20.dp)) },
+                onClick = { dismiss(); reviewing = albums })
         if (copies != null) {
             if (copies.canKeep) DropdownMenuItem(
                 text = { Text("Keep downloads") },
@@ -348,7 +388,7 @@ internal fun SelectionBar(state: InlineSelection, session: DroppedNeedle.Session
 internal fun PhoneSelectionBar(
     selectedCount: Int, selectAll: (Boolean) -> Unit, offline: Boolean, canDownload: Boolean,
     busy: Boolean = false, error: String? = null, close: (() -> Unit)? = null,
-    perform: (SelectionAction) -> Unit, extras: @Composable (() -> Unit) -> Unit = {}
+    singleRow: Boolean = false, perform: (SelectionAction) -> Unit, extras: @Composable (() -> Unit) -> Unit = {}
 ) {
     val enabled = !busy && selectedCount > 0
     var menu by remember { mutableStateOf(false) }
@@ -362,12 +402,35 @@ internal fun PhoneSelectionBar(
             val compact = maxWidth < (320 * scale).dp
             val showLabel = maxWidth >= (188 + 48 * scale).dp
             val count = "${selectedCount} selected"
+            @Composable
+            fun More() {
+                Box {
+                    IconButton(modifier = Modifier.size(48.dp), onClick = { menu = true }, enabled = enabled) {
+                        Icon(painterResource(R.drawable.oh_ellipsis_vertical), "More selection actions")
+                    }
+                    ListeningMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        Text(count, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            color = lime, style = MaterialTheme.typography.titleSmall)
+                        val actions = if (singleRow) SelectionAction.entries
+                            else listOf(SelectionAction.UpNext, SelectionAction.Queue, SelectionAction.Playlist, SelectionAction.Download)
+                        for (action in actions) {
+                            if (action == SelectionAction.Download && !canDownload) continue
+                            if (offline && action in listOf(SelectionAction.Download, SelectionAction.Playlist)) continue
+                            DropdownMenuItem(text = { Text(action.label) }, leadingIcon = {
+                                Icon(painterResource(action.icon), null, Modifier.size(20.dp))
+                            }, onClick = { apply(action) })
+                        }
+                        extras { menu = false }
+                    }
+                }
+            }
             Column {
                 Row(Modifier.fillMaxWidth().padding(start = if (close == null) 12.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (close != null) IconButton(modifier = Modifier.size(48.dp), onClick = close) { Icon(painterResource(R.drawable.oh_x), "Cancel selection") }
                     Text(count, color = lime, style = MaterialTheme.typography.titleSmall,
+                        maxLines = if (singleRow) 1 else Int.MAX_VALUE, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
-                    if (compact) {
+                    if (compact || singleRow) {
                         IconButton(modifier = Modifier.size(48.dp), onClick = { selectAll(true) }, enabled = !busy) {
                             Icon(painterResource(R.drawable.oh_list_checks), "Select loaded")
                         }
@@ -375,10 +438,11 @@ internal fun PhoneSelectionBar(
                         TextButton(onClick = { selectAll(true) }, enabled = !busy) { Text("Select loaded") }
                     }
                     TextButton(onClick = { selectAll(false) }, enabled = enabled) { Text("Clear") }
+                    if (singleRow) More()
                 }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error) }
-                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                if (!singleRow) Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     PrimaryButton(onClick = { apply(SelectionAction.Play) }, enabled = enabled, modifier = Modifier.weight(1f),
                         contentPadding = PaddingValues(horizontal = 8.dp)) {
@@ -396,23 +460,7 @@ internal fun PhoneSelectionBar(
                             Icon(painterResource(action.icon), action.label, Modifier.size(20.dp))
                         }
                     }
-                    Box {
-                        IconButton(modifier = Modifier.size(48.dp), onClick = { menu = true }, enabled = enabled) {
-                            Icon(painterResource(R.drawable.oh_ellipsis_vertical), "More selection actions")
-                        }
-                        ListeningMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            Text(count, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                color = lime, style = MaterialTheme.typography.titleSmall)
-                            for (action in listOf(SelectionAction.UpNext, SelectionAction.Queue, SelectionAction.Playlist, SelectionAction.Download)) {
-                                if (action == SelectionAction.Download && !canDownload) continue
-                                if (offline && action in listOf(SelectionAction.Download, SelectionAction.Playlist)) continue
-                                DropdownMenuItem(text = { Text(action.label) }, leadingIcon = {
-                                    Icon(painterResource(action.icon), null, Modifier.size(20.dp))
-                                }, onClick = { apply(action) })
-                            }
-                            extras { menu = false }
-                        }
-                    }
+                    More()
                 }
             }
         }

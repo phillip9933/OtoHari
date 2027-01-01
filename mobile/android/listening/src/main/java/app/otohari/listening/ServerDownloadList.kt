@@ -23,16 +23,17 @@ import kotlinx.coroutines.launch
 
 @Composable
 private fun HeldFilesLink(open: () -> Unit) {
+    val language = LocalLanguage.current.active
     Column(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("These downloads go to your DN library. Find songs saved on this device in Library → Downloads.",
+        Text(language[InterfaceLabel.DNDownloadLocation],
             color = muted, style = MaterialTheme.typography.bodyMedium)
         Surface(onClick = open, color = panel, shape = MaterialTheme.shapes.medium) {
             Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(painterResource(R.drawable.oh_list_checks), null, Modifier.size(24.dp), tint = lime)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Review held files", style = MaterialTheme.typography.titleMedium, color = lettering)
-                    Text("Check files DN couldn’t import automatically.", color = muted, style = MaterialTheme.typography.bodySmall)
+                    Text(language[InterfaceLabel.ReviewHeldFiles], style = MaterialTheme.typography.titleMedium, color = lettering)
+                    Text(language[InterfaceLabel.HeldFilesHint], color = muted, style = MaterialTheme.typography.bodySmall)
                 }
                 Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(20.dp), tint = muted)
             }
@@ -142,22 +143,41 @@ internal fun ColumnScope.ServerDownloadList(
         Text(if (group == null) "DN downloads" else "Album downloads", Modifier.weight(1f), color = lime)
         Key("Refresh") { revision++; notice = "" }
     }
-    if (television && group == null) Key("Review held files") { held = "" }
-    if (notice.isNotEmpty()) {
-        if (television) Text(notice, color = muted)
-        else Surface(Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(12.dp), color = lime.copy(alpha = 0.14f)) {
-            Text(notice, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), color = lime, style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-    if (failed) Text("Couldn’t refresh DN downloads. Check your connection or server version.", color = muted)
+    val language = LocalLanguage.current.active
+    if (television && group == null) Key(language[InterfaceLabel.ReviewHeldFiles]) { held = "" }
+    val error = language[InterfaceLabel.ServerDownloadsFailed]
+    if (television && notice.isNotEmpty()) Text(notice, color = muted)
+    if (television && failed) Text(error, color = muted)
     val response = result
     if (response == null && !failed) LinearProgressIndicator(Modifier.fillMaxWidth())
     val paging = page > 1 || response?.hasMore == true
     BrowseViewport(!television && group == null, response == null && !failed && revision > 0, { revision++; notice = "" }) {
         LazyColumn(Modifier.fillMaxSize(), state = scroll,
             verticalArrangement = Arrangement.spacedBy(if (television) 0.dp else 10.dp),
-            contentPadding = PaddingValues(bottom = if (paging) 0.dp else LocalDockInset.current)) {
-            if (!television && group == null) item(key = "held-files") { HeldFilesLink { held = "" } }
+            contentPadding = PaddingValues(bottom = LocalDockInset.current)) {
+            // Keep the first item stable. Prepending an error before a keyed held-files
+            // row leaves it above the visible region when the initial read fails.
+            if (!television) item(key = "download-header") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (notice.isNotEmpty()) Surface(Modifier.fillMaxWidth().padding(top = 8.dp),
+                        shape = RoundedCornerShape(12.dp), color = lime.copy(alpha = 0.14f)) {
+                        Text(notice, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), color = lime, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (failed) BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val retry = @Composable {
+                            TextButton(onClick = { revision++ }) { Text(language[InterfaceLabel.Retry]) }
+                        }
+                        if (maxWidth < 380.dp) Column {
+                            Text(error, color = muted, style = MaterialTheme.typography.bodyMedium)
+                            retry()
+                        } else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(error, Modifier.weight(1f), color = muted, style = MaterialTheme.typography.bodyMedium)
+                            retry()
+                        }
+                    }
+                    if (group == null) HeldFilesLink { held = "" }
+                }
+            }
             if (!failed) response?.let { page ->
                 page.sourceNotice?.let { message ->
                     item(key = "source-health") {
@@ -170,9 +190,9 @@ internal fun ColumnScope.ServerDownloadList(
             }
             if (response?.items?.isEmpty() == true) item {
                 Text(when {
-                    group != null && page == 1 -> "No DN downloads for this album."
-                    page == 1 -> "No DN downloads yet."
-                    else -> "No downloads on this page."
+                    group != null && page == 1 -> language[InterfaceLabel.DNAlbumDownloadsEmpty]
+                    page == 1 -> language[InterfaceLabel.DNDownloadsEmpty]
+                    else -> language[InterfaceLabel.DownloadPageEmpty]
                 }, Modifier.padding(vertical = 12.dp), color = muted)
             }
             response?.items?.groupBy { it.stage }?.forEach { (stage, rows) ->
@@ -210,7 +230,7 @@ internal fun ColumnScope.ServerDownloadList(
                             if (row.reason.isNotEmpty()) Text(row.reason)
                             row.retryAt?.let { Text("Retry " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                                 .format(Date((it * 1000).toLong())), color = muted) }
-                            if (row.held) Key("Review held files") { held = row.id }
+                            if (row.held) Key(language[InterfaceLabel.ReviewHeldFiles]) { held = row.id }
                             if (review != null) Key(if (manual == null) "Review matches" else "Review manual search") {
                                 reviewing = row to review
                             }
@@ -248,7 +268,7 @@ internal fun ColumnScope.ServerDownloadList(
                                     Text("Retry " + DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                                         .format(Date((it * 1000).toLong())), style = MaterialTheme.typography.bodySmall, color = muted)
                                 }
-                                if (row.held) SecondaryButton(onClick = { held = row.id }) { Text("Review held files") }
+                                if (row.held) SecondaryButton(onClick = { held = row.id }) { Text(language[InterfaceLabel.ReviewHeldFiles]) }
                                 if (review != null) {
                                     PrimaryButton(onClick = { reviewing = row to review }) {
                                         Text(if (manual == null) "Review matches" else "Review manual search")
@@ -274,19 +294,16 @@ internal fun ColumnScope.ServerDownloadList(
                     }
                 }
             }
+            if (!television && paging) item(key = "pages") {
+                RequestPages(page, language[InterfaceLabel.DownloadPageNumber].replace("{n}", page.toString()),
+                    response?.hasMore == true) { page = it; notice = "" }
+            }
         }
     }
-    if (paging) Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = LocalDockInset.current),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = if (television) Arrangement.spacedBy(10.dp) else Arrangement.SpaceBetween) {
-        if (television) {
-            if (page > 1) Key("Previous") { page--; notice = "" }
-            Text("Page $page")
-            if (response?.hasMore == true) Key("Next") { page++; notice = "" }
-        } else {
-            SecondaryButton(onClick = { page--; notice = "" }, enabled = page > 1) { Text("Previous") }
-            Text("Page $page", style = MaterialTheme.typography.labelLarge, color = muted)
-            SecondaryButton(onClick = { page++; notice = "" }, enabled = response?.hasMore == true) { Text("Next") }
-        }
+    if (television && paging) Row(Modifier.fillMaxWidth().padding(top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (page > 1) Key("Previous") { page--; notice = "" }
+        Text("Page $page")
+        if (response?.hasMore == true) Key("Next") { page++; notice = "" }
     }
 }

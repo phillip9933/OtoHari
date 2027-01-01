@@ -85,6 +85,7 @@ internal fun SubpageCircleButton(
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f)
     }
     val tint = when {
+        plainOverflow && isSelected -> lime
         isSelected -> actionInk
         raised -> lettering
         else -> muted

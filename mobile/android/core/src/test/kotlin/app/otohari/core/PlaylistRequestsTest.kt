@@ -1,6 +1,7 @@
 package app.otohari.core
 
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -8,12 +9,22 @@ import org.junit.Test
 
 class PlaylistRequestsTest {
     @Test fun playAcquisitionPolicyKeepsLibraryMediaAndPersonalMixAvailable() {
-        for (path in listOf("requests", "requests/tracks", "requests/albums", "requests/approvals", "downloads/tasks",
-                "playlists/p/request-state", "playlists/p/request-missing", "playlists/p/tracks/s/request-song")) {
+        for (path in listOf("requests", "requests/tracks", "requests/albums", "requests/active/id/dispatch-now", "requests/approvals", "downloads/tasks",
+                "playlists/p/request-state", "playlists/p/request-missing", "playlists/p/request-tracks", "playlists/p/tracks/s/request-song")) {
             assertTrue(path, DroppedNeedle.acquisitionRoute(path.split('/')))
         }
         for (path in listOf("requests/personal-mix/refresh", "download/local/track", "playlists/p/tracks", "library/tracks")) {
             assertFalse(path, DroppedNeedle.acquisitionRoute(path.split('/')))
+        }
+    }
+
+    @Test fun playPolicyFollowsTheRequestWhenServerPrefixesDiffer() {
+        for (base in listOf("https://lan.example", "https://wan.example/music/dn")) {
+            val api = "$base/api/v3"
+            assertTrue(DroppedNeedle.acquisitionURL("$api/playlists/p/request-tracks".toHttpUrl()))
+            assertTrue(DroppedNeedle.acquisitionURL("$api/requests/active/id/dispatch-now".toHttpUrl()))
+            assertFalse(DroppedNeedle.acquisitionURL("$api/requests/personal-mix/refresh".toHttpUrl()))
+            assertFalse(DroppedNeedle.acquisitionURL("$api/playlists/p/tracks".toHttpUrl()))
         }
     }
 
@@ -30,11 +41,59 @@ class PlaylistRequestsTest {
         val body = replies[calls.lastIndex]
         when (body) {
             "gone" -> Reply(404, byteArrayOf())
+            "busy" -> Reply(409, byteArrayOf())
+            "invalid" -> Reply(400, byteArrayOf())
             "lost" -> throw java.io.IOException()
             else -> Reply(if (request.method == "POST") 202 else 200, body.toByteArray())
         }
     }, { 0 }, {}).Session("test", "Phone")
     private fun payload(index: Int) = JSONObject(okio.Buffer().also { calls[index].body!!.writeTo(it) }.readUtf8())
+
+    private val modern = """{"requestable_songs":2,""" + state.drop(1)
+    private val running = """{"track_request_job":{"state":"running","resolved":1,"total":2},""" + modern.drop(1)
+
+    @Test fun bulkSongsKeepTheirKeyAcrossRetriesAndReportQueuedOrCompleted() = runBlocking {
+        val completed = """{"state":"completed","unresolved":1,""" + result.drop(1)
+        val api = session(doc, modern, doc, modern, "lost", doc, modern, """{"state":"queued","total":2}""",
+            doc, modern, completed)
+        val review = api.reviewPlaylistRequests("p")!!
+        assertEquals(2, review.songs)
+        val ask = PlaylistAsk(review, song = true)
+        assertTrue(runCatching { api.requestMissing(ask) }.isFailure)
+        assertEquals("DN is checking songs (2). Refresh to see progress.", api.requestMissing(ask))
+        assertEquals("/dn/api/v3/playlists/p/request-tracks", calls[4].url.encodedPath)
+        assertEquals(1, payload(4).length())
+        assertEquals(payload(4).getString("idempotency_key"), payload(7).getString("idempotency_key"))
+        assertEquals("1 song requested · 1 unmatched · Awaiting approval · 1 over quota",
+            api.requestMissing(PlaylistAsk(review, song = true)))
+        assertNotEquals(payload(4).getString("idempotency_key"), payload(10).getString("idempotency_key"))
+    }
+
+    @Test fun competingBatchReportsProgressAndInvalidKeyRequiresFreshReview() = runBlocking {
+        val api = session(doc, modern, doc, modern, "busy", doc, modern, "invalid")
+        val ask = PlaylistAsk(api.reviewPlaylistRequests("p")!!, song = true)
+        assertEquals("DN is already checking songs for this playlist. Refresh to see progress.", api.requestMissing(ask))
+        assertTrue(runCatching { api.requestMissing(ask) }.exceptionOrNull() is PlaylistChanged)
+    }
+
+    @Test fun legacyOrRunningOrChangedSongBatchNeverPosts() = runBlocking {
+        val failed = """{"track_request_job":{"state":"failed","reason":"private"},""" + modern.drop(1)
+        val api = session(doc, state, doc, modern, doc, state, doc, running, doc, running, doc, failed,
+            doc, modern.replace("songs\":2", "songs\":3"))
+        val old = api.reviewPlaylistRequests("p")!!
+        assertTrue(runCatching { PlaylistAsk(old, song = true) }.isFailure)
+        val ask = PlaylistAsk(api.reviewPlaylistRequests("p")!!, song = true)
+        assertTrue(runCatching { session().requestMissing(ask) }.isFailure)
+        repeat(2) { assertTrue(runCatching { api.requestMissing(ask) }.exceptionOrNull() is PlaylistChanged) }
+        val progress = api.reviewPlaylistRequests("p")!!
+        assertEquals("Checked 1 of 2 songs. Refresh to see progress.", progress.songNotice)
+        assertTrue(runCatching { PlaylistAsk(progress, song = true) }.isFailure)
+        val failure = api.reviewPlaylistRequests("p")!!
+        assertEquals("Couldn’t finish checking the songs.", failure.songNotice)
+        assertTrue(PlaylistAsk(failure, song = true).bulkSongs)
+        assertTrue(runCatching { api.reviewPlaylistRequests("p") }.exceptionOrNull() is PlaylistChanged)
+        assertTrue(calls.all { it.method == "GET" })
+    }
 
     @Test fun entryIdentityAndAlbumRetryKeys() = runBlocking {
         val api = session(doc, state, doc, state, "lost", doc, state, result, doc, state, """{"status":"awaiting_approval"}""",

@@ -106,10 +106,10 @@ internal fun ColumnScope.MixBuilder(account: DroppedNeedle.Session, library: Lib
     }
     if (television) BackHandler(onBack = ::back)
     remove?.let { mix ->
-        AlertDialog(onDismissRequest = { remove = null }, title = { Text("Remove " + mix.title + "?") },
-            text = { Text("This removes the mix and its Home pin from this device.") },
-            confirmButton = { Key("Remove") { home.removeMix(mix); remove = null } },
-            dismissButton = { Key("Cancel") { remove = null } })
+        AlertDialog(onDismissRequest = { remove = null }, title = { Text(language[InterfaceLabel.MixDelete]) },
+            text = { Text(language[InterfaceLabel.MixRemoveConfirm].replace("{mix}", mix.title)) },
+            confirmButton = { Key(language[InterfaceLabel.BoardRemove]) { home.removeMix(mix); remove = null } },
+            dismissButton = { Key(language[InterfaceLabel.Cancel]) { remove = null } })
     }
     @Composable
     fun phone() {
@@ -127,16 +127,37 @@ internal fun ColumnScope.MixBuilder(account: DroppedNeedle.Session, library: Lib
         }
         BackHandler(onBack = ::leave)
         Row(Modifier.fillMaxWidth().heightIn(min = 54.dp), verticalAlignment = Alignment.CenterVertically) {
-            AlbumIcon("Back", R.drawable.oh_chevron_left, raised = false, click = ::leave)
-            MixHeading(language[InterfaceLabel.SavedMixBuilder])
+            AlbumIcon(language[InterfaceLabel.Back], R.drawable.oh_chevron_left, raised = false, click = ::leave)
+            Box(Modifier.weight(1f)) { MixHeading(language[InterfaceLabel.SavedMixBuilder]) }
             if (busy) CircularProgressIndicator(Modifier.padding(start = 12.dp).size(20.dp))
+            else if (detail != null && (home.canPin || home.canSaveMixes)) {
+                var options by remember(detail.id) { mutableStateOf(false) }
+                Box {
+                    AlbumIcon(language[InterfaceLabel.More], R.drawable.oh_ellipsis_vertical, raised = false) { options = true }
+                    DropdownMenu(expanded = options, onDismissRequest = { options = false }) {
+                        PinButton(detail.pin, home) { label, click ->
+                            DropdownMenuItem(text = { Text(label) }, leadingIcon = {
+                                Icon(painterResource(R.drawable.oh_pin), null)
+                            }, onClick = { options = false; click() })
+                        }
+                        if (home.canSaveMixes) {
+                            DropdownMenuItem(text = { Text(language[InterfaceLabel.MixEdit]) }, leadingIcon = {
+                                Icon(painterResource(R.drawable.oh_pencil), null)
+                            }, onClick = { options = false; edit(detail); selected = null })
+                            DropdownMenuItem(text = { Text(language[InterfaceLabel.MixDelete]) }, leadingIcon = {
+                                Icon(painterResource(R.drawable.oh_trash), null)
+                            }, onClick = { options = false; remove = detail })
+                        }
+                    }
+                }
+            }
         }
         if (message.isNotEmpty()) Text(message, color = warning)
         if (!home.canEdit) Text("Reconnect to your profile to save mixes.", color = muted)
         else if (!home.canSaveMixes) Text("Couldn’t read saved mixes. They’re still on this device.", color = muted)
         if (detail != null) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val local = remember(available, detail) { available.songs(detail) }
+            @Composable fun ColumnScope.mixInfo() {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     CollectionCover(account, home.gallery.art(detail.pin.key).parts, Modifier.size(56.dp),
                         cacheOnly = library.downloads.takeIf { downloadedOnly })
@@ -145,10 +166,9 @@ internal fun ColumnScope.MixBuilder(account: DroppedNeedle.Session, library: Lib
                         Text(detail.seeds.joinToString(" · ") { it.title }, color = muted)
                     }
                 }
-                val local = remember(available, detail) { available.songs(detail) }
                 if (downloadedOnly && local.isEmpty()) Text(language[InterfaceLabel.SavedNoMatches], color = muted)
                 if (!busy) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!downloadedOnly) MixAction("Play mix", R.drawable.oh_play, primary = true) { play(detail) }
+                    if (!downloadedOnly) MixAction(language[InterfaceLabel.MixPlay], R.drawable.oh_play, primary = true) { play(detail) }
                     if (local.isNotEmpty()) {
                         MixAction(language[InterfaceLabel.MixPlayDownloaded].replace("{n}", local.size.toString()),
                             if (downloadedOnly) R.drawable.oh_play else R.drawable.oh_download, primary = downloadedOnly) {
@@ -156,14 +176,32 @@ internal fun ColumnScope.MixBuilder(account: DroppedNeedle.Session, library: Lib
                             close()
                         }
                     }
-                    PinButton(detail.pin, home) { label, click -> MixAction(label, R.drawable.oh_pin, click = click) }
-                    if (!downloadedOnly) MixAction("View songs", R.drawable.oh_list_music) { open(detail.pin) }
+                    if (!downloadedOnly) MixAction(language[InterfaceLabel.MixSeeSongs], R.drawable.oh_list_music) { open(detail.pin) }
                 }
-                if (!busy) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MixAction("Edit mix", R.drawable.oh_pencil) { edit(detail); selected = null }
-                    MixAction("Delete mix", R.drawable.oh_x) { remove = detail }
+            }
+            if (downloadedOnly) {
+                val occurrence by library.occurrence.collectAsState()
+                val activeRow = remember(local, occurrence, library.queue) {
+                    local.playingRow(library.queue, library.player.currentMediaItemIndex)
                 }
-                TextButton(onClick = ::leave) { Text("Back to mixes") }
+                LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 12.dp)) {
+                    item {
+                        Column(Modifier.padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { mixInfo() }
+                    }
+                    if (!busy) items(local.size) { index ->
+                        val song = local[index]
+                        Row(Modifier.fillMaxWidth()) {
+                            MusicRow(song.title, song.artist, index == activeRow,
+                                leading = { QueueCover(library, song, 44, cacheOnly = true) }) {
+                                library.play(local, index)
+                                close()
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) { mixInfo() }
             }
             return
         }

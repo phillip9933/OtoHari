@@ -17,7 +17,8 @@ enum class PlayerField(val key: String, val title: String) {
     UpNext("up-next", "Up next"), Download("download", "Download"),
     Play("play", "Play"), Pause("pause", "Pause"), Seek("seek", "Seek bar"), TrackRadio("track-radio", "Track radio"),
     Volume("volume", "Volume"), Transport("transport", "Playback controls"), Modes("modes", "Repeat and shuffle"),
-    TrackInfo("track", "Track details"), Fireplace("fireplace", "Fireplace"), Clock("clock", "Clock");
+    TrackInfo("track", "Track details"), Fireplace("fireplace", "Fireplace"), Clock("clock", "Clock"),
+    Vu("vu", "Stereo VU meter");
 
     val ambient get() = this == Fireplace || this == Clock
 
@@ -28,7 +29,7 @@ enum class PlayerField(val key: String, val title: String) {
         else -> emptyList()
     }
 
-    val button get() = !ambient && !metadata && !adjustable && this !in listOf(Artwork, Quality, QueuePanel)
+    val button get() = !ambient && !metadata && !adjustable && this !in listOf(Artwork, Quality, QueuePanel, Vu)
     val progress get() = this == Timeline || this == Seek
 
     val adjustable get() = progress || this == Volume
@@ -152,13 +153,19 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
                       val marquee: Boolean? = null, val curveAngle: Float? = null, val curveRadius: Float? = null,
                       val cornerRadius: Int? = null, val backgroundTint: String? = null,
                       val backgroundOpacity: Int? = null, val borderHalfSteps: Int? = null,
-                      val zIndex: Int? = null, val visibility: String? = null) {
+                      val zIndex: Int? = null, val visibility: String? = null,
+                      val keyArt: String? = null, val typeArt: String? = null, val rim: String? = null) {
     // 1.8 permits several independent captions. Never renumber surviving tiles after deletion.
     val id get() = numberedTextId ?: field.id
     val editorTitle get() = numberedTextId?.let { "Custom text " + it.substringAfterLast('-') } ?: field.title
     // The 1.8 heading and the optional button label are independent v3 fields.
     val customTitle get() = sectionTitle.trim().ifEmpty { null }
     val displayTitle get() = customTitle ?: field.title
+    val contentPadding get() = appearance.fractionalPadding?.toFloat() ?: padding.toFloat()
+
+    fun withPadding(value: Double) = copy(padding = value.toInt(),
+        appearance = appearance.copy(fractionalPadding = value.takeIf { it % 1.0 != 0.0 }))
+
     val buttonLabel get() = if (appearance.showLabel == true)
         appearance.labelName?.trim()?.ifEmpty { null } ?: displayTitle else null
     val heading get() = customTitle?.takeUnless {
@@ -203,7 +210,14 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
     val showsFader get() = field.progress && rotary != true && timeline.style == SeekStyle.Fader
     fun withSeekStyle(style: SeekStyle) = copy(rotary = false, timeline = timeline.copy(seekStyle = style))
 
-    fun keyStyle(art: GridArtwork?) = if (field.button) buttonStyle ?: art?.defaultKey ?: DeckKeyStyle.Square.takeIf { appearance.buttonColor != null || appearance.buttonIconColor != null || appearance.showLabel == true } else null
+    fun keyStyle(art: GridArtwork?): DeckKeyStyle? {
+        if (!field.button) return null
+        return buttonStyle ?: art?.defaultKey ?: DeckKeyStyle.Square.takeIf {
+            appearance.buttonColor != null || appearance.buttonIconColor != null ||
+                appearance.showLabel == true || appearance.customKey ||
+                appearance.glyph != null && appearance.glyph != "default"
+        }
+    }
     val clampedCurveAngle: Float get() = (curveAngle?.takeIf { it.isFinite() } ?: 0f).coerceIn(MIN_CURVE_ANGLE, MAX_CURVE_ANGLE).let { if (it == 0f) 0f else it }
     val clampedCurveRadius: Float get() = (curveRadius?.takeIf { it.isFinite() } ?: 1f).coerceIn(MIN_CURVE_RADIUS, MAX_CURVE_RADIUS)
     val clampedLetterSpacing: Float? get() = letterSpacing?.takeIf { it.isFinite() }?.coerceIn(MIN_LETTER_SPACING, MAX_LETTER_SPACING)?.let { if (it == 0f) 0f else it }
@@ -237,7 +251,7 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
         (field == PlayerField.Clock || clockFace == null && hands == null && clockFormat == null && seconds == null) &&
         (field == PlayerField.Fireplace || decorations == null && still == null && crackle == null) &&
         (preview || field == PlayerField.UpNext) && x in 0..29 && y in 0..39 && w in 1..30-x && h in 1..40-y &&
-        padding in 0..32 && maxLines in 0..8 && template.length <= CaptionField.LIMIT && sectionTitle.length <= 64 &&
+        padding in 0..32 && (appearance.fractionalPadding?.toInt() ?: padding) == padding && maxLines in 0..8 && template.length <= CaptionField.LIMIT && sectionTitle.length <= 64 &&
         (if (field == PlayerField.TrackInfo) h else w) >= field.children.size &&
         appearance.valid(field) && (field.metadata || infoStyle == null) &&
         (field.button || buttonStyle == null && buttonFinish == null) &&
@@ -247,12 +261,15 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
         (field.adjustable || rotary == null && knobStyle == null && knobSize == null) &&
         (knobStyle == null || knobStyle == "listening-room") && diameter in 12..512 &&
         (field.progress || timeline == TimelineOptions()) &&
-        (iconSize == null || iconSize in 12..64) && (!playIcon || field in listOf(PlayerField.Toggle, PlayerField.Play, PlayerField.Pause, PlayerField.Transport)) &&
+        (iconSize == null || iconSize in 12..64) && (!playIcon || appearance.glyph == null && field in listOf(PlayerField.Toggle, PlayerField.Play, PlayerField.Pause, PlayerField.Transport)) &&
         (fontWeight == null || field.metadata && fontWeight in fontWeights) &&
         (letterSpacing == null || field.metadata && letterSpacing.isFinite()) &&
         (textShadow == null || field.metadata) &&
         (textOutline == null || field.metadata) &&
         (marquee == null || field.metadata) &&
+        (keyArt == null || field.button && keyArt in KEY_ART) &&
+        (typeArt == null || field.metadata && typeArt in TYPE_ART) &&
+        (rim == null || field.canFollowRim && rim in listOf("above", "below")) &&
         (curveAngle == null || field.metadata && curveAngle.isFinite()) &&
         (curveRadius == null || field.metadata && curveRadius.isFinite()) &&
         (cornerRadius == null || cornerRadius in 0..48) &&
@@ -271,7 +288,9 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
             val start = span * i / parts.size
             val length = span * (i + 1) / parts.size - start
             val heading = if (i == 0) sectionTitle else ""
-            if (column) copy(field = child, y = y + start, h = length, sectionTitle = heading)
+            if (column) copy(field = child, y = y + start, h = length, sectionTitle = heading,
+                appearance = if (i == 0 || !appearance.hasCaption) appearance else
+                    appearance.copy(showLabel = null, labelPosition = null, labelName = null))
             else copy(field = child, sectionTitle = heading, x = x + start, w = length, playIcon = playIcon && child == PlayerField.Toggle)
         }
     }
@@ -328,28 +347,91 @@ data class PlayerTile(val field: PlayerField, val x: Int, val y: Int, val w: Int
 data class DeckWindow(val left: Int, val top: Int, val right: Int, val bottom: Int,
                       val vertical: Boolean, val cropped: Boolean)
 
+// Keep navigation and the transport available even after a quick edit.
+val shortcutFields = listOf(PlayerField.Favorite, PlayerField.Lyrics, PlayerField.Playlist,
+    PlayerField.Queue, PlayerField.Output, PlayerField.Download, PlayerField.Sleep,
+    PlayerField.TrackRadio, PlayerField.Levels, PlayerField.Settings, PlayerField.Shuffle, PlayerField.Repeat)
+
 /** Portable player grid. Editing uses integer cells so rotation never rounds the saved values. */
 class PlayerGrid private constructor(
     val tiles: List<PlayerTile>,
     val backgroundTreatment: String? = null,
     val backdropDim: Int? = null,
     val backdropBlur: Int? = null,
-    val skin: PlayerSkin? = null
+    val skin: PlayerSkin? = null,
+    val studio: LayoutStudio = LayoutStudio()
 ) {
+    val usesStudio get() = studio != LayoutStudio() || tiles.any { it.usesStudio }
+    fun withStudio(value: LayoutStudio): PlayerGrid {
+        require(value.valid(tiles))
+        return PlayerGrid(tiles, backgroundTreatment, backdropDim, backdropBlur, skin, value)
+    }
+
+    internal fun rearranged(items: List<PlayerTile>) =
+        PlayerGrid(items, backgroundTreatment, backdropDim, backdropBlur, skin, studio)
+            .takeIf { grid -> items.all(grid::accepts) }
+
+    // Selection is editor state. Persist the ordinary tile properties so another
+    // device can open the layout without knowing about temporary selections.
+    fun styleItems(ids: Set<String>, change: (PlayerTile) -> PlayerTile): PlayerGrid = checked(tiles.map { tile ->
+        if (tile.id !in ids || locked(tile.field)) tile
+        else change(tile).also {
+            require(it.id == tile.id && it.field == tile.field &&
+                it.x == tile.x && it.y == tile.y && it.w == tile.w && it.h == tile.h)
+        }
+    }, backgroundTreatment, backdropDim, backdropBlur, skin, studio)
+
+    fun withLcd(tint: LcdPanel?, ids: Set<String> = tiles.map { it.id }.toSet()) = styleItems(ids) { tile ->
+        if (tile.rim != null || !tile.field.supportsLcd || tile.rotary == true) tile
+        else tile.copy(appearance = tile.appearance.copy(lcdPanel = tint))
+    }
+
     fun withSkin(design: PlayerSkin?): PlayerGrid {
         // Only an explicit downgrade to v3/v4 needs to round a skin's wider or fractional borders.
         val next = if (skin != null && design == null) tiles.map { if (it.legacyBorder) it else it.clamped() } else tiles
-        return PlayerGrid(next, backgroundTreatment, backdropDim, backdropBlur, design)
+        return PlayerGrid(next, backgroundTreatment, backdropDim, backdropBlur, design, studio)
     }
 
     fun locked(field: PlayerField) = skin?.locks?.contains(field.skinLayer) == true
 
-    // Move a whole logical group as a unit. Any collision cancels the entire move.
-    fun moveLayer(layer: String, dx: Int, dy: Int): PlayerGrid? {
-        if (skin?.locks?.contains(layer) == true || tiles.none { it.field.skinLayer == layer }) return null
-        val moved = tiles.map { if (it.field.skinLayer == layer) it.copy(x = it.x + dx, y = it.y + dy) else it }
+    /** Replace an action in its existing slot. If already present, exchange the
+     * two actions. Geometry, key finishes and hit regions belong to the slot. */
+    fun changingShortcut(from: PlayerField, to: PlayerField): PlayerGrid? {
+        val source = item(from) ?: return null
+        if (from !in shortcutFields || to !in shortcutFields || locked(from) || locked(to)) return null
+        if (from == to) return this
+        if (tiles.any { to in it.field.children }) return null
+        val other = item(to)
+        fun PlayerTile.rebind(field: PlayerField, action: PlayerTile?) = copy(
+            field = field, sectionTitle = action?.sectionTitle.orEmpty(), lyricsMode = action?.lyricsMode,
+            appearance = appearance.copy(labelName = action?.appearance?.labelName, glyph = action?.appearance?.glyph)
+        )
+        val changed = tiles.map {
+            when (it.field) {
+                from -> it.rebind(to, other)
+                to -> it.rebind(from, source)
+                else -> it
+            }
+        }
+        if (!changed.all { it.valid }) return null
+        return PlayerGrid(changed, backgroundTreatment, backdropDim, backdropBlur, skin, studio.remap {
+            when (it) { from.id -> to.id; to.id -> from.id; else -> it }
+        })
+    }
 
-        return PlayerGrid(moved, backgroundTreatment, backdropDim, backdropBlur, skin)
+    val shortcuts get() = tiles.filter { it.field in shortcutFields }
+        .sortedWith(compareBy({ it.y }, { it.x }))
+
+    fun moveLayer(layer: String, dx: Int, dy: Int) = moveItems(layerIds(layer), dx, dy)
+
+    internal fun layerIds(layer: String) = tiles.filter { it.field.skinLayer == layer }.map { it.id }.toSet()
+
+    // Moving has to be all-or-nothing. Never shift just the unlocked half
+    // of a selection if a lock was restored by Undo.
+    fun moveItems(ids: Set<String>, dx: Int, dy: Int): PlayerGrid? {
+        if (ids.isEmpty() || ids.any { id -> item(id)?.let { locked(it.field) } != false }) return null
+        val moved = tiles.map { if (it.id in ids) it.copy(x = it.x + dx, y = it.y + dy) else it }
+        return PlayerGrid(moved, backgroundTreatment, backdropDim, backdropBlur, skin, studio)
             .takeIf { next -> moved.all { it.valid && next.accepts(it) } }
     }
 
@@ -370,7 +452,7 @@ class PlayerGrid private constructor(
                     PlayerField.TrackInfo) -> tile.copy(infoStyle = text)
                 else -> tile
             }
-        }, backgroundTreatment, backdropDim, backdropBlur, skin)
+        }, backgroundTreatment, backdropDim, backdropBlur, skin, studio)
     }
 
     val effectiveBackground get() = GridBackground.entries.firstOrNull { it.key == backgroundTreatment } ?: GridBackground.Theme
@@ -381,7 +463,7 @@ class PlayerGrid private constructor(
     private val hasToggle = displayTiles.any { it.field == PlayerField.Toggle }
     val splitTransport get() = !hasToggle &&
         item(PlayerField.Play) != null && item(PlayerField.Pause) != null
-    val immersive get() = item(PlayerField.Fireplace)?.let { it.w == 30 && it.h == 40 && it.padding == 0 } == true
+    val immersive get() = item(PlayerField.Fireplace)?.let { it.w == 30 && it.h == 40 && it.contentPadding == 0f } == true
     val needsToggle get() = !immersive && !hasToggle && !splitTransport
 
     // Recognize the 1.8 control arrangements, including imported copies. Keep
@@ -407,10 +489,12 @@ class PlayerGrid private constructor(
             else -> null
         }
     }
-    val usesWaveform get() = tiles.any { it.field.progress && it.rotary != true && it.timeline.style == SeekStyle.Waveform }
+    val usesWaveform get() = tiles.any { it.field.progress && it.rotary != true && it.lcd == null && it.timeline.style == SeekStyle.Waveform }
     fun item(field: PlayerField) = tiles.firstOrNull { it.field == field }
     fun item(id: String) = tiles.firstOrNull { it.id == id }
-    fun accepts(tile: PlayerTile) = tile.valid && (skin != null || tile.legacyBorder) && tiles.none {
+    fun accepts(tile: PlayerTile) = tile.valid && (skin != null || tile.legacyBorder) &&
+        (tile.rim == null || item(PlayerField.Artwork) != null && tiles.none { it.id != tile.id && it.rim == tile.rim }) &&
+        tiles.none {
         it.id != tile.id && (it.field in tile.field.children || tile.field in it.field.children ||
             !it.backdrop && !tile.backdrop && it.overlaps(tile))
     }
@@ -425,7 +509,7 @@ class PlayerGrid private constructor(
         if (!accepts(next)) return null
         return PlayerGrid(
             if (item(next.id) == null) tiles + next else tiles.map { if (it.id == next.id) next else it },
-            backgroundTreatment, backdropDim, backdropBlur, skin
+            backgroundTreatment, backdropDim, backdropBlur, skin, studio
         )
     }
 
@@ -441,33 +525,36 @@ class PlayerGrid private constructor(
         } ?: return null
         if (locked(partner.field)) return null
         val moved = partner.copy(x = old.x, y = old.y)
-        val result = PlayerGrid(tiles.map { if (it.id == partner.id) moved else it }, backgroundTreatment, backdropDim, backdropBlur, skin).putting(tile) ?: return null
+        val result = PlayerGrid(tiles.map { if (it.id == partner.id) moved else it }, backgroundTreatment, backdropDim, backdropBlur, skin, studio).putting(tile) ?: return null
         return result.takeIf { it.accepts(moved) }
     }
 
     fun removing(field: PlayerField) = removing(field.id)
     fun removing(id: String): PlayerGrid? =
-        if (tiles.size == 1 || item(id)?.let { locked(it.field) } != false) null else PlayerGrid(tiles.filterNot { it.id == id }, backgroundTreatment, backdropDim, backdropBlur, skin)
+        if (tiles.size == 1 || item(id)?.let { locked(it.field) } != false ||
+            id == PlayerField.Artwork.id && tiles.any { it.rim != null && locked(it.field) }) null else PlayerGrid(
+            tiles.filterNot { it.id == id }.map { if (id == PlayerField.Artwork.id && it.rim != null) it.copy(rim = null) else it },
+            backgroundTreatment, backdropDim, backdropBlur, skin, studio.remap { it.takeUnless { key -> key == id } })
 
     fun withBackground(treatment: String? = backgroundTreatment, dim: Int? = backdropDim, blur: Int? = backdropBlur): PlayerGrid? {
         if (treatment != null && treatment !in backgrounds) return null
         if (dim != null && dim !in 0..100) return null
         if (blur != null && blur !in 0..100) return null
-        return PlayerGrid(tiles, treatment, dim, blur, skin)
+        return PlayerGrid(tiles, treatment, dim, blur, skin, studio)
     }
 
     override fun equals(other: Any?): Boolean = other is PlayerGrid &&
         tiles == other.tiles &&
         backgroundTreatment == other.backgroundTreatment &&
         backdropDim == other.backdropDim &&
-        backdropBlur == other.backdropBlur && skin == other.skin
+        backdropBlur == other.backdropBlur && skin == other.skin && studio == other.studio
 
     override fun hashCode(): Int {
         var result = tiles.hashCode()
         result = 31 * result + (backgroundTreatment?.hashCode() ?: 0)
         result = 31 * result + (backdropDim ?: 0)
         result = 31 * result + (backdropBlur ?: 0)
-        return 31 * result + (skin?.hashCode() ?: 0)
+        return 31 * (31 * result + (skin?.hashCode() ?: 0)) + studio.hashCode()
     }
 
     fun newTile(field: PlayerField): PlayerTile {
@@ -479,15 +566,16 @@ class PlayerGrid private constructor(
         return tile.copy(numberedTextId = "player-text-$n")
     }
 
-    fun canAdd(field: PlayerField) = field == PlayerField.Text || item(field) == null && tiles.none {
+    fun canAdd(field: PlayerField) = !locked(field) && (field == PlayerField.Text || item(field) == null && tiles.none {
         field in it.field.children || it.field in field.children
-    }
+    })
 
     fun free(field: PlayerField, below: PlayerTile? = null): PlayerTile? {
         if (!canAdd(field)) return null
         if (field == PlayerField.Fireplace) return PlayerTile(field, 0, 0, 30, 40)
         val (width, height) = when {
             field == PlayerField.Clock -> 8 to 6
+            field == PlayerField.Vu -> 18 to 6
             field == PlayerField.Artwork -> 16 to 16
             field == PlayerField.QueuePanel -> 12 to 16
             field == PlayerField.UpNext -> 18 to 12
@@ -514,7 +602,7 @@ class PlayerGrid private constructor(
         free(field)?.let { return it }
         val queue = item(PlayerField.QueuePanel) ?: return null
         val height = when {
-            field == PlayerField.Clock -> 6
+            field == PlayerField.Clock || field == PlayerField.Vu -> 6
             field == PlayerField.TrackInfo -> 6
             field == PlayerField.UpNext || field == PlayerField.Artwork -> 12
             field.metadata -> 3
@@ -522,6 +610,7 @@ class PlayerGrid private constructor(
         }
         val width = minOf(queue.w, when {
             field == PlayerField.Clock -> 8
+            field == PlayerField.Vu -> 18
             field.button && field.children.isEmpty() -> 5
             else -> 15
         })
@@ -546,7 +635,7 @@ class PlayerGrid private constructor(
         tiles.forEach { tile ->
             val row = JSONObject().put("id", tile.id).put("title", tile.sectionTitle).put("preview", tile.preview)
                 .put("grid", JSONObject().put("x", tile.x).put("y", tile.y).put("w", tile.w).put("h", tile.h))
-                .put("padding", tile.padding).put("align", tile.align.name.lowercase()).put("maxLines", tile.maxLines)
+                .put("padding", tile.appearance.fractionalPadding ?: tile.padding).put("align", tile.align.name.lowercase()).put("maxLines", tile.maxLines)
             tile.clockFace?.let { row.put("clockFace", it.name.lowercase()) }
             tile.hands?.let { row.put("hands", it.name.lowercase()) }
             tile.clockFormat?.let { row.put("clockFormat", it.name.lowercase()) }
@@ -584,9 +673,13 @@ class PlayerGrid private constructor(
             tile.borderWidth?.let { row.put("borderWidth", it) }
             tile.zIndex?.let { row.put("zIndex", it) }
             tile.visibility?.let { row.put("visibility", it) }
+            tile.keyArt?.let { row.put("keyArt", it) }
+            tile.typeArt?.let { row.put("typeArt", it) }
+            tile.rim?.let { row.put("rim", it) }
             sections.put(row)
         }
-        return JSONObject().put("format", FORMAT).put("version", if (skin != null) 5 else if (tiles.any { it.field.ambient }) 4 else 3).put("sections", sections).apply {
+        return JSONObject().put("format", FORMAT).put("version", if (usesStudio) 6 else if (skin != null) 5 else if (tiles.any { it.field.ambient }) 4 else 3).put("sections", sections).apply {
+            if (studio != LayoutStudio()) put("studio", studio.encode())
             skin?.let { put("skin", it.encode()) }
             backgroundTreatment?.let { put("backgroundTreatment", it) }
             backdropDim?.let { put("backdropDim", it) }
@@ -597,8 +690,8 @@ class PlayerGrid private constructor(
     companion object {
         private const val FORMAT = "droppedneedle-player-layout"
         private val backgrounds = GridBackground.entries.mapTo(mutableSetOf()) { it.key }
-        private val rootFields = setOf("skin", "format", "version", "sections", "backgroundTreatment", "backdropDim", "backdropBlur")
-        private val fields = setOf("clockFace", "hands", "clockFormat", "seconds", "decorations", "still", "crackle", "infoStyle", "buttonStyle", "buttonFinish", "id", "title", "preview", "grid", "align", "padding", "maxLines", "template", "iconSize", "icon",
+        private val rootFields = setOf("studio", "skin", "format", "version", "sections", "backgroundTreatment", "backdropDim", "backdropBlur")
+        private val fields = setOf("keyArt", "typeArt", "rim", "clockFace", "hands", "clockFormat", "seconds", "decorations", "still", "crackle", "infoStyle", "buttonStyle", "buttonFinish", "id", "title", "preview", "grid", "align", "padding", "maxLines", "template", "iconSize", "icon",
             "playerFinish", "lyricsMode", "rotary", "knobStyle", "knobSize", "seekStyle", "showElapsed", "showDuration", "showRemaining",
             "fontWeight", "letterSpacing", "textShadow", "textOutline", "marquee", "curveAngle", "curveRadius",
             "cornerRadius", "backgroundTint", "backgroundOpacity", "borderWidth", "zIndex", "visibility") + GridArtwork.keys + TileAppearance.keys
@@ -622,15 +715,22 @@ class PlayerGrid private constructor(
             return if (parsed == 0f) 0f else parsed
         }
 
-        fun decode(raw: String?): PlayerGrid? = runCatching {
+        fun decode(raw: String?): PlayerGrid? = decode(raw, importWeb = false)
+
+        // The original Community editor wrote optional fields outside the native v3
+        // schema. Only explicit file/QR imports may upgrade these to Studio fields.
+        internal fun importLayout(raw: String?): PlayerGrid? = decode(raw, importWeb = true)
+
+        private fun decode(raw: String?, importWeb: Boolean): PlayerGrid? = runCatching {
             require(raw != null && raw.length <= 65536 && raw.toByteArray().size <= 65536)
             val parser = org.json.JSONTokener(raw)
             val value = parser.nextValue() as JSONObject
             require(parser.nextClean().code == 0)
             require(value.only(rootFields) && value.get("format") == FORMAT)
             val version = value.integer("version")
-            require(version in 2..5 && (version == 5) == value.has("skin"))
-            val skin = if (version == 5) PlayerSkin.read(value.getJSONObject("skin")) else null
+            require(version == 6 || version in 2..5 && (version == 5) == value.has("skin") && !value.has("studio"))
+            val studio = if (value.has("studio")) LayoutStudio.read(value.getJSONObject("studio")) else LayoutStudio()
+            val skin = if (value.has("skin")) PlayerSkin.read(value.getJSONObject("skin")) else null
             val backgroundTreatment = if (value.has("backgroundTreatment")) value.get("backgroundTreatment") as String else null
             val backdropDim = if (value.has("backdropDim")) value.integer("backdropDim") else null
             val backdropBlur = if (value.has("backdropBlur")) value.integer("backdropBlur") else null
@@ -641,6 +741,7 @@ class PlayerGrid private constructor(
                 val id = row.get("id") as String
                 val numbered = id.takeIf { it.startsWith("player-text-") }
                 val field = if (numbered != null) PlayerField.Text else PlayerField.entries.first { it.id == id }
+                require(field != PlayerField.Vu || version >= 3)
                 require(row.only(fields))
                 val box = row.getJSONObject("grid")
                 require(box.only(setOf("x", "y", "w", "h")))
@@ -648,19 +749,19 @@ class PlayerGrid private constructor(
                 val align = if (!row.has("align")) TileAlign.Start else TileAlign.entries.first { it.name.lowercase() == row.get("align") }
                 require(!row.has("template") || field == PlayerField.Text)
                 val template = if (row.has("template")) row.get("template") as String else "{title} · {artist}"
-                require(!row.has("icon") || row.get("icon") == "play")
+                val appearance = TileAppearance.decode(row, field)
                 fun flag(key: String) = if (row.has(key)) row.get(key) as Boolean else null
                 val style = if (row.has("seekStyle")) SeekStyle.entries.first { it.key == row.get("seekStyle") } else null
                 val timeline = TimelineOptions(style, flag("showElapsed"), flag("showDuration"), flag("showRemaining"))
-                PlayerTile(field, unit("x"), unit("y"), unit("w"), unit("h"), row.integer("padding", 0),
-                    align, row.integer("maxLines", if (version == 3 && field.metadata) 0 else 1), template, if (row.has("iconSize")) row.integer("iconSize") else null, row.has("icon"), timeline,
+                PlayerTile(field, unit("x"), unit("y"), unit("w"), unit("h"), appearance.fractionalPadding?.toInt() ?: row.integer("padding", 0),
+                    align, row.integer("maxLines", if (version == 3 && field.metadata) 0 else 1), template, if (row.has("iconSize")) row.integer("iconSize") else null, row.has("icon") && appearance.glyph == null, timeline,
                     flag("rotary"), if (row.has("knobStyle")) row.get("knobStyle") as String else null,
                     if (row.has("knobSize")) row.integer("knobSize") else null,
                     if (row.has("playerFinish")) PlayerFinish.entries.first { it.key == row.get("playerFinish") } else null, GridArtwork.decode(row),
                     if (row.has("lyricsMode")) LyricsMode.entries.first { it.key == row.get("lyricsMode") } else null,
                     if (row.has("buttonStyle")) DeckKeyStyle.entries.first { it.key == row.get("buttonStyle") } else null,
                     if (row.has("buttonFinish")) DeckKeyFinish.entries.first { it.key == row.get("buttonFinish") } else null,
-                    if (row.has("infoStyle")) InfoStyle.entries.first { it.name.lowercase() == row.get("infoStyle") } else null, TileAppearance.decode(row), row.get("preview") as Boolean,
+                    if (row.has("infoStyle")) InfoStyle.entries.first { it.name.lowercase() == row.get("infoStyle") } else null, appearance, row.get("preview") as Boolean,
                     clockFace = row.opt("clockFace")?.let { value -> ClockFace.entries.first { it.name.lowercase() == value } },
                     hands = row.opt("hands")?.let { value -> ClockHands.entries.first { it.name.lowercase() == value } },
                     clockFormat = row.opt("clockFormat")?.let { value -> ClockFormat.entries.first { it.name.lowercase() == value } },
@@ -680,10 +781,16 @@ class PlayerGrid private constructor(
                     backgroundOpacity = if (row.has("backgroundOpacity")) row.integer("backgroundOpacity") else null,
                     borderHalfSteps = row.borderHalfSteps(version),
                     zIndex = if (row.has("zIndex")) row.integer("zIndex") else null,
-                    visibility = if (row.has("visibility")) row.get("visibility") as String else null)
+                    visibility = if (row.has("visibility")) row.get("visibility") as String else null,
+                    keyArt = if (row.has("keyArt")) row.get("keyArt") as String else null,
+                    typeArt = if (row.has("typeArt")) row.get("typeArt") as String else null,
+                    rim = if (row.has("rim")) row.get("rim") as String else null)
             }
-            require(version == 5 || (version == 4) == tiles.any { it.field.ambient })
-            checked(tiles, backgroundTreatment, backdropDim, backdropBlur, skin)
+            val canUpgrade = importWeb && version == 3 &&
+                tiles.none { it.keyArt != null || it.typeArt != null || it.rim != null || it.appearance.customKey }
+            require(canUpgrade || (version == 6) == (studio != LayoutStudio() || tiles.any { it.usesStudio }))
+            require(version >= 5 || (version == 4) == tiles.any { it.field.ambient })
+            checked(tiles, backgroundTreatment, backdropDim, backdropBlur, skin, studio)
         }.getOrNull()
 
         private fun checked(
@@ -691,13 +798,15 @@ class PlayerGrid private constructor(
             backgroundTreatment: String? = null,
             backdropDim: Int? = null,
             backdropBlur: Int? = null,
-            skin: PlayerSkin? = null
+            skin: PlayerSkin? = null,
+            studio: LayoutStudio = LayoutStudio()
         ): PlayerGrid {
+            require(studio.valid(tiles))
             require(tiles.isNotEmpty() && tiles.all { it.valid } && tiles.distinctBy { it.id }.size == tiles.size)
             require(backgroundTreatment == null || backgroundTreatment in backgrounds)
             require(backdropDim == null || backdropDim in 0..100)
             require(backdropBlur == null || backdropBlur in 0..100)
-            return PlayerGrid(tiles, backgroundTreatment, backdropDim, backdropBlur, skin).also { grid -> require(tiles.all(grid::accepts)) }
+            return PlayerGrid(tiles, backgroundTreatment, backdropDim, backdropBlur, skin, studio).also { grid -> require(tiles.all(grid::accepts)) }
         }
 
         fun fireplace(wide: Boolean): PlayerGrid = checked(buildList {
@@ -764,6 +873,19 @@ class PlayerGrid private constructor(
             row(listOf(PlayerField.Shuffle, PlayerField.Previous, PlayerField.Toggle, PlayerField.Next, PlayerField.Repeat), top, tools)
             row(listOf(PlayerField.Playlist, PlayerField.Lyrics, PlayerField.Output, PlayerField.Queue, PlayerField.More), tools, 40)
         }).skin(keys = DeckKeyFinish.Silver, shape = DeckKeyStyle.Round)
+
+        // Same 16 editable cells as the Community walnut layout. These are
+        // template choices only. Decoded grids keep their own coverage and keys.
+        fun classicRecord(wide: Boolean): PlayerGrid = checked(deck(wide, MediaPreset.Turntable).tiles.map { tile ->
+            when (tile.field) {
+                PlayerField.Artwork -> tile.copy(artwork = tile.artwork.copy(deckDesign = "classic",
+                    armDesign = "classic", recordCoverage = "full"))
+                PlayerField.Title, PlayerField.Artist -> tile.copy(infoStyle = InfoStyle.Plain)
+                PlayerField.Rating -> tile.copy(iconSize = 20)
+                PlayerField.Previous, PlayerField.Toggle, PlayerField.Next -> tile.copy(buttonStyle = DeckKeyStyle.Push)
+                else -> tile
+            }
+        })
 
         fun record(wide: Boolean, halo: Boolean): PlayerGrid = checked(buildList {
             val design = GridArtwork(style = "turntable", behind = true, deckDesign = if (halo) "halo" else "classic")
@@ -1259,12 +1381,29 @@ data class AdaptiveLayoutMetrics(
     }
 }
 
-class GridHistory(initial: PlayerGrid, private val past: List<PlayerGrid> = emptyList(),
-                  private val future: List<PlayerGrid> = emptyList()) {
-    val grid = initial
+/** Keep the selected part with its geometry in memory only. Browsing parts
+ * does not create edits or invalidate a pending redo. */
+class GridHistory private constructor(
+    private val current: Frame, private val past: List<Frame>, private val future: List<Frame>
+) {
+    private class Frame(val grid: PlayerGrid, id: String) {
+        val selection = grid.item(id)?.id ?: grid.tiles.first().id
+    }
+
+    constructor(initial: PlayerGrid, selection: String = initial.tiles.first().id) :
+        this(Frame(initial, selection), emptyList(), emptyList())
+
+    val grid get() = current.grid
+    val selection get() = current.selection
     val canUndo get() = past.isNotEmpty()
     val canRedo get() = future.isNotEmpty()
-    fun edit(next: PlayerGrid) = if (next == grid) this else GridHistory(next, (past + grid).takeLast(40))
-    fun undo() = if (!canUndo) this else GridHistory(past.last(), past.dropLast(1), future + grid)
-    fun redo() = if (!canRedo) this else GridHistory(future.last(), past + grid, future.dropLast(1))
+
+    fun select(id: String) = if (id == selection || grid.item(id) == null) this
+        else GridHistory(Frame(grid, id), past, future)
+
+    fun edit(next: PlayerGrid, selected: String = selection) = if (next == grid) select(selected)
+        else GridHistory(Frame(next, selected), (past + current).takeLast(40), emptyList())
+
+    fun undo() = if (!canUndo) this else GridHistory(past.last(), past.dropLast(1), future + current)
+    fun redo() = if (!canRedo) this else GridHistory(future.last(), past + current, future.dropLast(1))
 }

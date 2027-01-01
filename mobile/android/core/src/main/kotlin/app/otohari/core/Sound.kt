@@ -81,7 +81,8 @@ data class SoundSettings @JvmOverloads constructor(
     val preventClipping: Boolean = true,
     val skipSilence: Boolean = false,
     val silenceThresholdDb: Float = -46f,
-    val silenceMinMs: Int = 300
+    val silenceMinMs: Int = 300,
+    val parametric: ParametricEQ? = null
 ) {
     init {
         require(levels.size == 10 && levels.all { it in -12..12 })
@@ -94,8 +95,9 @@ data class SoundSettings @JvmOverloads constructor(
 
     val active get() = if (enabled) levels else presets.getValue("Flat")
     val effectiveCrossfeed get() = if (monoDownmix) CrossfeedMode.Off else crossfeed
+    val hasActiveEqualizer get() = parametric != null || (enabled && levels.any { it != 0 })
     val hasActiveDsp: Boolean
-        get() = enabled || gain != ReplayGain.Off || effectiveCrossfeed != CrossfeedMode.Off ||
+        get() = hasActiveEqualizer || gain != ReplayGain.Off || effectiveCrossfeed != CrossfeedMode.Off ||
             monoDownmix || abs(balance) > 0.001f || skipSilence
 
     fun adjust(band: Int, delta: Int): SoundSettings {

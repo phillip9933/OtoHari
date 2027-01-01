@@ -83,6 +83,7 @@ internal fun LayoutTransfer(grid: PlayerGrid, television: Boolean, close: () -> 
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
             }
         }
+        if (grid.usesStudio) Text("Layout v6 requires the updated Android player or Community editor. Older builds and iOS cannot open this file yet.", color = muted)
         if (television) {
             if (grid.hasDeviceAppearance) Text("Deck and tape colors and the knob-only option stay on this device when sharing a file or QR code.", color = muted)
             Text("Includes layout settings and custom text.", color = muted)

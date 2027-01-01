@@ -3,6 +3,7 @@ package app.otohari.core
 import org.json.JSONArray
 import org.json.JSONObject
 
+@ConsistentCopyVisibility
 data class RecordingCopies internal constructor(val recording: String, val songs: List<Track>,
     val ratings: Map<String, Int>, val sharing: Boolean, internal val owner: Any)
 
@@ -80,6 +81,7 @@ suspend fun DroppedNeedle.Session.otherCopies(playlist: String, songs: List<Trac
     return if (indexes.isEmpty()) null else CopyWarning(indexes, albums.toList())
 }
 
+@ConsistentCopyVisibility
 data class SharingReview internal constructor(val enabled: Boolean, val conflicts: Int, internal val owner: Any)
 
 suspend fun DroppedNeedle.Session.reviewSharing(): SharingReview {

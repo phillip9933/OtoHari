@@ -17,6 +17,20 @@ import app.otohari.core.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 
+private val PlaylistApproval.kindLabel get() = when {
+    tracks -> "Songs"
+    items.any { it.partialAdd } -> "Additions"
+    else -> "Albums"
+}
+private val PlaylistApproval.reviewLabel get() = "Review " + kindLabel.lowercase()
+private val ApprovalItem.credit get() = listOfNotNull(artist, albumTitle, songs?.let {
+    when {
+        !partialAdd -> "Songs $it"
+        it == 1 -> "1 song only"
+        else -> "$it songs only"
+    }
+}).joinToString(" · ")
+
 @Composable
 internal fun ColumnScope.PlaylistApprovals(
     account: DroppedNeedle.Session, expired: () -> Unit, notice: String, confirm: (Decision) -> Unit, close: () -> Unit
@@ -71,8 +85,8 @@ internal fun ColumnScope.PlaylistApprovals(
                 if (television) {
                     RequestRow(false) {
                         Text(row.title, style = MaterialTheme.typography.titleMedium)
-                        Text("Requested by " + row.requester + " · Albums " + row.albums.size, color = muted)
-                        Key("Review albums") { selected = row }
+                        Text("Requested by " + row.requester + " · ${row.kindLabel} " + row.items.size, color = muted)
+                        Key(row.reviewLabel) { selected = row }
                     }
                     HorizontalDivider()
                 } else {
@@ -80,25 +94,25 @@ internal fun ColumnScope.PlaylistApprovals(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(row.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = lettering)
-                            Text("Requested by " + row.requester + " · Albums " + row.albums.size, style = MaterialTheme.typography.bodyMedium, color = muted)
-                            SecondaryButton(onClick = { selected = row }) { Text("Review albums") }
+                            Text("Requested by " + row.requester + " · ${row.kindLabel} " + row.items.size, style = MaterialTheme.typography.bodyMedium, color = muted)
+                            SecondaryButton(onClick = { selected = row }) { Text(row.reviewLabel) }
                         }
                     }
                 }
             }
         }
     } else {
-        val count = card.albums.size - excluded.size
-        Text("Requested by " + card.requester + " · Unselected albums will be declined.",
+        val count = card.items.size - excluded.size
+        Text("Requested by " + card.requester + " · Unselected ${card.kindLabel.lowercase()} will be declined.",
             Modifier.padding(bottom = if (television) 0.dp else 8.dp), color = muted)
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (television) 0.dp else 10.dp)) {
-            items(card.albums, key = { it.id }) { album ->
-                val include = album.id !in excluded
-                val toggle = { excluded = if (include) excluded + album.id else excluded - album.id }
+            items(card.items, key = { it.id }) { item ->
+                val include = item.id !in excluded
+                val toggle = { excluded = if (include) excluded + item.id else excluded - item.id }
                 if (television) {
                     RequestRow(false) {
-                        Text(album.title, style = MaterialTheme.typography.titleMedium)
-                        Text(album.artist + (album.songs?.let { " · Songs $it" } ?: ""), color = muted)
+                        Text(item.title, style = MaterialTheme.typography.titleMedium)
+                        Text(item.credit, color = muted)
                         Key(if (include) "✓ Included" else "Excluded", include, toggle)
                     }
                     HorizontalDivider()
@@ -111,8 +125,8 @@ internal fun ColumnScope.PlaylistApprovals(
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             DraftCheck(include, onCheckedChange = null)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(album.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = lettering)
-                                Text(album.artist + (album.songs?.let { " · Songs $it" } ?: ""), style = MaterialTheme.typography.bodySmall, color = muted)
+                                Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, color = lettering)
+                                Text(item.credit, style = MaterialTheme.typography.bodySmall, color = muted)
                             }
                             Text(if (include) "✓ Included" else "Excluded", style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium, color = if (include) lime else muted)
@@ -121,11 +135,11 @@ internal fun ColumnScope.PlaylistApprovals(
                 }
             }
         }
-        val toggleAll = { excluded = if (count == 0) emptySet() else card.albums.map { it.id }.toSet() }
+        val toggleAll = { excluded = if (count == 0) emptySet() else card.items.map { it.id }.toSet() }
         val label = if (count == 0) "Decline all" else "Approve $count"
         val decide = {
-            val approved = card.albums.map { it.id }.toSet() - excluded
-            val summary = card.title + " · " + card.requester + "\n\nApprove $count and decline " + excluded.size + "?"
+            val approved = card.items.map { it.id }.toSet() - excluded
+            val summary = card.title + " · " + card.requester + " · ${card.kindLabel}\n\nApprove $count and decline " + excluded.size + "?"
             confirm(Decision(label, summary) { account.decidePlaylist(card, approved) })
         }
         if (television) {

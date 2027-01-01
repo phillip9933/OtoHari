@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.FormBody
 import okhttp3.HttpUrl
@@ -25,7 +26,7 @@ data class Track @JvmOverloads constructor(val id: String, val title: String, va
                  val artistId: String? = null, val dateAdded: Double? = null,
                  val albumArtistId: String? = null, val albumArtistName: String? = null,
                  val year: Int? = null, val format: String? = null, internal val playlistArt: String? = null,
-                 val sourceAudio: SourceAudio? = null) {
+                 val sourceAudio: SourceAudio? = null, val membership: AlbumPlace? = null) {
     // Keep prefetch hits across small timing differences from codec padding.
     // A changed source or a materially different decoder timeline needs new peaks.
     fun waveformKey(durationMs: Long): String {
@@ -75,12 +76,18 @@ private suspend fun fetch(request: Request, limit: Long) = withContext(Dispatche
     val call = http.newCall(request)
     if (request.tag(Loudness::class.java) != null) call.timeout().timeout(5, TimeUnit.SECONDS)
     if (request.tag(SectionRegistryRequest::class.java) != null) call.timeout().timeout(2500, TimeUnit.MILLISECONDS)
-    call.execute().use { response ->
-        if (response.code == 401 && request.header("Authorization") != null) throw SessionExpired()
-        val source = response.body?.source() ?: throw IOException()
-        if (source.request(limit + 1)) throw IOException("Oversized response")
-        Reply(response.code, source.readByteArray(), response.header("Content-Type").orEmpty(),
-            response.header("X-DroppedNeedle-Skipped-Tracks")?.toIntOrNull()?.takeIf { it >= 0 })
+    // Job cancellation (including route probe timeout) must also stop the blocking OkHttp call.
+    suspendCancellableCoroutine<Reply> { continuation ->
+        continuation.invokeOnCancellation { call.cancel() }
+        if (continuation.isActive) continuation.resumeWith(runCatching {
+            call.execute().use { response ->
+                if (response.code == 401 && request.header("Authorization") != null) throw SessionExpired()
+                val source = response.body?.source() ?: throw IOException()
+                if (source.request(limit + 1)) throw IOException("Oversized response")
+                Reply(response.code, source.readByteArray(), response.header("Content-Type").orEmpty(),
+                    response.header("X-DroppedNeedle-Skipped-Tracks")?.toIntOrNull()?.takeIf { it >= 0 })
+            }
+        })
     }
 }
 
@@ -161,10 +168,19 @@ class DroppedNeedle private constructor(
         internal fun isLocalHttpAllowed(clientID: String) =
             !libraryOnly && (clientID == "otohari" || clientID == "otohari-tv")
 
+        // A route switch can change the server prefix after endpoint() builds this URL.
+        // Inspect the request itself so Play policy is independent of WAN / LAN path depth.
+        internal fun acquisitionURL(url: HttpUrl): Boolean {
+            val path = url.pathSegments
+            return path.indices.any { index ->
+                path[index] == "api" && path.getOrNull(index + 1) == "v3" && acquisitionRoute(path.drop(index + 2))
+            }
+        }
+
         internal fun acquisitionRoute(path: List<String>): Boolean = when (path.firstOrNull()) {
             "requests" -> path != listOf("requests", "personal-mix", "refresh")
-            "downloads" -> true
-            "playlists" -> path.getOrNull(2) in setOf("request-state", "request-missing") ||
+            "downloads", "acquire" -> true
+            "playlists" -> path.getOrNull(2) in setOf("request-state", "request-missing", "request-tracks") ||
                 path.getOrNull(2) == "tracks" && path.getOrNull(4) == "request-song"
             else -> false
         }
@@ -464,14 +480,21 @@ class DroppedNeedle private constructor(
                 if (refresh && reply.status == 200 && lyricLines(reply.json()).isEmpty()) throw java.io.IOException()
                 return reply
             }
-            return if (cache) viewed(ViewedKind.Lyrics, path, refresh) { fetch() } else fetch()
+            // Recheck pre-word-timing responses once online, keeping the old offline fallback.
+            return if (cache) viewed(ViewedKind.Lyrics, path, refresh, version = 1L) { fetch() } else fetch()
         }
+
+        private val albumCovers = AlbumCoverVersions()
+        fun coverVersion(albumId: String): Long? = albumCovers[albumId]
 
         @Volatile private var useLocalAlbumArtwork = false
 
         internal suspend fun image(path: String, cache: Boolean = true, refresh: Boolean = false, group: String? = null): Reply {
+            val version = if (path.startsWith("covers/album/")) coverVersion(identifier(path.removePrefix("covers/album/"))) else null
             suspend fun readImage(route: String): Reply {
-                val call = authenticated(endpoint(route).addQueryParameter("size", "500").build())
+                val url = endpoint(route).addQueryParameter("size", "500")
+                if (version != null && route == path) url.addQueryParameter("v", version.toString())
+                val call = authenticated(url.build())
                 return request(if (refresh) call.newBuilder().header("Cache-Control", "no-cache").build() else call, ViewedKind.Artwork.maxItem.toLong())
             }
             suspend fun fetch(): Reply {
@@ -494,7 +517,7 @@ class DroppedNeedle private constructor(
                 return readImage("covers/release-group/$group")
             }
             // One key for all routes, including offline lookups.
-            return if (cache) viewed(ViewedKind.Artwork, path, refresh) { fetch() } else fetch()
+            return if (cache) viewed(ViewedKind.Artwork, path, refresh, version) { fetch() } else fetch()
         }
 
         suspend fun cachedArtwork(albumId: String, artist: Pin?, tile: String?): ByteArray? {
@@ -510,7 +533,10 @@ class DroppedNeedle private constructor(
 
         // Per sign-in, shared by browsing, history and the service. Keep request construction
         // available for Media3's file-backed queue. Block dispatch, including external previews.
-        @Volatile var offlineOnly = false
+        var offlineOnly: Boolean
+            get() = routeController.offlineOnly
+            set(value) { routeController.offlineOnly = value }
+        val mayCheckRequests get() = !libraryOnly && !offlineOnly && clientID == "otohari"
 
         // A remembered phone can still have Wi-Fi when DN itself is unreachable.
         // Keep reads enabled so the first successful authenticated GET restores reporting.
@@ -526,7 +552,7 @@ class DroppedNeedle private constructor(
 
         private suspend fun routeExecute(call: Request, limit: Long, schemaProbe: Boolean = false): Reply {
             if (offlineOnly) throw java.net.ConnectException("Offline mode")
-            val reply = routeController.execute(call, limit, this@DroppedNeedle.request, schemaProbe)
+            val reply = routeController.execute(call, limit, schemaProbe)
             if (cachedProfile.value && !offlineOnly && call.method == "GET" &&
                 call.header("Authorization") != null && reply.status == 200) cachedProfile.value = false
             return reply
@@ -593,19 +619,7 @@ class DroppedNeedle private constructor(
             routeController.updateNetwork(network)
         }
 
-        suspend fun testRouteConnection(): ServerRouteProbeResult {
-            if (offlineOnly) {
-                val snapshot = routeController.state
-                return ServerRouteProbeResult(
-                    route = snapshot.activeRoute,
-                    url = snapshot.activeURL,
-                    reachable = false,
-                    statusCode = null,
-                    errorMessage = "Offline mode is enabled."
-                )
-            }
-            return routeController.testConnection()
-        }
+        suspend fun testRouteConnection(): ServerRouteProbeResult = routeController.testConnection()
 
         internal fun replayHeaders(call: Request): Request = routeController.prepareReplayRequest(call)
 
@@ -648,9 +662,7 @@ class DroppedNeedle private constructor(
             get() = base.newBuilder().addPathSegment("profile").fragment("scrobbling").build().toString()
 
         private fun authenticated(url: HttpUrl): Request {
-            val activeBase = routeController.activeBaseURL
-            val baseSegments = activeBase.pathSize + if (activeBase.pathSegments.last().isEmpty()) 1 else 2
-            if (libraryOnly && acquisitionRoute(url.pathSegments.drop(baseSegments)))
+            if (libraryOnly && acquisitionURL(url))
                 throw IOException("Server music requests are unavailable in this distribution.")
             return routeController.prepareRequest(
                 Request.Builder().url(url).header("Authorization", "Bearer $token").build()
@@ -670,7 +682,7 @@ class DroppedNeedle private constructor(
         suspend fun revoke() {
             val logout = authenticated(endpoint("auth/logout").build()).newBuilder()
                 .post(ByteArray(0).toRequestBody()).build()
-            if (routeController.execute(logout, 65536, this@DroppedNeedle.request).status != 204) throw IOException()
+            if (routeController.execute(logout, 65536, logout = true).status != 204) throw IOException()
         }
 
         internal suspend fun preference(path: String, body: JSONObject, track: String? = null, limit: Long = 65536): JSONObject {
@@ -785,7 +797,10 @@ class DroppedNeedle private constructor(
             if (id != null) url.addPathSegment(identifier(id))
             val response = request(authenticated(url.build()), 8_388_608)
             if (response.status != 200) throw IOException()
-            return response.json().also { if (path == "me") libraryAccess = LibraryAccess.from(it) }
+            return response.json().also {
+                if (path == "me") libraryAccess = LibraryAccess.from(it)
+                albumCovers.observe(path, it)
+            }
         }
 
         suspend fun exportPlaylist(pin: Pin, format: PlaylistFormat, prefix: String): PlaylistFile {
@@ -916,8 +931,8 @@ class DroppedNeedle private constructor(
             return newSongs(queue + recent.last(), planRadio(plan.withRadioHistory(history)))
         }
 
-        internal suspend fun similar(id: String, limit: Int, allowMissing: Boolean = false): List<Track> =
-            soundMatches(id, limit, allowMissing).map { it.track }
+        internal suspend fun similar(id: String, limit: Int, allowMissing: Boolean = false, place: AlbumPlace? = null): List<Track> =
+            soundMatches(id, limit, allowMissing, place).map { it.track }
 
         suspend fun soundSeeds(text: String): List<Track> {
             val term = text.trim()
@@ -925,10 +940,14 @@ class DroppedNeedle private constructor(
             return tracks(false, term = term, limit = 12).tracks.distinctBy { it.id }.take(12)
         }
 
-        suspend fun soundMatches(id: String, limit: Int = 10, allowMissing: Boolean = false): List<SoundMatch> {
+        suspend fun soundMatches(id: String, limit: Int = 10, allowMissing: Boolean = false, place: AlbumPlace? = null): List<SoundMatch> {
             require(limit in 1..50)
+            // Keep the 3.5 request for personal or unknown seeds. Only a known server
+            // selection on an unrestricted account can widen the search.
             val url = endpoint("library/tracks/" + identifier(id) + "/similar")
-                .addQueryParameter("limit", limit.toString()).build()
+                .addQueryParameter("limit", limit.toString()).apply {
+                    if (place == AlbumPlace.Server && libraryAccess?.restricted == false) addQueryParameter("view", "server")
+                }.build()
             val reply = request(authenticated(url), 1_048_576)
             if (reply.status == 404) {
                 if (allowMissing) return emptyList()
@@ -1019,8 +1038,12 @@ class DroppedNeedle private constructor(
             if (view != AlbumView.Mine) require(access?.views()?.contains(view) == true)
             val approvals = linkedMapOf<String, Pick>()
             val tracks = items.objects().mapNotNull { row ->
-                val song = row.libraryTrack()
-                if (view == AlbumView.Mine || access?.direct(row.place()) == true) song
+                val place = row.place()
+                if (source?.kind == Kind.Album && place != null && access?.direct(place) == false) return@mapNotNull null
+                val song = row.libraryTrack().let {
+                    if (source?.kind == Kind.Album || view != AlbumView.Mine) it.copy(membership = place) else it
+                }
+                if (view == AlbumView.Mine || access?.direct(place) == true) song
                 else {
                     approvals[song.albumId] = Pick(Pin(Kind.Album, song.albumId, song.album,
                         row.libraryDetail(song.artist)), "Albums")
@@ -1058,10 +1081,18 @@ class DroppedNeedle private constructor(
             return request.newBuilder().header("Accept-Encoding", "identity").build()
         }
 
-        suspend fun loudness(id: String): Loudness {
-            val url = endpoint("library/tracks").addPathSegment(identifier(id)).addPathSegment("loudness").build()
-            val reply = request(authenticated(url).newBuilder().tag(Loudness::class.java, Loudness()).build(), 4096)
-            return if (reply.status == 200) reply.json().loudness() else Loudness()
+        private val analyses = TrackAnalysisCache()
+
+        suspend fun loudness(id: String): Loudness = audioAnalysis(id).loudness
+
+        suspend fun audioAnalysis(id: String): TrackAnalysis {
+            if (offlineOnly) throw java.net.ConnectException("Offline mode")
+            val key = identifier(id)
+            return analyses.read(key) {
+                val url = endpoint("library/tracks").addPathSegment(key).addPathSegment("loudness").build()
+                val reply = request(authenticated(url).newBuilder().tag(Loudness::class.java, Loudness()).build(), 4096)
+                TrackAnalysis(if (reply.status == 200) reply.json() else JSONObject())
+            }
         }
 
         suspend fun conversionState(): String = read("playback/conversion").getString("conversion")

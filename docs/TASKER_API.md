@@ -13,7 +13,7 @@ OtoHari exposes a local Android broadcast API so automation apps (**Tasker**, **
   - Any `Intent` containing forbidden extra keys (`url`, `uri`, `file`, `path`, `server`, `server_url`, `base_url`, `endpoint`, `stream_url`, `token`, `access_token`, `auth_token`, `auth`, `authorization`, `bearer`, `password`, `secret`, `cookie`, `header`, `headers`, `api_key`, `apikey`) is rejected.
   - `PLAY_QUERY` queries are trimmed, limited to **128 characters**, cannot contain ISO control characters, URI schemes (`https://`, `file://`, `content://`, `otohari://`, etc.), `SongLink` references, or credential fragments (`Bearer ...`, `token=...`, `authorization:...`).
 - **No credential leakage:** Outbound broadcasts include only track metadata, playback status, favorite/rating state, and Guest DJ mode key—never server addresses, stream URLs, tokens, or local file paths.
-- **Background wake behavior:** Playback-initiating commands (`PLAY`, `PLAY_PAUSE`, `PLAY_QUERY`, `START_RADIO`) can wake `PlaybackService` after first device unlock when a remembered listener session exists in `DeviceVault`. State-only commands (`PAUSE`, `NEXT`, `PREVIOUS`, `STOP`, `SET_GUEST_DJ`, `TOGGLE_FAVORITE`, `SET_RATING`, `SET_SLEEP_TIMER`) run when `PlaybackService` is already active.
+- **Background wake behavior:** Playback-initiating commands (`PLAY`, `PLAY_PAUSE`, `PLAY_QUERY`, `START_RADIO`) can wake `PlaybackService` after first device unlock when a remembered listener session exists in `DeviceVault`. State-only commands (`PAUSE`, `NEXT`, `PREVIOUS`, `STOP`, `SET_MUSIC_EQ`, `SET_GUEST_DJ`, `TOGGLE_FAVORITE`, `SET_RATING`, `SET_SLEEP_TIMER`) run when `PlaybackService` is already active.
 
 ---
 
@@ -31,6 +31,7 @@ Send explicit broadcasts targeting package `app.otohari.phone` (or `app.droppedn
 | `app.otohari.action.STOP` | *(none)* | Pauses and stops playback. |
 | `app.otohari.action.PLAY_QUERY` | `query` (`String`, required, ≤ 128 chars)<br>`kind` (`String`, optional: `"track"` *(default)*, `"artist"`, `"album"`, `"playlist"`) | Searches the library (or downloads when offline) and plays the best match. |
 | `app.otohari.action.START_RADIO` | *(none)* | Starts track radio from the currently playing song. Falls back to `offline_local` Guest DJ when offline with downloads. |
+| `app.otohari.action.SET_MUSIC_EQ` | `preset` (required String) | Sets music EQ for the current listener on this device. Use Off, Flat, Rock, Pop, Jazz, Classical, Bass Boost, Treble Boost, Vocal, Electronic or Acoustic. Case is ignored. Off keeps the existing output calibration. |
 | `app.otohari.action.SET_GUEST_DJ` | `mode` (`String`, required: `"off"`, `"twofer"`, `"stretch"`, `"deep_cuts"`, `"artist_mix"`, `"offline_local"`) | Sets the Guest DJ mode. Network modes fall back to `"offline_local"` when offline with downloads. |
 | `app.otohari.action.TOGGLE_FAVORITE` | *(none)* | Toggles favorite (heart) state on the current track (synced via download feedback ledger when cached/downloaded, or server API when online). |
 | `app.otohari.action.SET_RATING` | `stars` (`Int` or numeric `String`, required, `0..5`) | Sets the current track's star rating (`0` clears the rating; values outside `0..5` are clamped). |

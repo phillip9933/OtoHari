@@ -8,6 +8,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -18,6 +20,29 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.otohari.core.*
 import kotlinx.coroutines.*
+
+// A remote press explicitly reveals an existing code. Creation and rotation
+// still require the separate confirmation in the protected host dialog.
+@Composable
+internal fun TVJamGuestShortcut(session: DroppedNeedle.Session, page: JamPage?, expired: () -> Unit, stage: Boolean = false) {
+    if (!LocalTelevision.current || page == null || !session.canManageJamGuests(page)) return
+    key(session, page.jam?.id) {
+        var open by remember { mutableStateOf(false) }
+        var restore by remember { mutableStateOf(false) }
+        val focus = remember { FocusRequester() }
+        val label = "Show guest QR"
+        Box(Modifier.focusRequester(focus)) {
+            if (stage) CalderaStagePill(label, R.drawable.oh_external_link, false, label) { open = true }
+            else Key(label) { open = true }
+        }
+        if (open) JamGuestPanel(session, page, expired) { open = false; restore = true }
+        else if (restore) LaunchedEffect(Unit) {
+            withFrameNanos { }
+            focus.requestFocus()
+            restore = false
+        }
+    }
+}
 
 @Composable
 internal fun JamGuestPanel(session: DroppedNeedle.Session, page: JamPage, expired: () -> Unit, close: () -> Unit) {

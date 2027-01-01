@@ -53,8 +53,8 @@ internal fun ColumnScope.PlaylistRequests(session: DroppedNeedle.Session, pin: P
               catch (_: Exception) {
                 message = if (ask == null) "Couldn’t load request details."
                     else "Couldn’t confirm the request. Check Requests before trying again."
-                // Only albums have a DN idempotency key. Never blindly repeat a song request.
-                retry = ask?.takeUnless { it.song }
+                // Only the per-entry song endpoint has no idempotency key.
+                retry = ask?.takeIf { !it.song || it.bulkSongs }
             } finally { busy = false }
         }
     }
@@ -86,13 +86,21 @@ internal fun ColumnScope.PlaylistRequests(session: DroppedNeedle.Session, pin: P
     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
     message?.let { Text(it, Modifier.padding(vertical = 8.dp), color = lime) }
     retry?.let { ask ->
-        if (television) Key("Retry album request") { confirm = ask }
-        else SecondaryButton(onClick = { confirm = ask }, shape = RoundedCornerShape(12.dp)) { Text("Retry album request") }
+        val label = if (ask.bulkSongs) "Retry song requests" else "Retry album request"
+        if (television) Key(label) { confirm = ask }
+        else SecondaryButton(onClick = { confirm = ask }, shape = RoundedCornerShape(12.dp)) { Text(label) }
     }
     review?.let { state ->
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(top = 10.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
-            if (state.albums > 0) item {
+            state.songNotice?.let { notice -> item { Text(notice, color = muted) } }
+            if (!state.checkingSongs && state.songs > 0) item {
+                val label = "Request missing songs (" + state.songs + ")"
+                if (television) Key(label) { confirm = PlaylistAsk(state, song = true) }
+                else SecondaryButton(onClick = { confirm = PlaylistAsk(state, song = true) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text(label) }
+            }
+            if (!state.checkingSongs && state.albums > 0) item {
                 if (television) Key("Request missing albums (${state.albums})") { confirm = PlaylistAsk(state) }
                 else PrimaryButton(onClick = { confirm = PlaylistAsk(state) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
@@ -103,12 +111,13 @@ internal fun ColumnScope.PlaylistRequests(session: DroppedNeedle.Session, pin: P
             }
             if (state.rows.isEmpty()) item { Text("No songs waiting for requests.", color = muted) }
             items(state.rows, key = { it.entry.id }) { row ->
+                val actionable = !state.checkingSongs && row.canAskSong
                 val detail = listOf(row.entry.artist, row.entry.album, row.label).filter(String::isNotBlank).joinToString(" · ")
                 if (television) {
-                    Column(Modifier.fillMaxWidth().focusable(!row.canAskSong)) {
+                    Column(Modifier.fillMaxWidth().focusable(!actionable)) {
                         Text(row.entry.title, style = MaterialTheme.typography.titleMedium)
                         Text(detail, color = muted, style = MaterialTheme.typography.bodyMedium)
-                        if (row.canAskSong) {
+                        if (actionable) {
                             @OptIn(ExperimentalLayoutApi::class)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Key("Request song") { confirm = PlaylistAsk(state, row, song = true) }
@@ -124,7 +133,7 @@ internal fun ColumnScope.PlaylistRequests(session: DroppedNeedle.Session, pin: P
                             Text(row.entry.title, color = lettering, style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (detail.isNotBlank()) Text(detail, color = muted, style = MaterialTheme.typography.bodySmall)
-                            if (row.canAskSong) {
+                            if (actionable) {
                                 @OptIn(ExperimentalLayoutApi::class)
                                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     SecondaryButton(onClick = { confirm = PlaylistAsk(state, row, song = true) },
@@ -144,6 +153,8 @@ internal fun ColumnScope.PlaylistRequests(session: DroppedNeedle.Session, pin: P
     confirm?.let { ask ->
         val target = ask.row?.entry
         val description = when {
+            ask.bulkSongs -> "Request missing songs (" + ask.songCount + ") from “" + pin.title +
+                "”? DN requests up to 200 individual songs, including those missing from albums you own."
             target == null -> "Request missing albums from “${pin.title}”? DN accepts up to 200 albums at once."
             ask.song -> "Request “${target.title}” by ${target.artist}?"
             else -> "Request the album containing “${target.title}” by ${target.artist}?"

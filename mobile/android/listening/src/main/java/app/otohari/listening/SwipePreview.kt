@@ -192,7 +192,9 @@ internal fun DetailPreview(account: DroppedNeedle.Session, pin: Pin) {
 
 // Both destinations use the same margins when moving away from the edge-to-edge player.
 @Composable
-private fun Modifier.returnInsets() = if (LocalImmersivePlayer.current) padding(horizontal = 16.dp, vertical = 8.dp) else this
+private fun Modifier.returnInsets() = if (LocalImmersivePlayer.current) {
+    systemBarsPadding().displayCutoutPadding().padding(horizontal = PhoneSideInset, vertical = PhoneEndInset)
+} else this
 
 @Composable
 internal fun SwipePreview(target: SwipeTarget, account: DroppedNeedle.Session, library: LibraryPlayer,
@@ -249,8 +251,9 @@ private fun ColumnScope.SectionPreview(
 ) {
     val language = LocalLanguage.current.active
     val title = language[tab.label]
-    if (tab == PhoneTab.Home) {
+    if (tab == PhoneTab.Home && !rememberAdaptiveLayoutMetrics(television = false).isTabletLayout) {
         PhoneHeader(offline, title = title) {}
+        Spacer(Modifier.height(4.dp))
     }
     Column(Modifier.weight(1f).fillMaxWidth()) {
         when (tab) {
@@ -281,5 +284,4 @@ private fun ColumnScope.SectionPreview(
             else -> Box(Modifier.padding(vertical = 6.dp)) { PageTitle(false, title) }
         }
     }
-    PreviewDock(if (tab == PhoneTab.Requests) null else tab.route, offline, account, library)
 }

@@ -51,6 +51,7 @@ class TaskerBridge(
         data object Stop : Command
         data class PlayQuery(val query: String, val kind: QueryKind?) : Command
         data object StartRadio : Command
+        data class SetMusicEq(val preset: String?) : Command
         data class SetGuestDj(val mode: GuestDJMode) : Command
         data object ToggleFavorite : Command
         data class SetRating(val stars: Int) : Command
@@ -332,6 +333,11 @@ class TaskerBridge(
                 library.cancelPlayRequest()
                 library.player.pause()
                 library.player.stop()
+            }
+            is Command.SetMusicEq -> {
+                if (library.preferences.hasListener && (command.preset == null || command.preset in SoundSettings.presets)) {
+                    library.setMusicPreset(command.preset)
+                }
             }
             is Command.SetGuestDj -> {
                 val offline = session.offlineOnly || library.preferences.offlineOnly.value || library.downloads?.online == false

@@ -3,6 +3,7 @@ package app.otohari.phone
 import android.content.Context
 import android.content.Intent
 import app.otohari.core.GuestDJMode
+import app.otohari.core.SoundSettings
 import app.otohari.core.QuickMusic
 import app.otohari.core.SongLink
 import app.otohari.listening.TaskerBridge.Command
@@ -25,6 +26,7 @@ object TaskerApi {
     const val ACTION_STOP = "app.otohari.action.STOP"
     const val ACTION_PLAY_QUERY = "app.otohari.action.PLAY_QUERY"
     const val ACTION_START_RADIO = "app.otohari.action.START_RADIO"
+    const val ACTION_SET_MUSIC_EQ = "app.otohari.action.SET_MUSIC_EQ"
     const val ACTION_SET_GUEST_DJ = "app.otohari.action.SET_GUEST_DJ"
     const val ACTION_TOGGLE_FAVORITE = "app.otohari.action.TOGGLE_FAVORITE"
     const val ACTION_SET_RATING = "app.otohari.action.SET_RATING"
@@ -35,6 +37,7 @@ object TaskerApi {
 
     const val EXTRA_QUERY = "query"
     const val EXTRA_KIND = "kind"
+    const val EXTRA_PRESET = "preset"
     const val EXTRA_MODE = "mode"
     const val EXTRA_STARS = "stars"
     const val EXTRA_MINUTES = "minutes"
@@ -63,6 +66,7 @@ object TaskerApi {
         ACTION_STOP,
         ACTION_PLAY_QUERY,
         ACTION_START_RADIO,
+        ACTION_SET_MUSIC_EQ,
         ACTION_SET_GUEST_DJ,
         ACTION_TOGGLE_FAVORITE,
         ACTION_SET_RATING,
@@ -155,6 +159,11 @@ object TaskerApi {
                 val query = sanitizeQuery(extras[EXTRA_QUERY]) ?: return null
                 val kind = parseQueryKind(extras[EXTRA_KIND]) ?: return null
                 Command.PlayQuery(query, kind)
+            }
+            ACTION_SET_MUSIC_EQ -> {
+                val preset = (extras[EXTRA_PRESET] as? String)?.takeIf { it.length <= 32 }?.trim() ?: return null
+                if (preset.equals("off", ignoreCase = true)) Command.SetMusicEq(null)
+                else Command.SetMusicEq(SoundSettings.presets.keys.firstOrNull { it.equals(preset, ignoreCase = true) } ?: return null)
             }
             ACTION_SET_GUEST_DJ -> {
                 val rawMode = (extras[EXTRA_MODE] as? String)?.trim()?.lowercase() ?: return null

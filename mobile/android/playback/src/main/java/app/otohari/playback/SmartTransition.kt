@@ -219,6 +219,36 @@ internal inline fun <T> AudioEntry.fadeAudio(
     return network()
 }
 
+/**
+ * Only PCM reads leave the player dispatcher. Keep either successful side for a bounded
+ * retry, but never publish results for a cancelled or superseded pair of occurrences.
+ */
+internal suspend fun <K, V : Any> MutableMap<K, V>.measureFadePair(
+    tail: K, head: K, current: () -> Boolean, read: (K) -> V
+): Pair<V, V> = coroutineScope {
+    fun measure(key: K): Deferred<Result<V>> {
+        get(key)?.let { return CompletableDeferred(Result.success(it)) }
+        return async(Dispatchers.IO) {
+            try {
+                Result.success(read(key))
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                Result.failure(error)
+            }
+        }
+    }
+    val outgoing = measure(tail)
+    val incoming = measure(head)
+    val a = outgoing.await()
+    val b = incoming.await()
+    ensureActive()
+    if (!current()) throw CancellationException("Transition replaced")
+    a.onSuccess { put(tail, it) }
+    b.onSuccess { put(head, it) }
+    a.getOrThrow() to b.getOrThrow()
+}
+
 /** Main-thread owner. The only secondary audio is a bounded in-memory excerpt of the outgoing track.
  * The library engine remains the sole focus, media session, queue and reporting owner. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -226,7 +256,7 @@ internal class SmartTransition(
     private val context: Context, private val scope: CoroutineScope, private val main: ExoPlayer,
     private val session: DroppedNeedle.Session, private val http: OkHttpClient,
     private val prefs: PlaybackPreferences, private val downloads: SavedMusic?,
-    private val processor: PlaybackSound.GainProcessor, private val refresh: () -> Unit
+    private val frame: () -> SoundFrame?, private val settings: () -> FilterSettings, private val refresh: () -> Unit
 ) {
     private val phase = MutableStateFlow<InterfaceLabel?>(null)
     val status = phase.asStateFlow()
@@ -240,23 +270,11 @@ internal class SmartTransition(
     private var mixing = false
     private val level = PlayerLevel(prefs.volume.value)
 
-    private class EdgeKey(
-        val entry: AudioEntry,
-        val tail: Boolean,
-        val windowMs: Int,
-        val compatibility: DecoderRecovery?
-    ) {
-        override fun equals(other: Any?) = other is EdgeKey &&
-            entry === other.entry && tail == other.tail &&
-            windowMs == other.windowMs && compatibility == other.compatibility
-        override fun hashCode(): Int {
-            var result = System.identityHashCode(entry)
-            result = 31 * result + tail.hashCode()
-            result = 31 * result + windowMs
-            result = 31 * result + (compatibility?.hashCode() ?: 0)
-            return result
-        }
-    }
+    // AudioEntry identity distinguishes repeated occurrences of one track.
+    private data class EdgeKey(
+        val entry: AudioEntry, val tail: Boolean, val windowMs: Int, val durationMs: Long,
+        val compatibility: DecoderRecovery?, val quality: StreamQuality
+    )
     private data class MeasuredEdge(val edge: SmartFadeAudio.Edge, val source: String)
     private class SideReadException(val sideLabel: String, val trackTitle: String, cause: Throwable) :
         Exception(cause.message, cause)
@@ -354,7 +372,7 @@ internal class SmartTransition(
                   }
               }
             finally {
-                if (boundary === next) {
+                if (isActive && boundary === next) {
                     analysis = null
                     if (mixing) {
                         phase.value = null
@@ -456,7 +474,8 @@ internal class SmartTransition(
         }
         val decisionReason = when (kind) {
             SmartFadeKind.BeatMatch ->
-                "Matched regular rhythmic pulses across both edges for a ${SmartFadeSummary.formatMs(plan.overlapMs)} beat-locked overlap."
+                if (plan.downbeat) "Aligned the first beat of each bar across at least four matching beats. Playback speed stays the same."
+                else "Matched regular rhythmic pulses across both edges for a ${SmartFadeSummary.formatMs(plan.overlapMs)} beat-locked overlap."
             SmartFadeKind.SmoothOverlap -> buildString {
                 append("Detected soft edge")
                 if (plan.tail.softMs > 0 && plan.head.softMs > 0) {
@@ -532,24 +551,20 @@ internal class SmartTransition(
         }
     }
 
-    private fun edgeDurationMs(pair: FadeBoundary, entry: AudioEntry, tail: Boolean): Long {
-        val mapped = entry.mappedDurationMs.takeIf { it > 0 }
-        if (mapped != null) return mapped
-        if (tail && main.duration > 0) return main.duration
-        return pair.durationMs(entry)
+    private fun edgeKey(pair: FadeBoundary, tail: Boolean): EdgeKey {
+        val entry = if (tail) pair.from else pair.to
+        val duration = entry.mappedDurationMs.takeIf { it > 0 }
+            ?: (if (tail) main.duration.takeIf { it > 0 } else null)
+            ?: pair.durationMs(entry)
+        return EdgeKey(entry, tail, pair.analysisWindowMs(tail), duration, entry.compatibility, pair.quality)
     }
 
-    private fun read(pair: FadeBoundary, tail: Boolean, job: AnalysisJob): MeasuredEdge {
+    private fun read(key: EdgeKey, job: AnalysisJob): MeasuredEdge {
         job.check()
-        val entry = if (tail) pair.from else pair.to
+        val (entry, tail, window, ms) = key
         val track = entry.track
-        val ms = edgeDurationMs(pair, entry, tail)
-        // Extra outgoing bins are for the muted AudioTrack pre-roll, never more overlap.
-        val window = pair.analysisWindowMs(tail)
-        val cacheKey = EdgeKey(entry, tail, window, entry.compatibility)
-        edgeCache[cacheKey]?.let { return it }
         val file = downloads?.file(track.id)
-        val measured = if (file != null) {
+        return if (file != null) {
             MeasuredEdge(SmartFadeAudio.local(file, ms, tail, window, job), "Local file")
         } else {
             entry.fadeAudio(job, buffered = { song ->
@@ -557,7 +572,7 @@ internal class SmartTransition(
             }, network = {
                 check(!session.offlineOnly) { "Offline mode is active and \"${track.title}\" isn't downloaded." }
                 check(prefs.online) { "No active network connection to read \"${track.title}\"." }
-                val activeQuality = prefs.selected()
+                val activeQuality = key.quality
                 check(ms > 0 || activeQuality.codec == Codec.Original) {
                     "Track duration unavailable for converted stream."
                 }
@@ -567,56 +582,43 @@ internal class SmartTransition(
                 MeasuredEdge(SmartFadeAudio.online(request, ms, tail, window, http, job), sourceLabel)
             })
         }
-        edgeCache[cacheKey] = measured
-        return measured
     }
 
-    private fun hasLocalEdge(pair: FadeBoundary, tail: Boolean): Boolean {
+    private suspend fun hasLocalEdge(pair: FadeBoundary, tail: Boolean): Boolean {
         val entry = if (tail) pair.from else pair.to
-        val window = pair.analysisWindowMs(tail)
-        if (EdgeKey(entry, tail, window, entry.compatibility) in edgeCache) return true
-        return downloads?.file(entry.track.id) != null ||
-            (entry.buffer?.complete == true && !entry.converted && entry.compatibility == null)
+        if (edgeKey(pair, tail) in edgeCache || entry.localFile ||
+            (entry.buffer?.complete == true && !entry.converted && entry.compatibility == null)) return true
+        val store = downloads ?: return false
+        // SavedMusic verifies file length, which can block on storage.
+        return withContext(Dispatchers.IO) { store.file(entry.track.id) != null }
     }
 
-    private fun bothReadyLocally(pair: FadeBoundary): Boolean =
+    private suspend fun bothReadyLocally(pair: FadeBoundary): Boolean =
         hasLocalEdge(pair, true) && hasLocalEdge(pair, false)
 
-    private suspend fun readSide(pair: FadeBoundary, tail: Boolean, job: AnalysisJob): MeasuredEdge = try {
-        read(pair, tail, job)
+    private fun readSide(key: EdgeKey, job: AnalysisJob): MeasuredEdge = try {
+        read(key, job)
     } catch (cancel: CancellationException) {
         throw cancel
     } catch (error: Exception) {
-        throw SideReadException(if (tail) "Outgoing" else "Incoming", (if (tail) pair.from else pair.to).track.title, error)
+        throw SideReadException(if (key.tail) "Outgoing" else "Incoming", key.entry.track.title, error)
     }
 
     private suspend fun readBothEdges(pair: FadeBoundary): Pair<MeasuredEdge, MeasuredEdge> {
-        var cachedTail: MeasuredEdge? = null
-        var cachedHead: MeasuredEdge? = null
         var lastError: Exception? = null
         for (attempt in 0..1) {
-            // Each AnalysisJob tracks one active HTTP call. Never let the second
-            // reader replace the first reader's cancellation handle.
-            val tailJob = if (cachedTail == null) AnalysisJob() else null
-            val headJob = if (cachedHead == null) AnalysisJob() else null
-            val jobs = listOfNotNull(tailJob, headJob)
+            // Snapshot the player clock on its application thread before dispatching IO.
+            val tail = edgeKey(pair, true)
+            val head = edgeKey(pair, false)
+            edgeCache.keys.retainAll { it == tail || it == head }
+            val tailJob = AnalysisJob()
+            val headJob = AnalysisJob()
+            val jobs = listOf(tailJob, headJob)
             analysis = jobs
             try {
-                coroutineScope {
-                    val tailTask = tailJob?.let { async(Dispatchers.IO) { readSide(pair, true, it) } }
-                    val headTask = headJob?.let { async(Dispatchers.IO) { readSide(pair, false, it) } }
-                    if (tailTask != null) {
-                        val result = runCatching { tailTask.await() }
-                        if (result.isSuccess) cachedTail = result.getOrThrow()
-                        else {
-                            // Still wait for head if it finishes cleanly so retry doesn't repeat both!
-                            if (headTask != null) runCatching { headTask.await() }.getOrNull()?.let { cachedHead = it }
-                            throw result.exceptionOrNull()!!
-                        }
-                    }
-                    if (headTask != null) cachedHead = headTask.await()
-                }
-                return checkNotNull(cachedTail) to checkNotNull(cachedHead)
+                return edgeCache.measureFadePair(tail, head, current = {
+                    boundary === pair && analysis === jobs
+                }) { key -> readSide(key, if (key.tail) tailJob else headJob) }
             } catch (cancel: CancellationException) {
                 jobs.forEach { it.cancel() }
                 throw cancel
@@ -647,7 +649,7 @@ internal class SmartTransition(
         // Trigger edge analysis shortly after playback starts (or when next track changes)
         // on both Wi-Fi and cellular so the transition plan is ready within 5-10 seconds.
         // Secondary ExoPlayer creation stays deferred until 25s before the boundary.
-        if (!bothReadyLocally(pair) && initialRemaining > 14_000) {
+        if (initialRemaining > 14_000 && !bothReadyLocally(pair)) {
             delay(1_000L)
         }
         if (main.duration <= 0 || main.duration - main.currentPosition <= 1400) return
@@ -660,14 +662,14 @@ internal class SmartTransition(
             planSummary.value = baseSummary(pair, SmartFadeKind.Failed, "Track duration is outside Smart Fade analysis limits.")
             return
         }
-        val snapshot = processor.frame ?: SoundFrame(SoundSettings(), emptyMap(), pair.from.track, Loudness(), 0L)
+        val snapshot = frame() ?: SoundFrame(SoundSettings(), emptyMap(), pair.from.track, Loudness(), 0L)
         val outgoing = snapshot.loudness(pair.from.track)
         val incoming = snapshot.loudness(pair.to.track)
         val predicted = incoming.factor(snapshot.mode)
-        val rendered = processor.settings
+        val rendered = settings()
         val plan = SmartFadePlan(
-            SmartFadePlan.Edge(tail.duration, tail.rms, tail.peaks, outgoing.trackGain, rendered.scale),
-            SmartFadePlan.Edge(head.duration, head.rms, head.peaks, incoming.trackGain, predicted),
+            SmartFadePlan.Edge(tail.duration, tail.rms, tail.peaks, outgoing.trackGain, rendered.scale, tail.pulse),
+            SmartFadePlan.Edge(head.duration, head.rms, head.peaks, incoming.trackGain, predicted, head.pulse),
             pair.limit)
         val summary = buildPlanSummary(
             pair, plan, snapshot.mode, outgoing.trackGain, incoming.trackGain,
@@ -693,7 +695,7 @@ internal class SmartTransition(
         }
         if (!timely() || !main.isPlaying) return
 
-        val latestAtDeck = processor.settings
+        val latestAtDeck = settings()
         val deckSettings = if (latestAtDeck.occurrence == rendered.occurrence) latestAtDeck else rendered
         val extra = PlaybackSound.GainProcessor().apply { settings = deckSettings }
         val player = ExoPlayer.Builder(context, PlaybackSound.renderers(context, extra))
@@ -724,7 +726,7 @@ internal class SmartTransition(
         if (player.playbackState != Player.STATE_READY || !main.isPlaying || main.pauseAtEndOfMediaItems) return
         // Prime AudioTrack silently, leaving focus and queue ownership on the main player.
         // A decoder already rendering the next period must not re-level this excerpt.
-        val latest = processor.settings
+        val latest = settings()
         if (latest.occurrence == rendered.occurrence) extra.settings = latest
         player.playbackParameters = main.playbackParameters
         player.play()
@@ -752,7 +754,7 @@ internal class SmartTransition(
         if (main.currentMediaItem?.localConfiguration?.tag !== pair.to || !main.playWhenReady) return
         while (true) {
             val headMs = main.currentPosition - plan.headStartMs
-            val current = processor.settings
+            val current = settings()
             val headScale = if (current.occurrence == rendered.occurrence) predicted else current.scale
             val levels = handoff.blend(player.currentPosition - start, headMs,
                 android.os.SystemClock.elapsedRealtime(), player.isPlaying, main.isPlaying,

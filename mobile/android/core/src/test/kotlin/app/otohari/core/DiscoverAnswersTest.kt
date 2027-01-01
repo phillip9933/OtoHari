@@ -515,6 +515,34 @@ class DiscoverAnswersTest {
         assertEquals("A & B", calls.last().url.queryParameter("track"))
     }
 
+    @Test fun upcomingReleasesSendExplicitDatesOnlyToSupportedServers() = runBlocking {
+        val modern = """{"version":"3.6.0"}"""
+        val older = """{"version":"3.5.0"}"""
+        val upcoming = """{"items":[{"title":"Album","artist_name":"Artist","release_group_mbid":"$group",
+            "first_release_date":"2098-04-06","in_library":false}]}"""
+        val scheduled = """{"success":true,"musicbrainz_id":"$group","status":"queued","scheduled_for":"2098-04-06"}"""
+        val queued = """{"success":true,"musicbrainz_id":"$group","status":"queued"}"""
+        val api = session(modern, upcoming, modern, scheduled, older, queued, older)
+        val feed = api.explore(ExploreSection.Releases, upcoming = true)
+        assertNull(feed.seenSection)
+        assertEquals("upcoming", calls.last().url.queryParameter("window"))
+        val release = feed.items.single().album!!.sample
+        assertEquals("Scheduled for 2098-04-06", api.requestAlbum(release, null))
+        assertEquals("2098-04-06", sent().getString("release_date"))
+        assertEquals("Requested", api.requestAlbum(release, null))
+        assertFalse(sent().has("release_date"))
+        assertTrue(runCatching { api.explore(ExploreSection.Releases, upcoming = true) }.isFailure)
+        assertEquals("version", calls.last().url.pathSegments.last())
+    }
+
+    @Test fun validateDatePrecisionBeforeScheduling() {
+        for (bad in listOf("2098", "2098-2", "2098-00", "2098-02-30", "2098-04-09Z", "2000-01-01")) {
+            assertNull(releaseDate(bad, future = true))
+        }
+        assertEquals("2098-04", releaseDate("2098-04", future = true))
+        assertNull(releaseDate("2098-04"))
+    }
+
     @Test fun catalogRequestRechecksEditionAndSendsExactlyTheConfirmedGroupAndRelease() = runBlocking {
         val release = "33333333-3333-4333-8333-333333333333"
         val editions = """{"items":[{"release_mbid":"$release","title":"Deluxe","is_owned":false,"is_pinned":false}]}"""

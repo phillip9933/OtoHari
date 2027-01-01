@@ -59,7 +59,7 @@ class ViewedMedia(
         val valid = Regex("[a-f0-9]{64}")
         directory(kind).listFiles()?.sortedBy { it.lastModified() }?.forEach { file ->
             val size = file.length()
-            if (file.name.matches(valid) && size in 9L..(kind.maxItem + 8L)) {
+            if (file.name.matches(valid) && size in 9L..(kind.maxItem + 16L)) {
                 bucket.sizes[file] = size
                 bucket.total += size
             } else file.delete()
@@ -101,8 +101,9 @@ class ViewedMedia(
         if (closed) null else bucket(ViewedKind.Artwork).takeIf { it.limit > 0 }?.revision
     }
 
-    internal class Ticket(val kind: ViewedKind, val file: File, val epoch: Long, val sequence: Long, val data: ByteArray?, val fresh: Boolean)
-    internal suspend fun lookup(kind: ViewedKind, key: String, refreshRevision: Long? = null): Ticket? = disk {
+    internal class Ticket(val kind: ViewedKind, val file: File, val epoch: Long, val sequence: Long, val data: ByteArray?,
+                          val fresh: Boolean, val version: Long?)
+    internal suspend fun lookup(kind: ViewedKind, key: String, refreshRevision: Long? = null, version: Long? = null): Ticket? = disk {
         if (closed) return@disk null
         val b = bucket(kind)
         if (b.limit == 0 || (refreshRevision != null && b.revision != refreshRevision)) return@disk null
@@ -111,17 +112,22 @@ class ViewedMedia(
         val size = b.sizes[file]
         if (size != null && refreshRevision == null) try {
             DataInputStream(file.inputStream().buffered()).use { input ->
-                val age = now() - input.readLong()
-                val bytes = ByteArray(size.toInt() - 8)
+                // The version is part of the cache key, stored alongside the fetch
+                // timestamp so stale/offline reads can still find the last good copy.
+                // The high bit distinguishes extended headers from older entries.
+                val stamp = input.readLong()
+                val stored = if (stamp < 0) input.readLong() else null
+                val age = now() - (stamp and Long.MAX_VALUE)
+                val bytes = ByteArray(size.toInt() - if (stored == null) 8 else 16)
                 input.readFully(bytes)
                 if (input.read() == -1 && kind.accepts(bytes)) {
                     file.setLastModified(System.currentTimeMillis())
-                    return@disk Ticket(kind, file, b.epoch, ++b.sequence, bytes, age in 0L until 604800L)
+                    return@disk Ticket(kind, file, b.epoch, ++b.sequence, bytes, age in 0L until 604800L && stored == version, version)
                 }
             }
             b.drop(file)
         } catch (_: IOException) { b.drop(file) }
-        Ticket(kind, file, b.epoch, ++b.sequence, null, false)
+        Ticket(kind, file, b.epoch, ++b.sequence, null, false, version)
     }
 
     internal suspend fun store(ticket: Ticket, data: ByteArray?, permitted: () -> Boolean = { true }): Boolean = disk {
@@ -138,9 +144,13 @@ class ViewedMedia(
             dir.mkdirs()
             val tmp = File.createTempFile("new", ".part", dir)
             try {
-                DataOutputStream(tmp.outputStream().buffered()).use { it.writeLong(now()); it.write(data) }
+                DataOutputStream(tmp.outputStream().buffered()).use { out ->
+                    out.writeLong(if (ticket.version != null) now() or Long.MIN_VALUE else now())
+                    ticket.version?.let(out::writeLong)
+                    out.write(data)
+                }
                 if (!permitted() || !tmp.renameTo(file)) return@disk false
-                val size = data.size + 8L
+                val size = data.size + if (ticket.version == null) 8L else 16L
                 b.total += size - (b.sizes.put(file, size) ?: 0L)
                 b.trim()
                 true
@@ -150,9 +160,9 @@ class ViewedMedia(
 }
 
 internal suspend fun DroppedNeedle.Session.viewed(kind: ViewedKind, key: String, refresh: Boolean = false,
-                                                 fetch: suspend () -> Reply): Reply {
+                                                 version: Long? = null, fetch: suspend () -> Reply): Reply {
     val cache = viewedMedia ?: return fetch()
-    val ticket = cache.lookup(kind, key) ?: return fetch()
+    val ticket = cache.lookup(kind, key, version = version) ?: return fetch()
     val cached = ticket.data?.let { Reply(200, it) }
     if (cached != null && (offlineOnly || ticket.fresh && !refresh)) return cached
     // Explicit lyric refresh reports failures. The view retains its current lines.

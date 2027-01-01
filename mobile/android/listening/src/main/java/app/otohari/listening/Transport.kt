@@ -4,6 +4,7 @@ import app.otohari.core.InterfaceLabel
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -15,6 +16,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,7 +46,7 @@ internal fun TransportKey(label: String, icon: Transport, modifier: Modifier = M
     if (key != null) {
         DeckButton(key, label, modifier, enabled, active, click) { color ->
             DeckTransportGlyph(key, icon, color, glyph, primary, outline)
-            if (icon == Transport.RepeatOne)
+            if (icon == Transport.RepeatOne && !key.vectorMarks)
                 Text("1", color = color, fontSize = 9.sp, lineHeight = 10.sp, modifier = Modifier.clearAndSetSemantics {})
         }
         return
@@ -81,7 +83,22 @@ internal fun TransportKey(label: String, icon: Transport, modifier: Modifier = M
 internal fun DeckTransportGlyph(key: DeckKey, icon: Transport, color: androidx.compose.ui.graphics.Color,
                                 glyph: Int?, primary: Boolean, outline: Boolean) {
     val size = if (key.tile?.appearance?.iconMode == "fill") Modifier.fillMaxSize(.58f)
-        else Modifier.size(glyph?.dp ?: if (primary) 28.dp else 24.dp)
+        else Modifier.size(glyph?.dp ?: if (primary) 28.dp else if (key.vectorMarks) 20.dp else 24.dp)
+    if (key.vectorMarks) {
+        // The icon reflects live playback state even when the tile is a toggle.
+        val id = when (icon) {
+            Transport.Previous -> R.drawable.oh_skip_back
+            Transport.Next -> R.drawable.oh_skip_forward
+            Transport.Play -> if (outline) R.drawable.oh_play else R.drawable.oh_play_filled
+            Transport.Pause -> if (outline) R.drawable.oh_pause else R.drawable.oh_pause_filled
+            Transport.RepeatOne -> R.drawable.oh_repeat_1
+            Transport.Repeat, Transport.Shuffle, Transport.Queue, Transport.Lyrics,
+            Transport.More, Transport.Close -> key.tile?.phoneGlyph()
+            Transport.Radio, Transport.Visuals, Transport.Download -> key.tile?.takeIf { it.keyArt != null }?.phoneGlyph()
+            else -> null
+        }
+        if (id != null) return Icon(painterResource(id), null, size.aspectRatio(1f), tint = color)
+    }
     TransportGlyph(icon, color, size.aspectRatio(1f), primary, outline)
 }
 

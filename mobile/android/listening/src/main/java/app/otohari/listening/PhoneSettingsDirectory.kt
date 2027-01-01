@@ -420,7 +420,9 @@ internal fun PhoneSettingsDirectory(
         else -> "Off"
     }
     val speedValue = if (speed == 1f) "1×" else "${speed}×"
-    val eqValue = if (eq.effective.enabled) "On" else "Off"
+    val parametric by prefs.parametric.collectAsState()
+    val eqActive = eq.effective.enabled || parametric.second || eq.headphone != null
+    val eqValue = if (eqActive) "On" else "Off"
     val gainValue = when (eq.effective.gain) {
         ReplayGain.Off -> "Off"
         ReplayGain.Track -> "Track"
@@ -461,15 +463,15 @@ internal fun PhoneSettingsDirectory(
         }
     }
     val audioProcessing = buildList<SettingRow> {
-        topic(SettingsTopic.Equalizer, InterfaceLabel.Equalizer, R.drawable.oh_sliders_horizontal, eqValue, eq.effective.enabled)
-        topic(SettingsTopic.Gain, InterfaceLabel.Gain, R.drawable.oh_audio_lines, gainValue, eq.effective.gain != ReplayGain.Off)
+        topic(SettingsTopic.Equalizer, InterfaceLabel.SignalEqualizer, R.drawable.oh_sliders_horizontal, eqValue, eqActive)
         val dspTerms = "audio dsp output crossfeed mono downmix balance left right preamp replaygain headroom limiter clipping silence skip usb dac bit-perfect exclusive"
-        if (!searching || words.all { dspTerms.contains(it, ignoreCase = true) }) {
+        if (!searching || SettingsTopic.Gain in matches || words.all { dspTerms.contains(it, ignoreCase = true) }) {
             add(SettingRow(
-                title = "Audio DSP & Output",
-                icon = R.drawable.oh_sliders_horizontal,
-                value = audioDspSummaryValue(dsp, usbDac),
-                highlight = usbDac.bitPerfectActive || dsp.hasAnyDsp
+                title = "Audio processing (DSP)",
+                icon = R.drawable.oh_audio_lines,
+                value = if (!usbDac.bitPerfectActive && eq.effective.gain != ReplayGain.Off) "ReplayGain · $gainValue"
+                        else audioDspSummaryValue(dsp, usbDac),
+                highlight = usbDac.bitPerfectActive || dsp.hasAnyDsp || eq.effective.gain != ReplayGain.Off
             ) { openAudioDsp() })
         }
         topic(SettingsTopic.Volume, InterfaceLabel.Volume, R.drawable.oh_volume_2, "$volume%")

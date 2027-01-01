@@ -16,7 +16,7 @@ internal val LocalCoverPlayer = staticCompositionLocalOf<LibraryPlayer?> { null 
 internal val LocalPlayerBackground = compositionLocalOf { false }
 internal data class ArtworkSurface(val album: String = "", val player: Boolean = false, val queue: Boolean = false,
                                    val finish: PlayerFinish = PlayerFinish.Theme, val immersive: Boolean = false,
-                                   val fullscreenFireplace: Boolean = false)
+                                   val fullscreenFireplace: Boolean = false, val landscapeSkin: Boolean = false)
 internal class AlbumColors(val theme: ArtworkTheme, val blur: Bitmap)
 
 @Composable

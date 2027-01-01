@@ -199,40 +199,69 @@ internal fun ListeningColumn(player: LibraryPlayer?, television: Boolean, modifi
 internal fun PhoneSwipeHost(account: DroppedNeedle.Session, library: LibraryPlayer, content: @Composable () -> Unit) {
     val host = LocalPhoneMotion.current ?: remember(account, library) { PhoneMotion() }
     CompositionLocalProvider(LocalPhoneMotion provides host) {
-        Box(Modifier.fillMaxSize().graphicsLayer { clip = host.slide != null }.onGloballyPositioned {
+        val viewport = Modifier.fillMaxSize().onGloballyPositioned {
             host.origin = it.positionInRoot().round()
             host.viewport = it.size
-        }) {
-            Box(Modifier.fillMaxSize().graphicsLayer {
-                val slide = host.slide
-                translationX = if (slide != null && !slide.vertical && slide.region == null) host.offset else 0f
-                // Queue and Now Playing are sheets. Keep the lower surface stationary.
-                translationY = if (slide?.vertical == true && slide.step < 0) host.offset else 0f
-            }) { content() }
-            val slide = host.slide ?: return@Box
-            val target = slide.target ?: return@Box
-            val area = slide.region
-            val frame = if (area == null) Modifier.fillMaxSize() else with(androidx.compose.ui.platform.LocalDensity.current) {
-                Modifier.absoluteOffset { area.origin - host.origin }.size(area.size.width.toDp(), area.size.height.toDp())
-            }
-            // These are display-only copies. A second finger, keyboard or accessibility
-            // service must never activate a button or focus the preview's search field.
-            Box(frame.clipToBounds().drawWithContent {
-                if (slide.vertical && slide.step < 0) {
-                    clipRect(bottom = host.offset.coerceIn(0f, size.height)) { this@drawWithContent.drawContent() }
-                } else drawContent()
-            }.clearAndSetSemantics {}.focusProperties { canFocus = false }
-                .pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-                    }
-                }) {
-                Box(Modifier.fillMaxSize().graphicsLayer {
-                    translationX = if (slide.vertical) 0f else host.offset + slide.step * size.width
-                    translationY = if (slide.vertical && slide.step > 0) host.offset + size.height else 0f
-                }) {
-                    SwipePreview(target, account, library, host.browse)
+        }
+        SwipeLayers(account, library, host, viewport, sections = false, content = content)
+    }
+}
+
+// Section changes belong to the browse pane. Its live dock (and a tablet's
+// other panes) stay outside both the moving page and its read-only preview.
+@Composable
+internal fun ColumnScope.SectionSwipeHost(
+    account: DroppedNeedle.Session, library: LibraryPlayer, content: @Composable ColumnScope.() -> Unit
+) {
+    val host = LocalPhoneMotion.current
+    if (host == null) {
+        content()
+        return
+    }
+    SwipeLayers(account, library, host, Modifier.fillMaxSize(), sections = true) {
+        Column(Modifier.fillMaxSize(), content = content)
+    }
+}
+
+// A split pane only needs to travel its own width over a full gesture.
+private fun PhoneMotion.pageOffset(width: Float, sections: Boolean): Float =
+    if (sections && viewport.width > 0) offset * (width / viewport.width) else offset
+
+@Composable
+private fun SwipeLayers(
+    account: DroppedNeedle.Session, library: LibraryPlayer, host: PhoneMotion,
+    modifier: Modifier, sections: Boolean, content: @Composable () -> Unit
+) {
+    val slide = host.slide?.takeIf { (it.target is SwipeTarget.Section) == sections }
+    Box(modifier.graphicsLayer { clip = slide != null }) {
+        Box(Modifier.fillMaxSize().graphicsLayer {
+            translationX = if (slide != null && !slide.vertical && slide.region == null)
+                host.pageOffset(size.width, sections) else 0f
+            // Queue and Now Playing are sheets. Keep the lower surface stationary.
+            translationY = if (slide?.vertical == true && slide.step < 0) host.offset else 0f
+        }) { content() }
+        val target = slide?.target ?: return@Box
+        val area = slide.region
+        val frame = if (area == null) Modifier.fillMaxSize() else with(androidx.compose.ui.platform.LocalDensity.current) {
+            Modifier.absoluteOffset { area.origin - host.origin }.size(area.size.width.toDp(), area.size.height.toDp())
+        }
+        // These are display-only copies. A second finger, keyboard or accessibility
+        // service must never activate a button or focus the preview's search field.
+        Box(frame.clipToBounds().drawWithContent {
+            if (slide.vertical && slide.step < 0) {
+                clipRect(bottom = host.offset.coerceIn(0f, size.height)) { this@drawWithContent.drawContent() }
+            } else drawContent()
+        }.clearAndSetSemantics {}.focusProperties { canFocus = false }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
                 }
+            }) {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                translationX = if (slide.vertical) 0f else host.pageOffset(size.width, sections) + slide.step * size.width
+                translationY = if (slide.vertical && slide.step > 0) host.offset + size.height else 0f
+            }) {
+                SwipePreview(target, account, library, host.browse)
             }
         }
     }

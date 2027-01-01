@@ -109,6 +109,17 @@ class TaskerBridgeTest {
                 events.last { it.first == EventKind.PlaybackStateChanged }.second.guestDj,
             )
 
+            library.connectQueue("test-listener")
+            val output = library.preferences.equalizer.value.curve
+            assertTrue(bridge.dispatch(Command.SetMusicEq("Rock")))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals("Rock", library.preferences.equalizer.value.music)
+            assertEquals(output, library.preferences.equalizer.value.curve)
+            assertTrue(bridge.dispatch(Command.SetMusicEq(null)))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertNull(library.preferences.equalizer.value.music)
+            assertEquals(output, library.preferences.equalizer.value.curve)
+
             // Sleep timer by minutes, end-of-track, and cancel.
             assertTrue(bridge.dispatch(Command.SetSleepTimer(minutes = 15, endOfTrack = false)))
             shadowOf(Looper.getMainLooper()).idle()

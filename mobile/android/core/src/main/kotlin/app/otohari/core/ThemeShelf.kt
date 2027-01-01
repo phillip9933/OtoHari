@@ -3,6 +3,7 @@ package app.otohari.core
 import org.json.JSONArray
 import org.json.JSONObject
 
+@ConsistentCopyVisibility
 data class ThemeCopy internal constructor(val id: String, val name: String, val credit: String, val theme: DeviceTheme) {
     companion object {
         fun local(theme: DeviceTheme): ThemeCopy? {

@@ -3,19 +3,43 @@ package app.otohari.core
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
 
-/**
- * Plexamp-style client-side queue-shaping Guest DJ modes.
- */
-enum class GuestDJMode(val label: String, val description: String, val key: String) {
-    Off("Off", "Play your queue without adding songs.", "off"),
-    Twofer("Artist Pairs", "Add another song by the same artist.", "twofer"),
-    Stretch("Similar Sounds", "Add one or two songs with a similar sound.", "stretch"),
-    DeepCuts("Overlooked Tracks", "Add a less-played or unrated song from this artist or genre.", "deep_cuts"),
-    ArtistMix("Related Artists", "Add a song by this artist or a related artist.", "artist_mix"),
-    OfflineLocal("Offline Picks", "Add a song from your downloads or cache.", "offline_local");
+/** Keep persisted keys independent of the display language. */
+enum class GuestDJMode(private val titleKey: InterfaceLabel, private val hintKey: InterfaceLabel, val key: String) {
+    Off(InterfaceLabel.QueueMixOff, InterfaceLabel.QueueMixOffHint, "off"),
+    Twofer(InterfaceLabel.QueueMixPairs, InterfaceLabel.QueueMixPairsHint, "twofer"),
+    Stretch(InterfaceLabel.QueueMixSounds, InterfaceLabel.QueueMixSoundsHint, "stretch"),
+    DeepCuts(InterfaceLabel.QueueMixRare, InterfaceLabel.QueueMixRareHint, "deep_cuts"),
+    ArtistMix(InterfaceLabel.QueueMixRelated, InterfaceLabel.QueueMixRelatedHint, "artist_mix"),
+    OfflineLocal(InterfaceLabel.QueueMixDownloads, InterfaceLabel.QueueMixDownloadsHint, "offline_local"),
+    Bridge(InterfaceLabel.QueueMixBridge, InterfaceLabel.QueueMixBridgeHint, "bridge"),
+    Freeze(InterfaceLabel.QueueMixFreeze, InterfaceLabel.QueueMixFreezeHint, "freeze"),
+    Scout(InterfaceLabel.QueueMixScout, InterfaceLabel.QueueMixScoutHint, "scout");
+
+    fun label(language: AppLanguage): String = language[titleKey]
+    fun description(language: AppLanguage): String = language[hintKey]
+    val label: String get() = label(AppLanguage.en)
+    val description: String get() = description(AppLanguage.en)
+
+    val serverOnly: Boolean get() = this == Bridge || this == Freeze || this == Scout
+    val serverMode: String? get() = when (this) {
+        DeepCuts -> "deep_cut"
+        ArtistMix -> "lineage"
+        Bridge, Freeze, Scout -> key
+        else -> null
+    }
+
+    fun allowsBoundary(current: Track, next: Track?, shuffled: Boolean = false): Boolean {
+        if (next != null && current.continuesAlbum(next, shuffled)) return false
+        if (serverMode == null) return true
+        if (next == null) return this != Bridge
+        if (current.albumId.isBlank() || next.albumId.isBlank()) return this != Bridge
+        return current.albumId != next.albumId
+    }
+
 
     val active: Boolean get() = this != Off
     val requiresNetwork: Boolean get() = this != Off && this != OfflineLocal
@@ -24,6 +48,37 @@ enum class GuestDJMode(val label: String, val description: String, val key: Stri
         private val byKey = entries.associateBy { it.key }
         fun restore(key: String?): GuestDJMode = key?.let(byKey::get) ?: Off
     }
+}
+
+/**
+ * Capture before reading candidates and compare again before inserting. A seek can
+ * revisit the same song, and a queue edit need not change the playing occurrence.
+ */
+@ConsistentCopyVisibility
+data class GuestDJBoundary private constructor(
+    val mode: GuestDJMode, val queueID: Long, val occurrence: Long, val index: Int,
+    private val current: String, private val next: String?, private val shuffled: Boolean,
+    private val repeatMode: Int, val offlineOnly: Boolean
+) {
+    companion object {
+        fun capture(mode: GuestDJMode, queueID: Long, occurrence: Long, queue: List<Track>,
+                    index: Int, order: UpcomingOrder, injected: Set<String>, repeatMode: Int,
+                    canPageForward: Boolean, offlineOnly: Boolean): GuestDJBoundary? {
+            if (!mode.active || repeatMode == 1 || queue.size >= QueueSnapshot.RESTORE_LIMIT ||
+                !order.allowsMixAfter(index, queue.size)) return null
+            val song = queue[index]
+            val following = queue.getOrNull(index + 1)
+            if (song.id in injected || following == null && canPageForward) return null
+            if (following != null && (following.id in injected || following.id == song.id ||
+                song.continuesAlbum(following, order.shuffled))) return null
+            return GuestDJBoundary(mode, queueID, occurrence, index, song.id, following?.id,
+                order.shuffled, repeatMode, offlineOnly)
+        }
+    }
+
+    // A page or an edit further down the queue can add the same recording under a different file ID.
+    fun available(planned: List<Track>, queue: List<Track>): List<Track> =
+        QueueSuggestions(planned).available(queue).take((QueueSnapshot.RESTORE_LIMIT - queue.size).coerceAtLeast(0))
 }
 
 /**
@@ -88,7 +143,7 @@ object GuestDJPlanner {
         }
 
         return when (context.mode) {
-            GuestDJMode.Off -> emptyList()
+            GuestDJMode.Off, GuestDJMode.Bridge, GuestDJMode.Freeze, GuestDJMode.Scout -> emptyList()
             GuestDJMode.Twofer -> planTwofer(context.currentTrack, pool, excluded)
             GuestDJMode.Stretch -> planStretch(context.currentTrack, pool, excluded)
             GuestDJMode.DeepCuts -> planDeepCuts(context.currentTrack, pool, excluded)
@@ -237,44 +292,50 @@ object GuestDJPlanner {
         return blended.distinctBy { it.id }.take(2)
     }
 
+    private class OfflineChoice(
+        val track: Track, val recent: Boolean, val affinity: Int, val preference: Int,
+        val sameAlbum: Boolean, val artist: String, val album: String
+    )
+
+    private val offlineOrder = compareBy<OfflineChoice>(
+        { it.recent }, { it.affinity }, { it.preference }, { it.sameAlbum },
+        { it.artist }, { it.album }, { it.track.discNumber ?: 1 },
+        { it.track.trackNumber ?: Int.MAX_VALUE }, { it.track.id }
+    )
+
     private fun planOfflineLocal(current: Track, pool: GuestDJPool, excluded: Set<String>): List<Track> {
         val library = pool.downloadedLibrary
-        val recentLocal = library?.recentPlays?.mapTo(hashSetOf()) { it.id }.orEmpty()
+        val recent = library?.recentPlays?.mapTo(hashSetOf()) { it.id }.orEmpty()
         val feedback = library?.feedback
-
-        return localTracks(pool)
-            .asSequence()
-            .filter { it.id !in excluded }
-            .distinctBy { it.id }
-            .sortedWith(
-                compareBy<Track>(
-                    { if (it.id in recentLocal) 1 else 0 },
-                    {
-                        when {
-                            sameGenre(it, current) && !sameArtist(it, current) -> 0
-                            sameArtist(it, current) -> 1
-                            else -> 2
-                        }
-                    },
-                    {
-                        val fav = feedback?.get(it.id, FeedbackField.Favorite)?.value == 1
-                        val rating = feedback?.get(it.id, FeedbackField.Rating)?.value ?: 0
-                        when {
-                            fav -> 0
-                            rating >= 4 -> 1
-                            else -> 2
-                        }
-                    },
-                    { if (sameAlbum(it, current)) 1 else 0 },
-                    { it.artist.normalDjName() },
-                    { it.album.normalDjName() },
-                    { it.discNumber ?: 1 },
-                    { it.trackNumber ?: Int.MAX_VALUE },
-                    { it.id }
-                )
-            )
-            .take(1)
-            .toList()
+        // Cache normalized credits within this selection only. Preserve first-copy precedence.
+        val names = mutableMapOf<String, String>()
+        fun key(text: String) = names.getOrPut(text) { text.normalDjName() }
+        val genre = key(current.seed?.genre.orEmpty())
+        val artistID = current.artistId?.trim().orEmpty()
+        val albumID = current.albumId.trim()
+        val candidates = library?.saved.orEmpty().asSequence() + pool.localCachedTracks.asSequence()
+        val best = candidates.filterNot { it.id in excluded }.distinctBy { it.id }.map { track ->
+            val artist = key(track.artist)
+            val album = key(track.album)
+            val id = track.artistId?.trim().orEmpty()
+            val albumId = track.albumId.trim()
+            val sameArtist = if (id.isNotEmpty() && artistID.isNotEmpty()) id == artistID
+                else artist.isNotEmpty() && artist == key(current.artist)
+            val sameAlbum = if (albumId.isNotEmpty() && albumID.isNotEmpty()) albumId == albumID
+                else sameArtist && album.isNotEmpty() && album == key(current.album)
+            val affinity = when {
+                sameArtist -> 1
+                genre.isNotEmpty() && key(track.seed?.genre.orEmpty()) == genre -> 0
+                else -> 2
+            }
+            val preference = when {
+                feedback?.get(track.id, FeedbackField.Favorite)?.value == 1 -> 0
+                (feedback?.get(track.id, FeedbackField.Rating)?.value ?: 0) >= 4 -> 1
+                else -> 2
+            }
+            OfflineChoice(track, track.id in recent, affinity, preference, sameAlbum, artist, album)
+        }.minWithOrNull(offlineOrder)
+        return listOfNotNull(best?.track)
     }
 
     private fun localTracks(pool: GuestDJPool): List<Track> =
@@ -328,6 +389,51 @@ object GuestDJPlanner {
  */
 object GuestDJSource {
 
+    /** Null means use the legacy planner. An empty server selection is authoritative,
+     * even when DN excluded every match because of private skips or playback rights. */
+    suspend fun serverPicks(
+        session: DroppedNeedle.Session, mode: GuestDJMode, current: Track, next: Track?,
+        anchor: String?, excluded: List<String>
+    ): List<Track>? {
+        val wire = mode.serverMode ?: return null
+        if (session.offlineOnly || !mode.allowsBoundary(current, next)) return emptyList()
+        val scout = mode == GuestDJMode.Scout
+        if (scout && session.libraryAccess?.restricted != false) return emptyList()
+        val limit = if (mode == GuestDJMode.Bridge) 3 else 1
+        val body = JSONObject()
+            .put("mode", wire)
+            .put("current_track_id", identifier(current.id))
+            .put("view", if (scout) "server" else "mine")
+            .put("include_previews", false)
+            .put("limit", limit)
+            .put("exclude_track_ids", JSONArray(excluded.asSequence().distinct().take(200).toList()))
+        if (mode == GuestDJMode.Freeze) body.put("anchor_track_id", identifier(anchor ?: current.id))
+        if (mode == GuestDJMode.Bridge) body.put("next_track_id", identifier(requireNotNull(next).id))
+        val reply = session.mutate("POST", listOf("sound", "dj", "picks"), body)
+        if (reply.status == 404 || reply.status == 405) return null
+        if (reply.status != 200 || session.offlineOnly) return emptyList()
+        val result = reply.json()
+        if (result.opt("mode") != wire) return emptyList()
+        val rows = result.optJSONArray("picks") ?: return emptyList()
+        val seen = excluded.toMutableSet()
+        seen.add(current.id)
+        next?.let { seen.add(it.id) }
+        anchor?.let { seen.add(it) }
+        val picks = mutableListOf<Track>()
+        for (index in 0 until rows.length()) {
+            val pick = rows.optJSONObject(index) ?: continue
+            val row = pick.optJSONObject("track") ?: continue
+            if (scout) {
+                if (pick.opt("kind") != "server_track" || row.opt("place") != "on_server" ||
+                    session.libraryAccess?.restricted != false) continue
+            } else if (pick.opt("kind") != "local" || row.opt("place") != "yours") continue
+            val track = playableSoundTrack(row) ?: continue
+            if (seen.add(track.id)) picks.add(track)
+            if (picks.size == limit) break
+        }
+        return picks
+    }
+
     suspend fun loadPool(
         session: DroppedNeedle.Session,
         mode: GuestDJMode,
@@ -341,7 +447,7 @@ object GuestDJSource {
         }
 
         return when (mode) {
-            GuestDJMode.Off, GuestDJMode.OfflineLocal ->
+            GuestDJMode.Off, GuestDJMode.OfflineLocal, GuestDJMode.Bridge, GuestDJMode.Freeze, GuestDJMode.Scout ->
                 GuestDJPool(downloadedLibrary = downloads, localCachedTracks = localCachedTracks)
 
             GuestDJMode.Twofer -> {

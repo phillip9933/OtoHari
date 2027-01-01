@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.edit
 import app.otohari.core.Pin
+import app.otohari.core.RequestLane
 import app.otohari.core.PlaylistLink
 import app.otohari.core.SongLink
 
@@ -25,12 +26,22 @@ internal class PlaylistLaunch {
     var downloads by mutableStateOf(false)
         private set
 
+    var requestLane by mutableStateOf<RequestLane?>(null)
+        private set
+
     fun dismissSong() { sharedSong = null }
 
     fun receive(context: Context, intent: Intent?): Boolean {
         if (intent == null || intent.data != null ||
             intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return false
+        if (RequestAlerts.preview) RequestAlerts.requested(context, intent)?.let {
+            dismiss()
+            dismissSong()
+            requestLane = it
+            return true
+        }
         if (DownloadAlerts.requested(context, intent)) {
+            requestLane = null
             dismissSong()
             pending = null
             downloads = true
@@ -47,6 +58,7 @@ internal class PlaylistLaunch {
         if (!PlaylistLink.validToken(handle)) return false
         dismissSong()
         downloads = false
+        requestLane = null
         pending = handle
         return true
     }
@@ -56,7 +68,7 @@ internal class PlaylistLaunch {
         downloads = pending == null && openDownloads
         sharedSong = if (pending == null && !downloads) shared?.let { SongLink.extract(it).orEmpty() } else null
     }
-    fun dismiss() { pending = null; downloads = false }
+    fun dismiss() { pending = null; downloads = false; requestLane = null }
 
     fun take(context: Context, owner: String): Pin? {
         val token = pending ?: return null

@@ -69,7 +69,8 @@ class ExploreItem internal constructor(val title: String, private val detail: St
 }
 class ExplorePage(val items: List<ExploreItem>, val next: Int?, val notice: String,
                   val seenSection: ExploreSection? = null, internal val genreLibraryCount: Int? = null,
-                  private val stationHeadings: Map<Int, InterfaceLabel> = emptyMap()) {
+                  private val stationHeadings: Map<Int, InterfaceLabel> = emptyMap(),
+                  val genreCovers: List<String> = emptyList()) {
     val hasJamBase = items.any { it.fromJamBase }
     fun heading(index: Int, language: AppLanguage = AppLanguage.en): String? {
         val owned = genreLibraryCount ?: return stationHeadings[index]?.let { language[it] }
@@ -126,7 +127,8 @@ internal fun JSONObject.exploreItem(section: ExploreSection, note: String = "",
     val owned = opt("in_library") == true && (group != null || local != null)
     val date = if (section.chart) optInt("year").takeIf { it in 1..9999 }?.toString().orEmpty() else field("first_release_date")
     val item = CatalogItem(CatalogKind.Album, title, artist, date, opt("requested") == true, group,
-        opt("in_library") == false && (section == ExploreSection.Releases || opt("requested") == false))
+        opt("in_library") == false && (section == ExploreSection.Releases || opt("requested") == false),
+        releaseDate = catalogDate())
     val detail = info(artist, date)
     val recommendation = if (origin != null && group != null && artist.isNotEmpty())
         Recommendation(origin, group, mbid("artist_id"), title, artist) else null
@@ -134,10 +136,13 @@ internal fun JSONObject.exploreItem(section: ExploreSection, note: String = "",
         hasLibraryAlbum = opt("in_library") == true || field("local_id").isNotBlank(), matchPercent = matchPercent, listens = listens)
 }
 
-suspend fun DroppedNeedle.Session.explore(section: ExploreSection, period: ChartPeriod = ChartPeriod.Month, offset: Int = 0): ExplorePage {
+suspend fun DroppedNeedle.Session.explore(section: ExploreSection, period: ChartPeriod = ChartPeriod.Month,
+                                         offset: Int = 0, upcoming: Boolean = false): ExplorePage {
     require(offset >= 0 && (section.chart || offset == 0))
+    if (upcoming) require(section == ExploreSection.Releases && supportsDN36())
     val params = when {
         section.chart -> mapOf("range" to period.value, "limit" to "24", "offset" to offset.toString())
+        upcoming -> mapOf("window" to "upcoming", "include_owned" to "true", "limit" to "100")
         section == ExploreSection.Releases -> mapOf("days" to "90", "include_owned" to "true", "limit" to "100")
         else -> emptyMap()
     }
@@ -145,6 +150,7 @@ suspend fun DroppedNeedle.Session.explore(section: ExploreSection, period: Chart
     val rows = response.getJSONArray(if (section == ExploreSection.Following) "artists" else "items")
     val notice = when {
         section == ExploreSection.Concerts && response.opt("configured") == false -> "Concert listings aren’t configured on this server."
+        upcoming -> "Artists you follow · Up to 100 upcoming releases"
         section == ExploreSection.Releases -> "Artists you follow · Last 90 days · Up to 100 releases"
         else -> ""
     }
@@ -161,7 +167,7 @@ suspend fun DroppedNeedle.Session.explore(section: ExploreSection, period: Chart
         } else null
     } else null
     val items = rows.objects().mapNotNull { it.exploreItem(section) }
-    val seen = section.takeIf { items.size == rows.length() && (it == ExploreSection.Releases ||
+    val seen = section.takeIf { !upcoming && items.size == rows.length() && (it == ExploreSection.Releases ||
         (it == ExploreSection.Concerts && response.opt("configured") != false)) }
     return ExplorePage(items, next, notice, seen)
 }

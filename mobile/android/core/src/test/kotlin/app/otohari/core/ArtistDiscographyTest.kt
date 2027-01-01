@@ -134,6 +134,21 @@ class ArtistDiscographyTest {
         assertEquals(1, afterRefresh.discography.eps.size)
     }
 
+    @Test fun discographyCacheFailureIsNonFatalAndDoesNotOverwriteOtherData() {
+        val blocked = temp.newFile("not-a-directory").apply { writeText("keep") }
+        val cache = ArtistDiscographyCache(blocked)
+        val sample = parseArtistDiscography(JSONObject("""{"albums":[],"eps":[],"singles":[]}"""), "Artist")
+        assertFalse(cache.write("account", artistId, sample))
+        assertEquals("keep", blocked.readText())
+        val dir = temp.newFolder("discography")
+        val writable = ArtistDiscographyCache(dir)
+        assertTrue(writable.write("account", artistId, sample))
+        val target = dir.listFiles()!!.single()
+        assertTrue(target.delete() && target.mkdir())
+        assertFalse(writable.write("account", artistId, sample))
+        assertEquals(listOf(target), dir.listFiles()!!.toList())
+    }
+
     @Test fun discographyCacheIgnoresCorruptFiles() {
         val dir = temp.newFolder("corrupt-discog")
         val cache = ArtistDiscographyCache(dir)

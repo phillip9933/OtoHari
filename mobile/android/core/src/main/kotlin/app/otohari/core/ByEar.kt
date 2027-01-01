@@ -5,6 +5,23 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONObject
 
+data class SoundStatus(val enabled: Boolean, val indexing: Boolean, val analysed: Int, val mapped: Int)
+
+suspend fun DroppedNeedle.Session.soundStatus(): SoundStatus {
+    if (offlineOnly) throw SoundUnavailable()
+    val row = read("sound/status")
+    return SoundStatus(row.opt("enabled") == true, row.opt("is_indexing") == true,
+        row.optInt("analysed_count").coerceAtLeast(0), row.optInt("albums_mapped").coerceAtLeast(0))
+}
+
+// New Sound endpoints must assert access. Only the older bench may omit the fields.
+internal fun playableSoundTrack(row: JSONObject): Track? {
+    if (row.opt("playable") != true || row.opt("place") !in listOf("yours", "on_server") ||
+        (row.opt("title") as? String).isNullOrBlank()) return null
+    return benchTrack(row)?.takeIf { it.albumId.isNotEmpty() }
+}
+
+
 class SoundUnavailable(disabled: Boolean = false) : IOException(
     AppLanguage.en[if (disabled) InterfaceLabel.EarOff else InterfaceLabel.EarNoData]
 ) {
@@ -17,11 +34,16 @@ data class SoundMatch(val track: Track, private val similarity: InterfaceLabel?,
 }
 
 private fun benchTrack(row: JSONObject): Track? {
+    // 3.5 omitted playback policy. Explicit denials always win, including old cached responses.
+    if (row.has("playable") && row.opt("playable") != true) return null
+    if (row.has("place") && row.optString("place") !in setOf("yours", "on_server")) return null
     fun local(key: String) = (row.opt(key) as? String)?.let { runCatching { identifier(it) }.getOrNull() }
     val id = local("track_id") ?: return null
     return Track(id, row.opt("title") as? String ?: "", row.opt("artist_name") as? String ?: "",
         row.opt("album_title") as? String ?: "", local("album_id").orEmpty(), row.duration(), row.loudness(true), row.seed(),
-        year = row.releaseYear(), format = row.sourceFormat(), sourceAudio = row.sourceAudio())
+        trackNumber = row.optInt("track_number").takeIf { it > 0 },
+        discNumber = row.optInt("disc_number").takeIf { it > 0 }, artistId = local("artist_id"),
+        year = row.releaseYear(), format = row.sourceFormat(), sourceAudio = row.sourceAudio(), membership = row.place())
 }
 
 internal fun soundSeed(document: JSONObject): Track? {

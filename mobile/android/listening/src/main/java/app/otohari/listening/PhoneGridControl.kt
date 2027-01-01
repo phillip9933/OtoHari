@@ -76,11 +76,15 @@ internal fun PhoneGridControl(tile: PlayerTile, label: String, modifier: Modifie
         if (active || transport == Transport.Shuffle) selected = active
     }) {
         if (tile.field == PlayerField.Rating) PhoneGridStars(tile, rating ?: 0)
-        else PhoneGridFace(tile, transport, when {
-            !enabled -> muted.copy(alpha = .4f)
-            active -> lime
-            else -> customIcon ?: lettering
-        }, active)
+        else {
+            val tint = when {
+                !enabled -> muted.copy(alpha = .4f)
+                active -> lime
+                else -> customIcon ?: lettering
+            }
+            if (tile.frameInsideKey) TileContent(tile) { PhoneGridFace(tile, transport, tint, active) }
+            else PhoneGridFace(tile, transport, tint, active)
+        }
     }
 }
 

@@ -149,14 +149,14 @@ class WearCompanionTest {
 
     @Test fun wearTransportPublishesAndDispatchesCommands() {
         val published = mutableListOf<String>()
-        var listener: WearCommandListener? = null
+        var registered: WearCommandListener? = null
         val transport = object : WearTransport {
             override fun publishSnapshot(json: String) {
                 published += json
             }
 
-            override fun setCommandListener(l: WearCommandListener?) {
-                listener = l
+            override fun setCommandListener(listener: WearCommandListener?) {
+                registered = listener
             }
         }
         val received = mutableListOf<WearCommand>()
@@ -165,7 +165,7 @@ class WearCompanionTest {
         }
         val snapshotJson = WearCodec.encodeSnapshot(WearPlaybackSnapshot(trackId = "t1", title = "Track"))
         transport.publishSnapshot(snapshotJson)
-        listener?.onCommand(WearCodec.encodeCommand(WearCommand.PlayPause))
+        registered?.onCommand(WearCodec.encodeCommand(WearCommand.PlayPause))
 
         assertEquals(listOf(snapshotJson), published)
         assertEquals(listOf(WearCommand.PlayPause), received)

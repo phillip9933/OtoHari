@@ -47,7 +47,8 @@ private fun JSONObject.albumEntry(artist: CatalogArtist, chart: Boolean): Artist
     val context = listOf(string(if (chart) "release_type" else "type"),
         optInt("year").takeIf { it in 1..9999 }?.toString().orEmpty()).filter(String::isNotEmpty).joinToString(" · ")
     return ArtistEntry(CatalogItem(CatalogKind.Album, title, string("artist_name").ifEmpty { artist.name },
-        context, opt("requested") == true, group, opt("in_library") == false && opt("requested") == false), group, local && (group != null || album != null), album, place = place())
+        context, opt("requested") == true, group, opt("in_library") == false && opt("requested") == false,
+        releaseDate = catalogDate()), group, local && (group != null || album != null), album, place = place())
 }
 
 suspend fun DroppedNeedle.Session.libraryAlbum(entry: ArtistEntry): Pin {
@@ -147,6 +148,7 @@ private suspend fun DroppedNeedle.Session.artistChart(artist: CatalogArtist, son
 }
 
 // Keep approval in equality so a new grant or request invalidates an open confirmation.
+@ConsistentCopyVisibility
 data class FollowState internal constructor(val artist: String, val followed: Boolean, val autoDownload: Boolean,
                                             private val approval: String? = null) {
     val pendingDownload get() = autoDownload && approval == "pending"

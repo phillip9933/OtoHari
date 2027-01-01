@@ -2,6 +2,26 @@ package app.otohari.core
 
 import org.json.JSONObject
 import java.io.IOException
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+// Only explicit catalog dates qualify. Never infer a release from an artwork caption or a year.
+internal fun JSONObject.catalogDate(): String? =
+    (opt("first_release_date") as? String)?.takeIf { it.isNotBlank() } ?: opt("release_date") as? String
+
+internal fun releaseDate(value: String?, future: Boolean = false): String? {
+    if (value == null || (value.length != 10 && !(future && value.length == 7))) return null
+    val day = if (value.length == 7) "$value-01" else value
+    val format = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).apply {
+        isLenient = false
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
+    val date = format.parse(day, ParsePosition(0)) ?: return null
+    return value.takeIf { format.format(date) == day && (!future || date.after(Date())) }
+}
 
 enum class PickAction(val code: String, val title: InterfaceLabel) {
     Request("request", InterfaceLabel.PickRequest),
@@ -90,7 +110,7 @@ suspend fun DroppedNeedle.Session.decide(album: WeeklyAlbum, tab: WeeklyTab, act
     val body = JSONObject().put("made_from", tab.origin).put("artist_mbid", album.artistId)
     if (action == PickAction.Request) {
         body.put("musicbrainz_id", group).put("artist", album.artist).put("album", album.title)
-        return submitAlbum(group, body)
+        return submitAlbum(group, body, album.releaseDate)
     }
     return saveFeedback(group, album.artistId, album.artist, album.title, requireNotNull(tab.origin), action, discoverAnswers())
 }
@@ -119,10 +139,12 @@ suspend fun DroppedNeedle.Session.requestAlbum(item: CatalogItem, edition: Album
         require(current.none { it.owned } && edition in current)
     }
     return submitAlbum(group, JSONObject().put("musicbrainz_id", group).put("artist", item.artist)
-        .put("album", item.title).put("release_mbid", edition?.release))
+        .put("album", item.title).put("release_mbid", edition?.release), edition?.releaseDate ?: item.releaseDate)
 }
 
-private suspend fun DroppedNeedle.Session.submitAlbum(group: String, body: JSONObject): String {
+private suspend fun DroppedNeedle.Session.submitAlbum(group: String, body: JSONObject, date: String?): String {
+    val future = releaseDate(date, future = true)
+    if (future != null && supportsDN36()) body.put("release_date", future)
     val reply = mutate("POST", listOf("requests", "albums"), body)
     if (reply.status != 202) throw IOException()
     val result = reply.json()
@@ -130,7 +152,8 @@ private suspend fun DroppedNeedle.Session.submitAlbum(group: String, body: JSONO
     return when (result.getString("status")) {
         "awaiting_approval" -> "Awaiting approval"
         "imported" -> requestReceipt(result.place(), "Imported")
-        "queued", "pending", "downloading" -> "Requested"
+        "queued", "pending" -> releaseDate(result.opt("scheduled_for") as? String)?.let { "Scheduled for $it" } ?: "Requested"
+        "downloading" -> "Requested"
         else -> throw IOException()
     }
 }

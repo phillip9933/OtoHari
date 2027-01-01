@@ -1,11 +1,16 @@
 package app.otohari.core
 
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,7 +24,6 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
-import java.net.PortUnreachableException
 import java.net.URI
 import java.net.UnknownHostException
 import java.util.UUID
@@ -253,7 +257,21 @@ internal class ServerRouteController(
     private var health: LANHealth = LANHealth.Unknown
     private var _lastError: String? = null
     private val observers = LinkedHashMap<UUID, (ServerRouteState) -> Unit>()
-    private var inFlightProbe: CompletableDeferred<ServerRouteProbeResult>? = null
+    private var inFlightProbe: Deferred<ServerRouteProbeResult>? = null
+
+    private val connectionTests = mutableSetOf<Deferred<ServerRouteProbeResult>>()
+
+    @Volatile var offlineOnly = false
+        set(value) {
+            val pending = synchronized(lock) {
+                field = value
+                if (!value) return
+                val tasks = listOfNotNull(inFlightProbe) + connectionTests
+                inFlightProbe = null
+                tasks
+            }
+            pending.forEach { it.cancel() }
+        }
 
     private val _stateFlow = MutableStateFlow(buildStateLocked(now()))
     val stateFlow: StateFlow<ServerRouteState> = _stateFlow.asStateFlow()
@@ -333,7 +351,7 @@ internal class ServerRouteController(
             } else if (!wasEligible) {
                 health = LANHealth.Unknown
                 _lastError = null
-                shouldWarmProbe = liveEvents && _lanURL != null && _config.mode == ServerRouteMode.Auto
+                shouldWarmProbe = liveEvents && !offlineOnly && _lanURL != null && _config.mode == ServerRouteMode.Auto
             }
             val built = buildStateLocked(now())
             _stateFlow.value = built
@@ -373,21 +391,25 @@ internal class ServerRouteController(
     suspend fun execute(
         request: Request,
         limit: Long,
-        originalFetch: suspend (Request, Long) -> Reply,
-        schemaProbe: Boolean = false
+        schemaProbe: Boolean = false,
+        logout: Boolean = false
     ): Reply {
+        // Logout is an explicit user action, even in offline mode. Never warm the route for it offline.
+        suspend fun dispatch(call: Request): Reply {
+            currentCoroutineContext().ensureActive()
+            if (offlineOnly && !logout) throw ConnectException("Offline mode")
+            return fetch(call, limit)
+        }
         if (!targetsServer(request.url)) {
-            return originalFetch(request, limit)
+            return dispatch(request)
         }
 
-        val (snapshotConfig, targetLAN, activeLANProxy, eligible, currentHealth, currentTime) = synchronized(lock) {
+        val (snapshotConfig, targetLAN, activeLANProxy, eligible) = synchronized(lock) {
             ExecutionSnapshot(
                 _config,
                 _lanURL,
                 lanProxy,
-                isNetworkEligibleForLANLocked(_network),
-                health,
-                now()
+                isNetworkEligibleForLANLocked(_network)
             )
         }
 
@@ -396,7 +418,7 @@ internal class ServerRouteController(
                 request, ServerRouteKind.WAN, remoteURL, null,
                 snapshotConfig, remoteProxy, null, schemaProbe
             )
-            return originalFetch(call, limit)
+            return dispatch(call)
         }
 
         when (snapshotConfig.mode) {
@@ -405,14 +427,14 @@ internal class ServerRouteController(
                     request, ServerRouteKind.WAN, remoteURL, targetLAN,
                     snapshotConfig, remoteProxy, activeLANProxy, schemaProbe
                 )
-                return originalFetch(call, limit)
+                return dispatch(call)
             }
             ServerRouteMode.LAN -> {
                 val call = prepareRequest(
                     request, ServerRouteKind.LAN, remoteURL, targetLAN,
                     snapshotConfig, remoteProxy, activeLANProxy, schemaProbe
                 )
-                return originalFetch(call, limit)
+                return dispatch(call)
             }
             ServerRouteMode.Auto -> {
                 if (!eligible) {
@@ -420,17 +442,10 @@ internal class ServerRouteController(
                         request, ServerRouteKind.WAN, remoteURL, targetLAN,
                         snapshotConfig, remoteProxy, activeLANProxy, schemaProbe
                     )
-                    return originalFetch(call, limit)
+                    return dispatch(call)
                 }
 
-                val needsProbe = when (currentHealth) {
-                    LANHealth.Unknown -> true
-                    is LANHealth.Unreachable -> currentTime >= currentHealth.untilMs
-                    LANHealth.Reachable -> false
-                }
-                if (needsProbe) {
-                    probeLANIfNeeded()
-                }
+                probeLANIfNeeded()
 
                 val (active, latestConfig, latestLAN, latestLANProxy) = synchronized(lock) {
                     RouteSnapshot(
@@ -446,46 +461,56 @@ internal class ServerRouteController(
                         request, ServerRouteKind.WAN, remoteURL, latestLAN,
                         latestConfig, remoteProxy, latestLANProxy, schemaProbe
                     )
-                    return originalFetch(call, limit)
+                    return dispatch(call)
                 }
 
                 val lanCall = prepareRequest(
                     request, ServerRouteKind.LAN, remoteURL, latestLAN,
                     latestConfig, remoteProxy, latestLANProxy, schemaProbe
                 )
-                val isPlaybackStop = lanCall.url.encodedPath.endsWith("/api/v3/playback/stop")
-                try {
-                    val reply = originalFetch(lanCall, limit)
-                    if (reply.status in 502..504) {
-                        markLANUnreachable(latestLAN, "HTTP ${reply.status}")
-                        // Preserve DroppedNeedle's invariant: never retry an ambiguous playback/stop.
-                        if (isPlaybackStop) return reply
-                        val wanCall = prepareRequest(
-                            request, ServerRouteKind.WAN, remoteURL, latestLAN,
-                            latestConfig, remoteProxy, latestLANProxy, schemaProbe
-                        )
-                        return originalFetch(wanCall, limit)
-                    }
-                    return reply
-                } catch (error: Throwable) {
-                    if (error is CancellationException || error is SessionExpired || error is LinkFailure) {
-                        throw error
-                    }
-                    if (error is IOException) {
-                        markLANUnreachable(latestLAN, error.message ?: "LAN unreachable")
-                    }
-                    if (!shouldFailoverToWAN(error, lanCall)) throw error
-                    val wanCall = prepareRequest(
-                        request, ServerRouteKind.WAN, remoteURL, latestLAN,
-                        latestConfig, remoteProxy, latestLANProxy, schemaProbe
-                    )
-                    return originalFetch(wanCall, limit)
+                val reply = try {
+                    dispatch(lanCall)
+                } catch (error: IOException) {
+                    currentCoroutineContext().ensureActive()
+                    if (offlineOnly || error is SessionExpired || error is LinkFailure) throw error
+                    markLANUnreachable(latestLAN, error.message ?: "LAN unreachable")
+                    if (!lanCall.safeToReplay && !error.beforeSend) throw error
+                    null
                 }
+                if (reply != null) {
+                    if (reply.status !in 502..504) return reply
+                    markLANUnreachable(latestLAN, "HTTP ${reply.status}")
+                    // An upstream timeout may follow a committed write, including playback/stop.
+                    if (!lanCall.safeToReplay) return reply
+                }
+                // A failed WAN fallback must never enter the LAN catch and issue a third request.
+                val wanCall = prepareRequest(
+                    request, ServerRouteKind.WAN, remoteURL, latestLAN,
+                    latestConfig, remoteProxy, latestLANProxy, schemaProbe
+                )
+                return dispatch(wanCall)
             }
         }
     }
 
-    suspend fun testConnection(): ServerRouteProbeResult {
+    suspend fun testConnection(): ServerRouteProbeResult = coroutineScope {
+        // Explicit tests can include a LAN probe and a WAN fallback. Stop both on offline mode.
+        val test = async(start = CoroutineStart.LAZY) { testRoutes() }
+        synchronized(lock) {
+            if (offlineOnly) test.cancel() else connectionTests.add(test)
+        }
+        try {
+            test.await()
+        } catch (_: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            val snapshot = state
+            ServerRouteProbeResult(snapshot.activeRoute, snapshot.activeURL, false, null, "Offline mode is enabled.")
+        } finally {
+            synchronized(lock) { connectionTests.remove(test) }
+        }
+    }
+
+    private suspend fun testRoutes(): ServerRouteProbeResult {
         val (snapshotConfig, targetLAN, eligible) = synchronized(lock) {
             Triple(_config, _lanURL, isNetworkEligibleForLANLocked(_network))
         }
@@ -513,40 +538,33 @@ internal class ServerRouteController(
         return runProbe(ServerRouteKind.WAN, remoteURL)
     }
 
-    private suspend fun probeLANIfNeeded(): ServerRouteProbeResult {
-        val targetLAN: HttpUrl
-        var existing: CompletableDeferred<ServerRouteProbeResult>? = null
-        var mine: CompletableDeferred<ServerRouteProbeResult>? = null
-
-        synchronized(lock) {
-            val lan = _lanURL ?: return ServerRouteProbeResult(
-                ServerRouteKind.WAN, normalizedBaseString(remoteURL), false, null, null
-            )
-            targetLAN = lan
-            val current = inFlightProbe
-            if (current != null) {
-                existing = current
-            } else {
-                val next = CompletableDeferred<ServerRouteProbeResult>()
-                inFlightProbe = next
-                mine = next
+    private suspend fun probeLANIfNeeded() {
+        val task = synchronized(lock) {
+            val target = _lanURL ?: return
+            if (offlineOnly || _config.mode != ServerRouteMode.Auto || !isNetworkEligibleForLANLocked(_network)) return
+            // A foreground request may have finished before the warm task got a chance to start.
+            when (val current = health) {
+                LANHealth.Reachable -> return
+                is LANHealth.Unreachable -> if (now() < current.untilMs) return
+                LANHealth.Unknown -> Unit
+            }
+            // Own the actual fetch so a policy change cancels the transport as well as its waiters.
+            inFlightProbe ?: probeScope.async(start = CoroutineStart.LAZY) {
+                runProbe(ServerRouteKind.LAN, target)
+            }.also { created ->
+                inFlightProbe = created
+                created.invokeOnCompletion {
+                    synchronized(lock) {
+                        if (inFlightProbe === created) inFlightProbe = null
+                    }
+                }
             }
         }
-
-        existing?.let { return it.await() }
-
-        val created = checkNotNull(mine)
-        return try {
-            val result = runProbe(ServerRouteKind.LAN, targetLAN)
-            created.complete(result)
-            result
-        } catch (t: Throwable) {
-            created.completeExceptionally(t)
-            throw t
-        } finally {
-            synchronized(lock) {
-                if (inFlightProbe === created) inFlightProbe = null
-            }
+        try {
+            task.await()
+        } catch (_: CancellationException) {
+            // Configuration or offline state changed. Re-evaluate before dispatch, unless the caller left.
+            currentCoroutineContext().ensureActive()
         }
     }
 
@@ -572,13 +590,18 @@ internal class ServerRouteController(
         )
 
         val baseAddress = normalizedBaseString(baseURL)
+        fun unavailable() = ServerRouteProbeResult(route, baseAddress, false, null, "Offline mode is enabled.")
+        if (offlineOnly) return unavailable()
         return try {
             withTimeout(snapshotConfig.probeTimeoutMs) {
-                var reply = fetch(head, 4096L)
-                if (reply.status == 405) {
-                    val get = head.newBuilder().get().build()
-                    reply = fetch(get, 4096L)
+                suspend fun issue(call: Request): Reply {
+                    currentCoroutineContext().ensureActive()
+                    if (offlineOnly) throw ConnectException("Offline mode")
+                    return fetch(call, 4096L).also { currentCoroutineContext().ensureActive() }
                 }
+                val first = issue(head)
+                val reply = if (first.status == 405) issue(head.newBuilder().get().build()) else first
+                if (offlineOnly) return@withTimeout unavailable()
                 if (reply.status in 200..299) {
                     if (route == ServerRouteKind.LAN) markLANReachable(baseURL)
                     ServerRouteProbeResult(route, baseAddress, true, reply.status, null)
@@ -589,6 +612,8 @@ internal class ServerRouteController(
                 }
             }
         } catch (timeout: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            if (offlineOnly) return unavailable()
             val message = timeout.message ?: "Timed out"
             if (route == ServerRouteKind.LAN) markLANUnreachable(baseURL, message)
             ServerRouteProbeResult(route, baseAddress, false, null, message)
@@ -598,7 +623,9 @@ internal class ServerRouteController(
             val message = "Authentication rejected on ${route.label}."
             if (route == ServerRouteKind.LAN) markLANUnreachable(baseURL, message)
             ServerRouteProbeResult(route, baseAddress, false, 401, message)
-        } catch (error: Throwable) {
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            if (offlineOnly) return unavailable()
             val message = error.message?.takeIf { it.isNotBlank() } ?: error::class.simpleName ?: "Connection failed"
             if (route == ServerRouteKind.LAN) markLANUnreachable(baseURL, message)
             ServerRouteProbeResult(route, baseAddress, false, null, message)
@@ -722,9 +749,7 @@ internal class ServerRouteController(
         val config: ServerRouteConfig,
         val lanURL: HttpUrl?,
         val lanProxy: AccessProxy?,
-        val eligible: Boolean,
-        val health: LANHealth,
-        val nowMs: Long
+        val eligible: Boolean
     )
 
     companion object {
@@ -787,16 +812,10 @@ internal class ServerRouteController(
             return out
         }
 
-        internal fun shouldFailoverToWAN(error: Throwable, request: Request): Boolean {
-            if (error !is IOException) return false
-            val isPlaybackStop = request.url.encodedPath.endsWith("/api/v3/playback/stop")
-            return when (error) {
-                is UnknownHostException,
-                is ConnectException,
-                is NoRouteToHostException,
-                is PortUnreachableException -> true
-                else -> !isPlaybackStop
-            }
-        }
+        private val Request.safeToReplay: Boolean
+            get() = method == "GET" || method == "HEAD"
+
+        private val IOException.beforeSend: Boolean
+            get() = this is UnknownHostException || this is ConnectException || this is NoRouteToHostException
     }
 }

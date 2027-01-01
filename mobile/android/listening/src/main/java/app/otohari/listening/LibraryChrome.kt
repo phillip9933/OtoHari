@@ -85,12 +85,14 @@ internal fun ColumnScope.LibraryBrowseHeader(frame: LibraryFrame) {
                 fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
             )
         }
-    } else if (frame.phoneArtist && detail != null) ArtistTitle(detail, state::backToList) { state.settings = true }
+    } else if (frame.phoneArtist && detail != null) ArtistTitle(detail, state::backToList)
     else if (frame.categoryHeader) LibraryCategoryHeader(
-        tab, state.store != null,
-        back = { if (state.source.returnHome) state.leaveSection() else frame.go(Destination.Library) },
-        choose = { frame.go(it) }, queue = { state.quickQueue = true }, settings = { state.settings = true },
-        downloads = { state.openFiles(state.search) }, year = { state.recap = 0 }
+        state.source,
+        back = {
+            if (!frame.playlistBrowser || !state.folders.back()) {
+                if (state.source.returnHome || state.source.section != null) state.leaveSection() else frame.go(Destination.Library)
+            }
+        }
     )
     else if (!television) {
         if (state.source.isHome && detail == null && !state.requests && state.fileSearch == null) {
@@ -162,7 +164,7 @@ internal fun ColumnScope.LibraryRecapPage(frame: LibraryFrame, year: Int) {
             YearReview(
                 state.account, state.library, state.home, year, false, frame.foreground, state.signOut,
                 open = { frame.go(frame.tab, it) }, close = { state.recap = null },
-                phone = YearActions({ state.settings = true }, { state.recap = it })
+                phone = YearActions { state.recap = it }
             )
         }
     }
@@ -176,32 +178,26 @@ internal fun ColumnScope.LibraryRecapPage(frame: LibraryFrame, year: Int) {
 }
 
 @Composable
-internal fun ColumnScope.LibraryRequestsPage(frame: LibraryFrame) {
-    val state = frame.state
-    val body: @Composable ColumnScope.() -> Unit = {
-        BrowseDock(frame.floatingDock, controls = {
-            frame.current?.let { current ->
-                MiniPlayer(
-                    state.account, state.library, current, frame.playing, frame.foreground, touch = true,
-                    expand = { state.expanded = true }, queue = { state.quickQueue = true }, restoreShortcut = false, restored = {}
-                )
+private fun LibraryFrame.LibraryViewOptions(dismiss: () -> Unit) {
+    val page = tab.categoryDisplayPage
+    HorizontalDivider()
+    if (page != Destination.Genres) {
+        DropdownMenuItem(
+            text = { Text(if (categoryGrid) "List view" else "Grid view") },
+            leadingIcon = { Icon(painterResource(if (categoryGrid) R.drawable.oh_list else R.drawable.oh_grid_2x2), null, Modifier.size(20.dp)) },
+            onClick = {
+                dismiss()
+                state.pages.toggle(page)
+                if (categoryPanel == CategoryPanel.Options) categoryPanel = null
+                state.scroll = LazyListState()
             }
-            if (!frame.adaptive.isTabletLayout) {
-                PhoneNavigation(null, false, requests = {}, settings = { state.settings = true }, downloads = state.store != null) {
-                    state.selectRoot(it)
-                }
-            }
-        }) {
-            RequestList(state.account, state.library, state.television, frame.foreground, state.signOut) { state.requests = false }
-        }
+        )
+        if (categoryGrid) GridColumnSetting(categoryColumns) { dismiss(); resizePage(it) }
     }
-    if (frame.adaptive.isTabletLayout) {
-        AdaptiveLibraryShell(
-            frame.adaptive, null, state.account.offlineOnly,
-            state.store != null, inSettings = state.settings, requests = {},
-            settings = { state.settings = true }, go = { state.selectRoot(it) }
-        ) { body() }
-    } else body()
+    LibraryMenuToggle(InterfaceLabel.BoardCompact, resultDisplay.compact) { compact ->
+        dismiss()
+        state.pages.save(mapOf(page to resultDisplay.copy(compact = compact)))
+    }
 }
 
 @Composable
@@ -220,18 +216,25 @@ internal fun ColumnScope.LibraryBrowseControls(frame: LibraryFrame) {
     val boardLanguage = frame.boardLanguage
 
     if (frame.playlistBrowser) PhonePlaylistBar(
-        frame.playlistSelection.size, frame.playlistGrid, state.descendingPlaylists, state.search, { state.search = it },
-        shelves = picks.map { it.shelf }.distinct(), shelf = state.playlistFilter,
+        frame.playlistSelection.size, state.folders.descending, state.search, { state.search = it },
+        folderOrder = state.folders.folderOrder, folders = state.folders,
+        shelves = picks.filter { state.folders.activeId == null || it.pin.kind == Kind.Playlist }.map { it.shelf }.distinct(),
+        shelf = state.playlistFilter,
         chooseShelf = { state.playlistFilter = it; state.scroll = LazyListState() },
         submit = { frame.submitSearch(rememberTerm = true) },
         clear = { state.search = ""; if (source.query.isNotEmpty()) frame.submitSearch() },
-        sort = { state.descendingPlaylists = !state.descendingPlaylists; state.scroll = LazyListState() },
-        view = { state.pages.toggle(Destination.Playlists); state.scroll = LazyListState() },
+        sort = state.folders::cycleSort,
+        viewOptions = { frame.LibraryViewOptions(it) },
         create = { state.newPlaylist = true }, mix = { state.builder = MixSource.Library },
-        importFile = if (account.offlineOnly) null else ({ PlaylistImportButton(account, signOut, it) { state.playlistEdited(true) } }),
-        columns = frame.categoryColumns, resize = frame::resizePage
+        importFile = if (account.offlineOnly) null else ({ PlaylistImportButton(account, signOut, it) {
+            state.folders.all()
+            state.playlistFilter = null
+            state.search = ""
+            state.source = state.source.copy(query = "")
+            state.playlistEdited(true)
+        } })
     )
-    if (!frame.phoneOffline && state.fileSearch == null && source.searchable && source.section == null) {
+    if (!frame.phoneOffline && state.fileSearch == null && (frame.categoryMode || source.searchable && source.section == null)) {
         if (frame.phoneSearch) {
             PhoneSearchHeader(
                 state.search, { state.search = it }, state.libraryOnly, { state.libraryOnly = it },
@@ -362,17 +365,13 @@ internal fun ColumnScope.LibraryBrowseControls(frame: LibraryFrame) {
             var batchAction by remember(source, frame.selectable) { mutableStateOf<CategoryAction?>(null) }
             CategoryActionsSlot(frame.inline?.rows != null, bar = {
                 frame.inline?.let { inline ->
-                    SelectionBar(inline, account, state.layout, library, signOut, { state.tool = PlaylistTool.Add(it) })
+                    SelectionBar(inline, account, state.layout, library, signOut, { state.tool = PlaylistTool.Add(it) },
+                        libraryChanged = state::libraryChanged)
                 }
             }) {
                 CategoryToolbar(
                     source, picks.size + tracks.size, state.page.next != null, frame.shuffleControl(null),
-                    frame.categoryGrid, frame.categoryColumns, frame::resizePage,
-                    {
-                        state.pages.toggle(tab)
-                        if (frame.categoryPanel == CategoryPanel.Options) frame.categoryPanel = null
-                        state.scroll = LazyListState()
-                    },
+                    { frame.LibraryViewOptions(it) },
                     { frame.sortCategory(source.librarySort.reversed) },
                     frame.categoryPanel,
                     { selected ->
@@ -386,6 +385,13 @@ internal fun ColumnScope.LibraryBrowseControls(frame: LibraryFrame) {
                         frame.genreMinimum = minimum
                         frame.categoryPanel = null
                         state.scroll = LazyListState()
+                    },
+                    sectionActions = { dismiss ->
+                        val section = source.section
+                        val policy = frame.offline?.index?.policy
+                        if (section != null && store != null && policy != null && frame.offline?.busy != true) {
+                            CollectionAction(policy, DownloadCollection.from(section), dropdown = dismiss) { state.downloadDraft = it }
+                        }
                     }
                 ) { action ->
                     if (action != CategoryAction.Shuffle) frame.shuffling = null

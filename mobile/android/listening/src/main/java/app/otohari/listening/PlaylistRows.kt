@@ -45,12 +45,17 @@ internal class PlaylistShelves(val ordered: List<Pick>) {
 }
 
 @Composable
-internal fun rememberPlaylistShelves(picks: List<Pick>, descending: Boolean, shelf: String? = null) = remember(picks, descending, shelf) {
-    val title = compareBy<Pick> { it.pin.title.lowercase() }
-    val order = if (descending) title.reversed() else title
-    // Keep the source on each card for filtering, but sort and select across sources.
-    val rows = if (shelf == null) picks else picks.filter { shelf == it.shelf }
-    PlaylistShelves(rows.sortedWith(order.thenBy { it.pin.key }))
+internal fun rememberPlaylistShelves(picks: List<Pick>, descending: Boolean, shelf: String? = null,
+                                     folders: PhonePlaylistFolders? = null): PlaylistShelves {
+    val folderOrder = folders?.folderOrder == true
+    return remember(picks, descending, shelf, folders?.current, folders?.scoped, folders?.activeId, folders?.loading, folderOrder) {
+        val title = compareBy<Pick> { it.pin.title.lowercase() }
+        val order = if (descending) title.reversed() else title
+        // Search and selection operate on the same visible, ordered set.
+        val scoped = folders?.filtered(picks) ?: picks
+        val rows = if (shelf == null) scoped else scoped.filter { shelf == it.shelf }
+        PlaylistShelves(if (folderOrder) rows else rows.sortedWith(order.thenBy { it.pin.key }))
+    }
 }
 
 /** Availability filters only the loaded songs, preserving repeated entries in the source order. */

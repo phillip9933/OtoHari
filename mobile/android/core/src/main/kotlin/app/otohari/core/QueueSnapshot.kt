@@ -77,6 +77,7 @@ data class QueueSnapshot(val tracks: List<Track>, val index: Int, val offsetMs: 
         }
         next?.let {
             require(it.cursor.length in 1..8192 && it.source?.catalogOnly != true)
+            if (it.ownedAlbumOnly) require(it.source?.kind == Kind.Album)
             if (it.view != AlbumView.Mine) require(!it.favorites && !it.recent && it.source == null)
             if (it.serverOrder != null) require(!it.shuffle && !it.recent && it.source == null)
             it.account?.browseQuery(Destination.Tracks)
@@ -123,7 +124,7 @@ data class QueueSnapshot(val tracks: List<Track>, val index: Int, val offsetMs: 
                     // Append an optional library record after the existing disc number.
                     // Older readers ignore it, and older queues still decode without it.
                     val library = it.artistId != null || it.dateAdded != null || it.albumArtistId != null || it.albumArtistName != null ||
-                        it.year != null || it.format != null || it.playlistArt != null || (includeAudio && it.sourceAudio != null)
+                        it.membership != null || it.year != null || it.format != null || it.playlistArt != null || (includeAudio && it.sourceAudio != null)
                     val numbered = library || it.trackNumber != null || it.discNumber != null
                     if (numbered || it.seed != null || it.loudness != Loudness()) put(it.loudness.json() ?: JSONObject.NULL)
                     if (numbered || it.seed != null) put(it.seed?.json() ?: JSONObject.NULL)
@@ -132,6 +133,7 @@ data class QueueSnapshot(val tracks: List<Track>, val index: Int, val offsetMs: 
                         .put("date_added", it.dateAdded?.takeIf { date -> date.isFinite() && date > 0 })
                         .put("album_artist_id", it.albumArtistId).put("album_artist_name", it.albumArtistName)
                         .put("year", it.year).put("format", it.format).put("playlistArt", it.playlistArt)
+                        .put("place", it.membership?.wire)
                         .also { row -> if (includeAudio) it.sourceAudio?.write(row) })
                 })
         }
@@ -149,6 +151,7 @@ data class QueueSnapshot(val tracks: List<Track>, val index: Int, val offsetMs: 
                 .put("term", it.term).put("shuffle", it.shuffle).put("filter", it.filter.encode())
                 .put("account", it.account?.snapshot()).put("serverOrder", it.serverOrder?.value)
                 .put("consumed", it.extent?.consumed).put("total", it.extent?.total)
+                .put("ownedAlbumOnly", it.ownedAlbumOnly.takeIf { enabled -> enabled })
                 .put("view", it.view.takeUnless { view -> view == AlbumView.Mine }?.wire))
         }
         return json.toString().toByteArray()
@@ -175,7 +178,7 @@ data class QueueSnapshot(val tracks: List<Track>, val index: Int, val offsetMs: 
                     r.optInt(8).takeIf { it > 0 }, r.optInt(9).takeIf { it > 0 },
                     library?.optionalID("artist_id"), library?.dateAdded(),
                     library?.optionalID("album_artist_id"), library?.albumArtistName(),
-                    library?.releaseYear(), library?.sourceFormat(), library?.playlistArtKey(), library?.sourceAudio())
+                    library?.releaseYear(), library?.sourceFormat(), library?.playlistArtKey(), library?.sourceAudio(), library?.place())
             }
             val next = if (!json.has("next")) null else json.getJSONObject("next").let {
                 Continuation(it.getString("cursor"), it.getBoolean("favorites"), it.getBoolean("recent"),
@@ -184,7 +187,8 @@ data class QueueSnapshot(val tracks: List<Track>, val index: Int, val offsetMs: 
                     if (it.has("account")) AccountRules.parse(it.getJSONObject("account")) else null,
                     if (it.has("serverOrder")) ServerOrder.entries.single { order -> order.value == it.getString("serverOrder") } else null,
                     if (it.has("view")) AlbumView.entries.single { view -> view.wire == it.getString("view") } else AlbumView.Mine,
-                    QueueExtent.restored(it.opt("consumed"), it.opt("total")))
+                    QueueExtent.restored(it.opt("consumed"), it.opt("total")),
+                    it.has("ownedAlbumOnly") && it.getBoolean("ownedAlbumOnly"))
             }
             val order = if (!json.has("order")) null else json.getJSONArray("order").let { ranks ->
                 require(ranks.length() == tracks.size)

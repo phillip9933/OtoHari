@@ -25,8 +25,22 @@ class RecordSpeed private constructor(val key: String, val title: String, val rp
         // Pivot (870,166), spindle (418,515), arm length 571 in a 1000-unit square.
         fun armAngle(progress: Double): Double {
             val radius = 349 - 169 * (if (progress.isFinite()) progress.coerceIn(0.0, 1.0) else 0.0)
+            return angleAtRadius(radius, 571.0)
+        }
+
+        // The red stylus in design/Turntable.cpp is 40 units past the head
+        // joint, turned 0.21 rad from the shaft. Follow the grooves on this
+        // platter (r=369..174) rather than the shorter arm on the classic decks.
+        fun studioAngle(progress: Double): Double {
+            val fraction = if (progress.isFinite()) progress.coerceIn(0.0, 1.0) else 0.0
+            val left = 40 * sin(.21)
+            val down = 554 + 40 * cos(.21)
+            return angleAtRadius(369 - 195 * fraction, hypot(left, down)) - Math.toDegrees(atan2(left, down))
+        }
+
+        private fun angleAtRadius(radius: Double, length: Double): Double {
             val distance = hypot(452.0, 349.0)
-            val sweep = acos((distance * distance + 571 * 571 - radius * radius) / (2 * distance * 571))
+            val sweep = acos((distance * distance + length * length - radius * radius) / (2 * distance * length))
             return Math.toDegrees(atan2(452.0, 349.0) - sweep)
         }
     }

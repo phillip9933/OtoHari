@@ -1,6 +1,10 @@
 package app.otohari.listening
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalFocusManager
+import app.otohari.core.AppLanguage
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
@@ -22,9 +26,10 @@ internal fun LibraryOfflineFilter(saved: Boolean, change: (Boolean) -> Unit) {
     Box {
         AlbumIcon(LocalLanguage.current.active[InterfaceLabel.SavedLibraryFilters], R.drawable.oh_filter, raised = false, active = saved) { open = true }
         ListeningMenu(open, { open = false }) {
-            DropdownMenuItem(text = { Text(LocalLanguage.current.active[InterfaceLabel.SavedShowOffline]) },
-                trailingIcon = { ListeningSwitch(checked = saved, onCheckedChange = null) },
-                onClick = { open = false; change(!saved) })
+            LibraryMenuToggle(InterfaceLabel.SavedShowOffline, saved) {
+                open = false
+                change(it)
+            }
         }
     }
 }
@@ -42,18 +47,17 @@ internal fun OfflineLibraryNotice(clear: () -> Unit) {
     }
 }
 
-internal enum class OfflineShelf(val label: String, val empty: String) {
-    Saved("Saved downloads", "Choose Save offline on a library song or selection to keep it here."),
-    Automatic("Automatic downloads", "Choose a collection in Download tools to keep songs here automatically."),
-    Cache("Playback cache", "Enable playback caching to keep completed streams here.");
+internal enum class OfflineShelf(
+    val label: InterfaceLabel, val field: InterfaceLabel, val summary: InterfaceLabel, val empty: InterfaceLabel
+) {
+    Saved(InterfaceLabel.OfflineManual, InterfaceLabel.OfflineFilterManual, InterfaceLabel.OfflineManualCount, InterfaceLabel.OfflineManualHint),
+    Automatic(InterfaceLabel.OfflineAuto, InterfaceLabel.OfflineFilterAuto, InterfaceLabel.OfflineAutoCount, InterfaceLabel.OfflineAutoHint),
+    Cache(InterfaceLabel.SignalCache, InterfaceLabel.OfflineFilterCache, InterfaceLabel.OfflineCacheCount, InterfaceLabel.OfflineCacheHint);
 
-    fun summary(count: Int): String {
-        val songs = if (count == 1) "1 song" else "$count songs"
-        return when (this) {
-            Saved -> "$songs saved by you"
-            Automatic -> "$songs saved from your collections"
-            Cache -> "$songs kept temporarily after playback"
-        }
+    fun summary(language: AppLanguage, count: Int): String {
+        val songs = language[if (count == 1) InterfaceLabel.OfflineOne else InterfaceLabel.OfflineMany]
+            .replace("{n}", count.toString())
+        return language[summary].replace("{songs}", songs)
     }
 
     fun includes(song: SavedTrack): Boolean = when {
@@ -66,7 +70,9 @@ internal enum class OfflineShelf(val label: String, val empty: String) {
 @Composable
 internal fun OfflineSongFilter(value: FeedbackField?, select: (FeedbackField?) -> Unit) {
     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-        val choices = listOf(null to "All", FeedbackField.Favorite to "Favorites", FeedbackField.Rating to "Rated")
+        val language = LocalLanguage.current.active
+        val choices = listOf(null to language[InterfaceLabel.SavedAll], FeedbackField.Favorite to language[InterfaceLabel.SavedFavorites],
+            FeedbackField.Rating to language[InterfaceLabel.OfflineRated])
         choices.forEachIndexed { index, (field, label) ->
             SegmentedButton(selected = field == value, onClick = { select(field) },
                 shape = SegmentedButtonDefaults.itemShape(index, choices.size),
@@ -82,7 +88,7 @@ private fun OfflineShelfChoice(item: OfflineShelf, selected: Boolean, modifier: 
         contentColor = if (selected) actionInk else lettering) {
         Box(Modifier.selectable(selected, role = Role.Tab) { choose(item) }
             .heightIn(min = 48.dp).padding(horizontal = 6.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
-            Text(item.label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+            Text(LocalLanguage.current.active[item.label], style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
         }
     }
 }
@@ -90,10 +96,15 @@ private fun OfflineShelfChoice(item: OfflineShelf, selected: Boolean, modifier: 
 @Composable
 internal fun PhoneOfflineHeader(shelf: OfflineShelf, count: Int, choose: (OfflineShelf) -> Unit,
                                 query: String, filter: (String) -> Unit, tools: () -> Unit) {
+    val language = LocalLanguage.current.active
+    val focus = LocalFocusManager.current
     Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(top = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { PageTitle(false, "Offline music") }
-            PhoneIcon("Download tools", R.drawable.oh_sliders_horizontal, tools)
+            Box(Modifier.weight(1f)) { PageTitle(false, language[InterfaceLabel.SavedOffline]) }
+            PhoneIcon(language[InterfaceLabel.OfflineTools], R.drawable.oh_sliders_horizontal) {
+                focus.clearFocus()
+                tools()
+            }
         }
         BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup()) {
             if (maxWidth.value / androidx.compose.ui.platform.LocalDensity.current.fontScale < 276) {
@@ -107,10 +118,44 @@ internal fun PhoneOfflineHeader(shelf: OfflineShelf, count: Int, choose: (Offlin
                 }
             }
         }
-        Text(shelf.summary(count), style = MaterialTheme.typography.bodyMedium, color = muted)
+        Text(shelf.summary(language, count), style = MaterialTheme.typography.bodyMedium, color = muted)
         OutlinedTextField(query, filter, Modifier.fillMaxWidth(), singleLine = true,
             leadingIcon = { Icon(painterResource(R.drawable.oh_search), null, Modifier.size(20.dp)) },
-            label = { Text("Filter offline songs") }, shape = RoundedCornerShape(12.dp),
-            trailingIcon = if (query.isEmpty()) null else ({ PhoneIcon("Clear filter", R.drawable.oh_x) { filter("") } }))
+            label = { Text(language[shelf.field]) }, shape = RoundedCornerShape(12.dp),
+            trailingIcon = if (query.isEmpty()) null else ({ AlbumIcon(language[InterfaceLabel.OfflineFilterClear], R.drawable.oh_x, raised = false) { filter("") } }))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PhoneDownloadTools(frame: LibraryFrame) {
+    val state = frame.state
+    val store = state.store ?: return
+    val offline = frame.offline ?: return
+    val language = LocalLanguage.current.active
+    val size = remember(offline.songs) { storageSize(offline.songs.sumOf { it.bytes }) }
+    fun close() { frame.downloadTools = false }
+    ModalBottomSheet(onDismissRequest = ::close, containerColor = panel, contentColor = lettering,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(language[InterfaceLabel.OfflineTools], Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            AlbumIcon(language[InterfaceLabel.Close], R.drawable.oh_x, raised = false, click = ::close)
+        }
+        Column(Modifier.weight(1f, fill = false).fillMaxWidth()
+            .verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(language[InterfaceLabel.OfflineSpace].replace("{size}", size), color = muted,
+                style = MaterialTheme.typography.bodyMedium)
+            MenuAction(false, R.drawable.oh_search, language[InterfaceLabel.OfflineSearchAll]) {
+                close()
+                state.openFiles(frame.localQuery)
+            }
+            if (offline.busy) TransferStatus(store, offline)
+            offline.message?.let { Text(it, color = muted) }
+            DownloadCollections(store, state.layout.smart, state.home.filters, false,
+                edit = { close(); state.downloadDraft = it },
+                play = { close(); state.library.play(it, 0) })
+            DownloadMaintenance(store, offline, false)
+        }
     }
 }

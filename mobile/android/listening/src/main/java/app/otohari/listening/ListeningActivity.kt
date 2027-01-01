@@ -188,7 +188,7 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
                         interval = (interval * 2).coerceAtMost(900_000L)
                     }
                 }
-                LaunchedEffect(busy, session, playlists.pending, playlists.downloads) {
+                LaunchedEffect(busy, session, playlists.pending, playlists.downloads, playlists.requestLane) {
                     if (!busy && session == null) playlists.dismiss()
                 }
                 val account = session
@@ -209,14 +209,11 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
                     }
                 }
                 val dockIme = remember { DockImeHost() }
-                CompositionLocalProvider(LocalDockImeHost provides dockIme) {
+                CompositionLocalProvider(LocalDockImeHost provides dockIme,
+                    LocalDockEdges provides phoneDockEdges(!television && !surface.immersive && !surface.fullscreenFireplace)) {
                     ListeningTheme(current, surface, foreground, television) {
                         ListeningColumn(current, television, Modifier.fillMaxSize().onPreviewKeyEvent { audio?.mediaKey(it.nativeKeyEvent) == true }
-                            .then(
-                                if (surface.fullscreenFireplace) Modifier
-                                else Modifier.systemBarsPadding().displayCutoutPadding()
-                                    .then(if (dockIme.hasDock) Modifier else Modifier.imePadding())
-                            )
+                            .listeningWindowInsets(surface, dockIme.hasDock)
                             .listeningInsets(television) { surface.immersive }) {
                         if (notice.isNotEmpty()) AlertDialog(onDismissRequest = { notice = "" },
                             text = { Text(notice) }, confirmButton = { Key("OK") { notice = "" } })
@@ -316,12 +313,17 @@ abstract class ListeningActivity(private val television: Boolean) : ComponentAct
     }
 }
 
+// Edge-to-edge players apply safe drawing insets to their own controls.
+internal fun Modifier.listeningWindowInsets(surface: ArtworkSurface, hasDock: Boolean): Modifier =
+    if (surface.fullscreenFireplace || surface.landscapeSkin) this
+    else systemBarsPadding().displayCutoutPadding().then(if (hasDock) Modifier else Modifier.imePadding())
+
 // Library reports its new surface in SideEffect. Read it during measurement so
 // the first frame after leaving Now Playing already has the destination margins.
 internal fun Modifier.listeningInsets(television: Boolean, immersive: () -> Boolean) = layout { child, bounds ->
     val full = immersive()
-    val x = if (full) 0 else (if (television) 42.dp else 16.dp).roundToPx()
-    val y = if (full) 0 else (if (television) 26.dp else 8.dp).roundToPx()
+    val x = if (full) 0 else (if (television) 42.dp else PhoneSideInset).roundToPx()
+    val y = if (full) 0 else (if (television) 26.dp else PhoneEndInset).roundToPx()
     val placeable = child.measure(bounds.offset(-2 * x, -2 * y))
     layout((placeable.width + 2 * x).coerceAtMost(bounds.maxWidth),
         (placeable.height + 2 * y).coerceAtMost(bounds.maxHeight)) { placeable.placeRelative(x, y) }

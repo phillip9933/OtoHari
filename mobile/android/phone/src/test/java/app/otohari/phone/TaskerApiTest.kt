@@ -56,6 +56,15 @@ class TaskerApiTest {
         assertNull(TaskerApi.parseCommand(TaskerApi.ACTION_PLAY_QUERY, mapOf(TaskerApi.EXTRA_QUERY to "   ")))
     }
 
+    @Test fun musicEqAcceptsOnlyKnownPresetsAndExplicitOff() {
+        fun parse(value: Any?) = TaskerApi.parseCommand(TaskerApi.ACTION_SET_MUSIC_EQ, mapOf(TaskerApi.EXTRA_PRESET to value))
+        assertTrue(TaskerApi.ACTION_SET_MUSIC_EQ in TaskerApi.supportedActions)
+        for (name in app.otohari.core.SoundSettings.presets.keys) assertEquals(Command.SetMusicEq(name), parse(" ${name.lowercase()} "))
+        assertEquals(Command.SetMusicEq(null), parse("OFF"))
+        listOf(null, "", false, 0, "custom", "Rock".padEnd(129), "file:///Rock").forEach { assertNull(parse(it)) }
+        assertNull(TaskerApi.parseCommand(TaskerApi.ACTION_SET_MUSIC_EQ, mapOf("preset" to "Rock", "token" to "xxx")))
+    }
+
     @Test fun guestDjRatingAndSleepTimerValidateAndClampExtras() {
         for (mode in GuestDJMode.entries) {
             assertEquals(

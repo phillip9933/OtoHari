@@ -4,6 +4,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LyricSheetTest {
+    @Test fun nativeCuePartsRetainTextSeparatorsAndExplicitEnds() {
+        val lines = lyricLines(org.json.JSONObject("""
+            {"lines":[{"text":"Hé llo (hi)","start_seconds":1,"end_seconds":2,
+              "cue_lines":[{"agent":0,"text":"Hé llo","words":[
+                {"text":"Hé","start_seconds":1,"end_seconds":1.5},
+                {"text":" ","start_seconds":1.5,"end_seconds":1.5},
+                {"text":"llo","start_seconds":1.5,"end_seconds":2}]},
+                {"agent":1,"text":"(hi)","words":[{"text":"(hi)","start_seconds":2,"end_seconds":2.5}]}]},
+              {"text":"Fallback","start_seconds":4,"end_seconds":5,
+               "cue_lines":[{"text":"Fallback","words":[{"text":"Fallback","start_seconds":4,"end_seconds":3}]}]}]}
+        """))
+        val rows = lines.lyricSheet()
+        assertEquals("Hé llo (hi)", rows.first().phrases.joinToString("") { it.text })
+        assertTrue(rows.last().phrases.isEmpty())
+        val timeline = LyricTimeline(rows)
+        assertEquals(InterfaceLabel.WordSynced, timeline.syncLabel)
+        assertEquals(2, timeline.frame(1500, 1.0).word)
+        assertEquals(4, timeline.frame(2010, 1.0).word)
+        assertNull(timeline.frame(2500, 1.0).current)
+        assertEquals(1, timeline.frame(4250, 1.0).current)
+        assertNull(timeline.frame(5000, 1.0).current)
+    }
+
     @Test fun syncLabelRequiresRealWordChangesAndFallsBackToSuppliedLineTiming() {
         val line = LyricLine("Alpha beta", 1000)
         val enhanced = LyricLine("<00:01.00>Alpha <00:01.50>beta<00:01.90>", 1000)

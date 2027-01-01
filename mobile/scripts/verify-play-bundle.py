@@ -17,7 +17,8 @@ parser.add_argument("runtime_dependencies", type=Path)
 parser.add_argument("--native", action="store_true", help="Accepted for compatibility; Play bundles are always native")
 args = parser.parse_args()
 
-require("io.github.phillip9933:android-updater" not in args.runtime_dependencies.read_text(),
+dependencies = args.runtime_dependencies.read_text()
+require("io.github.phillip9933:android-updater" not in dependencies and "project :directUpdater" not in dependencies,
         "The release runtime classpath includes the direct updater.")
 with ZipFile(args.bundle) as bundle:
     require(bundle.testzip() is None, "The bundle has invalid ZIP entries.")

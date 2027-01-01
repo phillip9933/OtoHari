@@ -14,6 +14,12 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
+@Composable
+internal fun FilteredSectionHeading(section: FilteredSection, television: Boolean, open: () -> Unit) {
+    if (television) Key(section.name + "  ›", click = open)
+    else PhoneSection(section.name, click = open)
+}
+
 /** Keep section loads independent. A slow playback lookup cannot replace a newer queue. */
 internal class FilteredRows(
     private val account: DroppedNeedle.Session, private val model: HomeModel, private val player: LibraryPlayer,
@@ -75,7 +81,7 @@ internal class FilteredRows(
             list.item(key = id) {
                 val heading = remember { FocusRequester() }
                 Box(Modifier.focusRequester(heading)) {
-                    Key(section.name + "  ›") { browse(section) }
+                    FilteredSectionHeading(section, tv) { browse(section) }
                 }
                 if (anchor == id && focus == id) LaunchedEffect(id) {
                     if (tv) {

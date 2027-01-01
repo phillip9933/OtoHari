@@ -36,5 +36,10 @@ suspend fun DroppedNeedle.Session.genrePage(genre: Pin, offset: Int = 0): Explor
     val owned = if (offset == 0) rows(response.optJSONObject("library")) else emptyList()
     val popular = response.optJSONObject("popular")
     val more = popular?.opt("has_more_artists") == true || popular?.opt("has_more_albums") == true
-    return ExplorePage(owned + rows(popular), if (more) offset + 24 else null, "", genreLibraryCount = owned.size)
+    // Accept local album identifiers only. Never forward a URL from a genre response.
+    val covers = response.optJSONObject("genre_artwork")?.optJSONArray("albums").objects().asSequence()
+        .mapNotNull { it.opt("album_id") as? String }.map { "album:$it" }
+        .filter { CollectionArt.path(it) != null }.distinct().take(4).toList()
+    return ExplorePage(owned + rows(popular), if (more) offset + 24 else null, "",
+        genreLibraryCount = owned.size, genreCovers = covers)
 }

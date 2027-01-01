@@ -315,6 +315,12 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
             source = localReport.audio.takeIf { it.isNotEmpty() }?.let { it + " · " + language[InterfaceLabel.SignalMetadata] }
                 ?: language[InterfaceLabel.AppUnavailable]
         }
+        if (!offline && !session.offlineOnly) {
+            val details = try { session.audioAnalysis(track.id).summary(language) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { "" }
+            if (details.isNotEmpty()) source += "\n" + details
+        }
     }
     val sourceLossless = trackReport?.fidelity?.isLossless == true
     val sourceHiRes = trackReport?.fidelity == SignalFidelity.HiRes
@@ -421,7 +427,11 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
     val usbDac by player.usbDacState.collectAsState()
     val stream = currentStream(player, track, true)
     val speed by player.preferences.speed.collectAsState()
-    val settings = dsp.applyTo(eq.effective)
+    val parametric by player.preferences.parametric.collectAsState()
+    val settings = remember(player, stream, eq, dsp, parametric) {
+        val configured = player.preferences.effectiveSound(eq, dsp, parametric)
+        stream?.signalSettings(configured) ?: configured.copy(enabled = false, parametric = null)
+    }
     val phase by player.smartFadeStatus.collectAsState()
     val fadeSummary by player.smartFadeSummary.collectAsState()
 
@@ -440,8 +450,7 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
     val hasRg = settings.gain != ReplayGain.Off
     val hasCrossfeed = settings.effectiveCrossfeed != CrossfeedMode.Off
     val hasBalance = kotlin.math.abs(settings.balance) >= 0.01f
-    val dspActive = !bitPerfectBypass && (settings.enabled || hasRg || hasSpeed || hasCrossfeed ||
-        settings.monoDownmix || hasBalance || settings.skipSilence)
+    val dspActive = !bitPerfectBypass && (settings.hasActiveDsp || hasSpeed)
     val processingTone = if (dspActive) SignalTone.Enhanced else SignalTone.Lossless
     val processingBadge = when {
         bitPerfectBypass -> "BIT-PERFECT"
@@ -524,7 +533,12 @@ private fun SignalDetails(session: DroppedNeedle.Session, player: LibraryPlayer,
             Text("Bypassed for USB DAC bit-perfect output", color = lime, style = MaterialTheme.typography.bodySmall)
         } else {
             Text(language[InterfaceLabel.Speed] + " · " + speedLabel(speed), color = muted, style = MaterialTheme.typography.bodySmall)
-            Text(language[InterfaceLabel.SignalEqualizer] + " · " + if (settings.enabled) language[InterfaceLabel.SignalEnabled] else language[InterfaceLabel.SignalDisabled], color = muted, style = MaterialTheme.typography.bodySmall)
+            val equalizerLabel = when {
+                settings.parametric != null -> InterfaceLabel.PeakTitle
+                settings.hasActiveEqualizer -> InterfaceLabel.SignalEnabled
+                else -> InterfaceLabel.SignalDisabled
+            }
+            Text(language[InterfaceLabel.SignalEqualizer] + " · " + language[equalizerLabel], color = muted, style = MaterialTheme.typography.bodySmall)
             Text(language[InterfaceLabel.SignalGain] + " · " + language.signalValue(settings.gain.name), color = muted, style = MaterialTheme.typography.bodySmall)
             if (hasRg) {
                 val rgModifiers = buildList {
@@ -766,6 +780,7 @@ private fun TrackFacts(session: DroppedNeedle.Session, player: LibraryPlayer, tr
     var loaded by remember(session, track, saved, offline) { mutableStateOf<TrackReport?>(null) }
     var checking by remember(session, track, saved, offline) { mutableStateOf(!session.offlineOnly) }
     var canCurate by remember(session, track, offline) { mutableStateOf(false) }
+    var sharedRemoval by remember(session, track.id) { mutableStateOf<SharedRemoval?>(null) }
     var confirmRemove by remember(track.id) { mutableStateOf(false) }
     var removing by remember(track.id) { mutableStateOf(false) }
     var removedReceipt by remember(track.id) { mutableStateOf<RemovalReceipt?>(null) }
@@ -842,10 +857,10 @@ private fun TrackFacts(session: DroppedNeedle.Session, player: LibraryPlayer, tr
     }
     Spacer(Modifier.height(10.dp))
     if (television) {
-        Key("Credits & liner notes") { showCredits = true }
+        Key(language[InterfaceLabel.SongCredits]) { showCredits = true }
     } else {
         SecondaryButton(onClick = { showCredits = true }, modifier = Modifier.fillMaxWidth()) {
-            Text("Credits & liner notes")
+            Text(language[InterfaceLabel.SongCredits])
         }
     }
     if (showCredits) {
@@ -875,7 +890,7 @@ private fun TrackFacts(session: DroppedNeedle.Session, player: LibraryPlayer, tr
         val receipt = removedReceipt
         if (receipt == null) {
             Key(if (removing) "Removing…" else "Remove file from DN library…") {
-                if (!removing) confirmRemove = true
+                if (!removing) { sharedRemoval = null; confirmRemove = true }
             }
         } else if (receipt.removalId != null) {
             Key(if (removing) "Restoring…" else "Put back") {
@@ -897,32 +912,35 @@ private fun TrackFacts(session: DroppedNeedle.Session, player: LibraryPlayer, tr
     if (confirmRemove) {
         AlertDialog(
             onDismissRequest = { if (!removing) confirmRemove = false },
-            title = { Text("Remove file from DN library?") },
+            title = { Text(if (sharedRemoval == null) "Remove file from DN library?" else "Remove from other people’s libraries?") },
             text = {
                 Text(
+                    (if (sharedRemoval != null) "Other listeners have this song. Removing it also takes it out of their libraries. " else "") +
                     "Moves “${track.title}” (${info.codec ?: track.format ?: "audio"}) to DroppedNeedle’s recycle bin for everyone on this server. " +
                         "This is separate from offline downloads on this device, and you can put the file back right after or from DroppedNeedle."
                 )
             },
             dismissButton = { Key("Cancel") { confirmRemove = false } },
             confirmButton = {
-                Key("Move to recycle bin") {
+                Key(if (sharedRemoval == null) "Move to recycle bin" else "Remove for everyone") {
                     if (removing) return@Key
+                    val confirmation = sharedRemoval
+                    sharedRemoval = null
                     confirmRemove = false
                     removing = true
                     removalMessage = ""
                     scope.launch {
                         try {
-                            val receipt = try { session.removeLibraryTrack(track) }
-                                catch (e: CancellationException) { throw e }
-                                catch (_: Exception) { null }
-                            if (receipt != null) {
-                                removedReceipt = receipt
-                                removalMessage = receipt.message
-                            } else {
-                                removalMessage = "Couldn’t remove file (it may have changed on DroppedNeedle). Reopen to check."
-                            }
-                        } finally { removing = false }
+                            val receipt = session.removeLibraryTrack(track, confirmation)
+                            removedReceipt = receipt
+                            removalMessage = receipt.message
+                        } catch (e: CancellationException) { throw e }
+                          catch (e: SharedRemoval) {
+                              if (e.canConfirm) { sharedRemoval = e; confirmRemove = true }
+                              else removalMessage = "Other listeners have this song. Only an administrator can remove it."
+                          }
+                          catch (_: Exception) { removalMessage = "Couldn’t remove file (it may have changed on DroppedNeedle). Reopen to check." }
+                        finally { removing = false }
                     }
                 }
             },
@@ -1396,10 +1414,12 @@ private fun ProcessingStepDialog(
         Fact(language[InterfaceLabel.Speed], speedLabel(speed))
         Fact(
             language[InterfaceLabel.SignalEqualizer],
-            if (settings.enabled && !bitPerfectBypass) {
-                val detail = outputProfile ?: eqPreset?.takeIf { it.isNotBlank() }
+            if (settings.hasActiveEqualizer && !bitPerfectBypass) {
+                val calibration = (outputProfile ?: eqPreset)?.takeIf { settings.enabled && it.isNotBlank() }
+                val detail = listOfNotNull(calibration, settings.parametric?.let { language[InterfaceLabel.PeakTitle] })
+                    .joinToString(" · ").ifBlank { null }
                 if (detail != null) "${language[InterfaceLabel.SignalEnabled]} · $detail" else language[InterfaceLabel.SignalEnabled]
-            } else if (bitPerfectBypass && settings.enabled) "Bypassed (USB bit-perfect)" else language[InterfaceLabel.SignalDisabled]
+            } else if (bitPerfectBypass && settings.hasActiveEqualizer) "Bypassed (USB bit-perfect)" else language[InterfaceLabel.SignalDisabled]
         )
         Fact(
             language[InterfaceLabel.SignalGain],
@@ -1428,12 +1448,12 @@ private fun ProcessingStepDialog(
         )
         if (openDsp != null) {
             SecondaryButton(onClick = openDsp, modifier = Modifier.fillMaxWidth()) {
-                Text("Audio DSP & Output")
+                Text("Audio processing (DSP)")
             }
         }
         if (openEqualizer != null) {
             SecondaryButton(onClick = openEqualizer, modifier = Modifier.fillMaxWidth()) {
-                Text(language[InterfaceLabel.Equalizer])
+                Text(language[InterfaceLabel.SignalEqualizer])
             }
         }
     }
@@ -1517,7 +1537,7 @@ private fun OutputStepDialog(
         }
         if (!cast && openDsp != null) {
             SecondaryButton(onClick = openDsp, modifier = Modifier.fillMaxWidth()) {
-                Text("Audio DSP & Output")
+                Text("Audio processing (DSP)")
             }
         }
     }

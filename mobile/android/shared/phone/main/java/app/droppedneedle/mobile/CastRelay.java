@@ -26,11 +26,12 @@ import okio.BufferedSink;
 import okio.Okio;
 
 /** A selected renderer can read the one track currently published to it from this interface. */
-final class CastRelay implements Closeable {
+public final class CastRelay implements Closeable {
     interface Source {
         Media open(String range, boolean head) throws IOException;
     }
-    static final class Media implements Closeable {
+    // Opaque return type of the Kotlin speaker adapter. Construction and fields stay package-local.
+    public static final class Media implements Closeable {
         final int status;
         final String mime, contentRange;
         final long length;

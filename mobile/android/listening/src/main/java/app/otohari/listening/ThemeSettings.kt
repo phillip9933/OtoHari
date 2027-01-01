@@ -1,5 +1,6 @@
 package app.otohari.listening
 
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -156,8 +157,9 @@ internal fun ListeningTheme(player: LibraryPlayer?, surface: ArtworkSurface, for
         LaunchedEffect(base) { PhoneLauncher.sync(context, base) }
     }
     val palette = surface.finish.palette ?: (if (mode.glass) art?.theme?.glass else art?.theme?.colors) ?: base
+    val needle = !television && prefs?.needleStyle?.collectAsState()?.value == true
     WithPalette(palette, theme.custom) {
-        CompositionLocalProvider(LocalTelevision provides television, LocalCoverPlayer provides player,
+        CompositionLocalProvider(LocalNeedleStyle provides needle, LocalTelevision provides television, LocalCoverPlayer provides player,
             LocalCoverAlbum provides surface.album, LocalDeviceStyle provides theme.custom,
             LocalImmersivePlayer provides surface.immersive,
             LocalPlayerBackground provides (glass != null || surface.finish.palette != null)) {
@@ -168,6 +170,9 @@ internal fun ListeningTheme(player: LibraryPlayer?, surface: ArtworkSurface, for
                     val radius = style?.takeIf { it.surface == PanelSurface.Blur }?.blur ?: 0
                     Image(glass.asImageBitmap(), null, Modifier.matchParentSize().blur(radius.dp), contentScale = ContentScale.FillBounds)
                 } else FinishBackground(surface.finish)
+                if (needle && !surface.immersive && surface.finish == app.otohari.core.PlayerFinish.Theme) {
+                    Spacer(Modifier.matchParentSize().halftone(actionFill, if (palette.dark) .4f else .28f))
+                }
                 content()
             }
         }
@@ -301,6 +306,16 @@ internal fun ThemeSettings(session: DroppedNeedle.Session, prefs: PlaybackPrefer
     fun toggleImport() { importing = !importing; notice = "" }
     val importLabel = if (importing) language[InterfaceLabel.ThemeCancelImport] else language[InterfaceLabel.ThemeImport]
     if (standalone) {
+        val needle by prefs.needleStyle.collectAsState()
+        Row(Modifier.fillMaxWidth().toggleable(needle, role = androidx.compose.ui.semantics.Role.Switch,
+            onValueChange = prefs::setNeedleStyle).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 10.dp)) {
+                Text("DroppedNeedle style", color = lettering, fontWeight = FontWeight.SemiBold)
+                Text("Printed headings, halftone, paper track lists and vinyl sleeves. Keeps your theme’s colors.",
+                    color = muted, style = MaterialTheme.typography.bodySmall)
+            }
+            ListeningSwitch(needle, null)
+        }
         PhoneAppIconSettings(selectedTheme.phonePalette(dark))
         Text(language[InterfaceLabel.ThemeArtwork], Modifier.semantics { heading() }, color = lettering, fontWeight = FontWeight.SemiBold)
         PhoneChoice(language[InterfaceLabel.ThemeArtwork], ArtworkScope.entries, scope, { it.label(language) }, prefs::setArtworkScope)

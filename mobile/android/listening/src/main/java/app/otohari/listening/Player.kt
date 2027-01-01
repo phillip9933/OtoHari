@@ -60,6 +60,10 @@ import kotlin.math.max
 
 @Composable
 internal fun Heading(text: String) {
+    if (LocalNeedleStyle.current) {
+        DisplayTitle(text, 20.sp, Modifier.padding(top = 14.dp, bottom = 6.dp))
+        return
+    }
     Text(text, Modifier.semantics { heading() }.padding(top = 14.dp, bottom = 6.dp), color = headingInk, fontWeight = FontWeight.Bold, fontSize = 18.sp)
 }
 
@@ -106,17 +110,24 @@ internal fun Cover(account: DroppedNeedle.Session, albumId: String, modifier: Mo
                    downloads: app.otohari.playback.SavedMusic? = null, artist: app.otohari.core.Pin? = null, tile: String? = null,
                    cacheOnly: Boolean = false, portraitFull: Boolean = false, returnPreview: Boolean = false,
                    turn: AlbumTurn.Artwork? = null, song: Track? = null, group: String? = null) {
-    val previews = if (artist == null && tile == null && albumId.isNotBlank()) LocalPhoneMotion.current?.albumPreviews else null
+    val isAlbum = artist == null && tile == null && albumId.isNotBlank()
+    val version = when {
+        isAlbum -> account.coverVersion(albumId)
+        tile?.startsWith("album:") == true -> account.coverVersion(tile.removePrefix("album:"))
+        else -> null
+    }
+    val previewKey = if (version == null) albumId else "\u0000album:$version:$albumId"
+    val previews = if (isAlbum) LocalPhoneMotion.current?.albumPreviews else null
     val store = LocalPortraits.current
     val key = remember(store, artist, tile) { app.otohari.core.ArtistPortrait.key(store?.owner, artist, tile) }
     val revision = store?.revision(key)
     // Read the UI snapshot here. currentArtwork rechecks Media3 on the player thread.
     val currentAlbum = LocalCoverAlbum.current
     val player = LocalCoverPlayer.current?.takeIf {
-        !cacheOnly && artist == null && tile == null && albumId.isNotBlank() && currentAlbum == albumId
+        !cacheOnly && isAlbum && (version == null || account.offlineOnly) && currentAlbum == albumId
     }
-    var art by (turn?.bitmap ?: remember(account, albumId, artist, tile, cacheOnly, player, key, revision, group, returnPreview) {
-        mutableStateOf<Bitmap?>(if (returnPreview) previews?.get(albumId) else null)
+    var art by (turn?.bitmap ?: remember(account, albumId, version, artist, tile, cacheOnly, player, key, revision, group, returnPreview) {
+        mutableStateOf<Bitmap?>(if (returnPreview) previews?.get(previewKey) else null)
     })
     suspend fun load() {
         if (returnPreview && art != null) return
@@ -129,6 +140,12 @@ internal fun Cover(account: DroppedNeedle.Session, albumId: String, modifier: Mo
                 cacheOnly -> downloads?.cover(albumId) ?: account.cachedArtwork(albumId, artist, tile)
                 artist != null -> account.artistImage(artist)
                 tile != null -> account.artwork(tile)
+                version != null && !account.offlineOnly -> {
+                    val fresh = try { account.cover(albumId, cache = true, group = group ?: song?.seed?.album) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: java.io.IOException) { null }
+                    fresh ?: downloads?.cover(albumId)
+                }
                 song != null -> downloads?.cover(song) ?: account.cover(song)
                 else -> downloads?.cover(albumId) ?: account.cover(albumId, cache = true, group = group)
             }
@@ -152,14 +169,14 @@ internal fun Cover(account: DroppedNeedle.Session, albumId: String, modifier: Mo
                     BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
                 }
             }
-            if (!cacheOnly && previews != null) art?.let { previews.put(albumId, it) }
+            if (!cacheOnly && previews != null) art?.let { previews.put(previewKey, it) }
         } catch (e: CancellationException) { throw e } catch (_: Exception) { /* Optional cover */ }
     }
     val sharedRevision = if (!cacheOnly && tile?.startsWith("playlist:") == true) store?.sharedCoverRevision else null
-    LaunchedEffect(account, albumId, artist, tile, cacheOnly, player, key, revision, group, returnPreview, turn, sharedRevision) {
+    LaunchedEffect(account, albumId, version, artist, tile, cacheOnly, player, key, revision, group, returnPreview, turn, sharedRevision) {
         if (turn == null) load() else turn.start { load() }
     }
-    Box(modifier.clip(if (!portraitFull && (artist != null || tile?.startsWith("artist:") == true)) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(if (tile == null) 14.dp else 0.dp)).background(panel),
+    Box(modifier.clip(if (!portraitFull && (artist != null || tile?.startsWith("artist:") == true)) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(if (tile == null && !LocalSleeveArt.current) 14.dp else 0.dp)).background(panel),
         contentAlignment = Alignment.Center) {
         art?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = if (portraitFull) ContentScale.Fit else ContentScale.Crop) }
             ?: Text("♫", fontSize = 22.sp, color = lime)
@@ -329,6 +346,7 @@ internal fun TelevisionPlayer(
     feedbackChanged: () -> Unit,
     waveformActive: Boolean = visualActive,
     trackRadio: () -> Unit = actions,
+    expired: () -> Unit,
     listenTogether: (() -> Unit)? = null,
     upFocus: FocusRequester? = null
 ) {
@@ -526,6 +544,7 @@ internal fun TelevisionPlayer(
                                         description = "Listen Together",
                                         onClick = listenTogether
                                     )
+                                    if (library.downloads?.online != false) TVJamGuestShortcut(account, jam, expired, stage = true)
                                 }
                             }
                         }
@@ -724,7 +743,7 @@ internal fun TelevisionPlayer(
 }
 
 @Composable
-private fun CalderaStagePill(
+internal fun CalderaStagePill(
     label: String,
     icon: Int,
     active: Boolean,

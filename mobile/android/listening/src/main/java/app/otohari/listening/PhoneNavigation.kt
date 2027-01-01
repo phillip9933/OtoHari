@@ -80,7 +80,9 @@ internal val phoneRaised @Composable get() = MaterialTheme.colorScheme.run {
 
 @Composable
 internal fun PageTitle(television: Boolean, title: String) {
-    if (television) Heading(title) else Text(title, Modifier.semantics { heading() },
+    if (television) Heading(title)
+    else if (LocalNeedleStyle.current) DisplayTitle(title, 30.sp, maxLines = 2)
+    else Text(title, Modifier.semantics { heading() },
         color = headingInk, fontWeight = FontWeight.Bold,
         fontSize = 24.sp, lineHeight = 28.sp, letterSpacing = (-0.6).sp,
         maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -256,9 +258,11 @@ internal fun InterfaceAppearance.visiblePhoneTabs(downloads: Boolean, requestsAl
     phoneTabs(downloads).filter { requestsAllowed || it != PhoneTab.Requests }
 
 @Composable
-internal fun Modifier.dockedBarPanel(fill: Color, style: InterfaceAppearance = LocalInterface.current): Modifier {
+internal fun Modifier.dockedBarPanel(fill: Color, style: InterfaceAppearance = LocalInterface.current,
+                                    bottom: Boolean = false): Modifier {
     val hairline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .45f)
-    val base = clipToBounds()
+    val edges = LocalDockEdges.current
+    val base = extendDock(edges, bottom).clipToBounds()
     val surfaced = when (style.surface) {
         PanelSurface.Solid -> base.background(fill)
         PanelSurface.Glass -> base.background(fill.copy(alpha = .82f))
@@ -269,7 +273,7 @@ internal fun Modifier.dockedBarPanel(fill: Color, style: InterfaceAppearance = L
     }
     return surfaced.drawBehind {
         drawLine(hairline, Offset.Zero, Offset(size.width, 0f), strokeWidth = 0.5.dp.toPx().coerceAtLeast(1f))
-    }
+    }.insetDockControls(edges, bottom)
 }
 
 internal fun activePhoneTab(tab: Destination?, tabs: List<PhoneTab>, inSettings: Boolean): PhoneTab? = when {
@@ -304,7 +308,7 @@ internal fun PhoneNavigation(tab: Destination?, offline: Boolean, requests: () -
     val floating = style.floating
     val bar = if (floating) Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 6.dp)
         .phonePanel(phoneRaised, RoundedCornerShape((corners + 10).dp)).padding(5.dp)
-    else Modifier.fillMaxWidth().dockedBarPanel(phoneRaised, style)
+    else Modifier.fillMaxWidth().dockedBarPanel(phoneRaised, style, bottom = true)
     val gap = if (floating) 2.dp else 0.dp
     BoxWithConstraints(bar.selectableGroup()) {
         // Reflow only when targets and their gaps cannot fit.

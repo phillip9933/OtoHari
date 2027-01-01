@@ -22,9 +22,14 @@ final class SmartFadePlan {
         final int silenceMs, softMs;
         final boolean silentWindow;
         final double body, gain;
-        final float[] rms, peaks;
+        final float[] rms, peaks, pulse;
 
         Edge(long duration, float[] rms, float[] peaks, Double trackGainDb, double gain) {
+            this(duration, rms, peaks, trackGainDb, gain, null);
+        }
+
+        Edge(long duration, float[] rms, float[] peaks, Double trackGainDb, double gain, float[] pulse) {
+            this.pulse = pulse;
             this.duration = duration;
             this.rms = rms;
             this.peaks = peaks;
@@ -137,6 +142,7 @@ final class SmartFadePlan {
     final long tailEndMs;
     final int fadeOutMs, fadeInMs;
     final boolean rhythmic;
+    final boolean downbeat;
 
     // A delayed tick is still safe inside measured trailing silence.
     boolean canStart(long elapsed, long tolerance) {
@@ -153,8 +159,10 @@ final class SmartFadePlan {
         int max = tail.silentWindow && head.silentWindow ? 0 : (int) Math.max(0, Math.min(limitMs, window));
         int overlap, out, in;
         boolean beat = false;
+        int bar = 0;
         if (tail.softMs == 0 && head.softMs == 0 && tail.silenceMs == 0 && head.silenceMs == 0) {
-            overlap = rhythmicOverlap(tail, head, max);
+            bar = BarAlignment.overlap(tail.pulse, head.pulse, max);
+            overlap = bar > 0 ? bar : rhythmicOverlap(tail, head, max);
             beat = overlap >= 400;
             out = in = overlap;
         } else if (tail.softMs > 0 && head.softMs > 0) {
@@ -179,6 +187,7 @@ final class SmartFadePlan {
         fadeOutMs = Math.min(overlap, out);
         fadeInMs = in;
         rhythmic = beat && overlap >= 400;
+        downbeat = bar > 0;
     }
 
     // Four samples per short ramp, including a 20 ms segue at double speed.
@@ -189,10 +198,14 @@ final class SmartFadePlan {
         return (long) Math.max(3, Math.min(15, ramp / (4 * rate)));
     }
 
-    static final class Levels {
+    static final class Levels implements MixLevels {
         static final Levels OUTGOING_ONLY = new Levels(1, 0, 1);
         static final Levels INCOMING_ONLY = new Levels(0, 1, 1);
         final float outgoing, incoming, ceiling;
+
+        @Override public float getOutgoing() { return outgoing; }
+        @Override public float getIncoming() { return incoming; }
+        @Override public float getCeiling() { return ceiling; }
 
         private Levels(double outgoing, double incoming, double ceiling) {
             this.outgoing = (float) outgoing;

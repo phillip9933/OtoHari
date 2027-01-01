@@ -212,7 +212,7 @@ internal fun TrackCreditsDialog(
         val scroll = rememberScrollState()
         AlertDialog(
             onDismissRequest = close,
-            title = { Text("Credits & liner notes") },
+            title = { Text(language[InterfaceLabel.SongCredits]) },
             text = { Column(Modifier.verticalScroll(scroll), content = body) },
             confirmButton = {
                 val target = Modifier.focusProperties { canFocus = true }
@@ -241,10 +241,10 @@ internal fun TrackCreditsDialog(
             ) {
                 Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 20.dp)) {
                     SubpageHeader(
-                        title = "Credits & liner notes",
+                        title = language[InterfaceLabel.SongCredits],
                         backLabel = language[InterfaceLabel.Close],
                         back = close,
-                        eyebrow = "Track",
+                        eyebrow = language[InterfaceLabel.PinTrack],
                         showBack = false,
                         modifier = Modifier.padding(bottom = 8.dp),
                         trailing = {
@@ -278,6 +278,7 @@ private fun TrackCreditsContent(
     onRetry: () -> Unit
 ) {
     val context = LocalContext.current
+    val language = LocalLanguage.current.active
     val grouped = remember(payload) { payload.groupedByRole() }
     var selectedRole by remember(payload) { mutableStateOf<CreditRole?>(null) }
 
@@ -300,14 +301,14 @@ private fun TrackCreditsContent(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = lime)
-            Text("Loading credits & booklets…", color = muted, style = MaterialTheme.typography.bodySmall)
+            Text(language[InterfaceLabel.CreditsLoading], color = muted, style = MaterialTheme.typography.bodySmall)
         }
         return
     }
 
     if (payload.booklets.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Heading("Digital booklets")
+            Heading(language[InterfaceLabel.CreditsBooklets])
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
@@ -360,7 +361,7 @@ private fun TrackCreditsContent(
 
     if (payload.linerNotes.isNotBlank()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Heading("Liner notes")
+            Heading(language[InterfaceLabel.CreditsNotes])
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
@@ -382,7 +383,7 @@ private fun TrackCreditsContent(
 
     if (grouped.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Heading("Track credits")
+            Heading(language[InterfaceLabel.CreditsPeople])
             if (grouped.size > 1) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -391,7 +392,7 @@ private fun TrackCreditsContent(
                     FilterChip(
                         selected = selectedRole == null,
                         onClick = { selectedRole = null },
-                        label = { Text("All (${payload.credits.size})") },
+                        label = { Text("${language[InterfaceLabel.SavedAll]} (${payload.credits.size})") },
                         colors = phoneChipColors()
                     )
                     grouped.forEach { (role, entries) ->
@@ -493,17 +494,17 @@ private fun TrackCreditsContent(
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    when {
-                        offline -> "Extended credits and digital booklets are unavailable in offline mode."
-                        !payload.supported -> "This DroppedNeedle server does not expose extended track credits or digital booklets yet."
-                        else -> "No extended credits, liner notes, or digital booklets are attached to this track yet."
-                    },
+                    language[when {
+                        offline -> InterfaceLabel.CreditsOffline
+                        !payload.supported -> InterfaceLabel.CreditsUnavailable
+                        else -> InterfaceLabel.CreditsEmpty
+                    }],
                     color = muted,
                     style = MaterialTheme.typography.bodySmall
                 )
                 if (!offline) {
                     SecondaryButton(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
-                        Text("Check again")
+                        Text(language[InterfaceLabel.CheckAgain])
                     }
                 }
             }

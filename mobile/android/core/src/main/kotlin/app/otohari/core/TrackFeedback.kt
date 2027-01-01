@@ -32,6 +32,7 @@ data class PlaybackMark(val id: String, val field: FeedbackField, val value: Int
         else -> "Rate $star stars"
     }
 }
+@ConsistentCopyVisibility
 data class SongEdit internal constructor(val id: String, val field: FeedbackField, val value: Int,
     val state: FeedbackState, val revision: UUID = UUID.randomUUID()) {
     init {

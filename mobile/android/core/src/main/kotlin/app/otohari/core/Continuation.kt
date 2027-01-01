@@ -5,6 +5,7 @@ package app.otohari.core
  * A page may overlap existing songs. A changed total or an inconsistent cursor
  * invalidates the estimate without affecting playback or the next request.
  */
+@ConsistentCopyVisibility
 data class QueueExtent private constructor(val consumed: Int, val total: Int) {
     val remaining get() = total - consumed
 
@@ -47,8 +48,18 @@ class QueueCount(private val windowStart: Int, private val loaded: Int, remainin
 data class Continuation(val cursor: String, val favorites: Boolean, val recent: Boolean, val source: Pin?,
                         val term: String = "", val shuffle: Boolean = false, val filter: TrackFilter = TrackFilter(),
                         val account: AccountRules? = null, val serverOrder: ServerOrder? = null, val view: AlbumView = AlbumView.Mine,
-                        val extent: QueueExtent? = null) {
-    suspend fun load(session: DroppedNeedle.Session, limit: Int = 40) = session.tracks(favorites, cursor, source, recent, term, shuffle, filter, limit = limit, account = account, serverOrder = serverOrder, view = view)
+                        val extent: QueueExtent? = null, val ownedAlbumOnly: Boolean = false) {
+    // Keep the original server cursor. Filtering after each fetch preserves its sort
+    // and boundaries while excluding unowned tracks, even across an empty page.
+    fun forAlbum(partial: Boolean) = if (partial) copy(ownedAlbumOnly = true, extent = null) else this
+
+    suspend fun load(session: DroppedNeedle.Session, limit: Int = 40): TrackPage {
+        require(!ownedAlbumOnly || source?.kind == Kind.Album)
+        val page = session.tracks(favorites, cursor, source, recent, term, shuffle, filter, limit = limit,
+            account = account, serverOrder = serverOrder, view = view)
+        if (!ownedAlbumOnly) return page
+        return TrackPage(page.tracks.albumPlayback(partial = true), page.next)
+    }
 }
 
 data class QueuePage(val additions: List<Track>, val next: Continuation?, val fetched: QueueExtent? = null)

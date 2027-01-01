@@ -8,6 +8,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class JamTest {
+    @Test fun explainsRejectedQueueWithoutEnablingSharing() {
+        assertEquals(InterfaceLabel.JamQueueRadio, jamQueueHint(0, true, true))
+        assertEquals(InterfaceLabel.JamQueueLarge, jamQueueHint(501, false, true))
+        assertEquals(InterfaceLabel.JamQueuePartial, jamQueueHint(10, false, true))
+        assertEquals(InterfaceLabel.JamQueueEmpty, jamQueueHint(0, false, false))
+        assertEquals(InterfaceLabel.JamQueueUnavailable, jamQueueHint(500, false, false))
+    }
+
     private val calls = mutableListOf<Request>()
     private val me = """{"id":"self"}"""
     private val invite = """{"jam":null,"invites":[{"jam_id":"r1","host_name":"DJ","name":"Night"}]}"""
@@ -69,6 +77,8 @@ class JamTest {
     @Test fun onlyExplicitGuestChangesWriteAndCodeStaysOutsideQR() = runBlocking {
         val session = session(hostPage, me, off, off, hostPage, link, link, link, hostPage, """{"id":"r1"}""", off)
         val page = session.jams()!!
+        assertTrue(session.canManageJamGuests(page))
+        assertFalse(calls.any { it.url.encodedPath.endsWith("/jam/guests") })
         val closed = session.guestDoor(page)
         assertNull(closed.code)
         assertTrue(calls.all { it.method == "GET" })
@@ -91,6 +101,8 @@ class JamTest {
         assertTrue(calls.all { it.method == "GET" })
         val other = session(group, me)
         val member = other.jams()!!
+        assertFalse(other.canManageJamGuests(member))
+        assertFalse(other.canManageJamGuests(page))
         assertTrue(runCatching { other.guestDoor(member) }.exceptionOrNull() is JamChanged)
         assertTrue(runCatching { other.guestDoor(page) }.exceptionOrNull() is JamChanged)
         assertEquals(8, calls.size)

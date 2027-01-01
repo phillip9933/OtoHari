@@ -116,10 +116,12 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
         return
     }
     var audioDsp by remember(session) { mutableStateOf(false) }
-    if (audioDsp) {
+    val directDsp = !television && selection == SettingsTopic.Gain
+    if (audioDsp || directDsp) {
         PhoneEdgeBack("audio-dsp")
         AudioDspSettingsScreen(library, television) {
             audioDsp = false
+            if (directDsp) selection = null
         }
         return
     }
@@ -279,6 +281,8 @@ internal fun PlaybackSettings(session: DroppedNeedle.Session, library: LibraryPl
                     if (!television) {
                         PhoneSettingTitle(if (language == AppLanguage.en) "Volume and audio output" else language[InterfaceLabel.Volume])
                         PhoneOutputSettings(library)
+                        HorizontalDivider(color = muted.copy(alpha = .25f))
+                        OutputProfiles(library)
                     } else {
                         SpeakerButton(library)
                         PlayerVolume(library, television)
@@ -846,6 +850,18 @@ private fun GainControls(library: LibraryPlayer, television: Boolean, openAudioD
     if (television) Heading(title) else PhoneSettingTitle(title)
     Text("Balance track volume or preserve differences within an album.", color = muted)
     SettingChoice(television, title, ReplayGain.entries, sound.gain, { it.name }, library::setReplayGain)
+    if (!television && sound.gain == ReplayGain.Track) {
+        val measure by library.preferences.measureMissing.collectAsState()
+        val label = LocalLanguage.current.active[InterfaceLabel.MeasureMissingLoudness]
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(label, color = lettering)
+                Text(LocalLanguage.current.active[InterfaceLabel.MeasureMissingLoudnessHint], color = muted,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            ListeningSwitch(measure, library::setMeasureMissing, Modifier.semantics { contentDescription = label })
+        }
+    }
     if (television) {
         Key("Audio DSP & Output · ${audioDspSummaryValue(dsp, usb)}") { openAudioDsp() }
     } else {
@@ -863,50 +879,50 @@ internal fun EqualizerControls(library: LibraryPlayer, television: Boolean, open
     val usb by library.usbDacState.collectAsState()
     val language = LocalLanguage.current.active
     if (!television) {
-        PhoneSettingTitle(language[InterfaceLabel.Equalizer])
+        PhoneSettingTitle(language[InterfaceLabel.SignalEqualizer])
     }
     val sound = eq.curve
     val presets = SoundSettings.presets
     if (library.preferences.hasListener) {
-        Heading(LocalLanguage.current.active[InterfaceLabel.Preset])
-        Text("Saved for this listener on this device.", color = muted)
+        Heading(if (television) language[InterfaceLabel.Preset] else "Music preset")
+        Text("Start here for a quick change to the sound. This preset follows you across outputs.", color = muted,
+            style = MaterialTheme.typography.bodySmall)
         SettingChoice(television, language[InterfaceLabel.Preset], listOf("Off") + presets.keys, eq.music ?: "Off", { it }) {
             library.setMusicPreset(it.takeUnless { value -> value == "Off" })
         }
     }
-    Heading(if (television) language[InterfaceLabel.Equalizer] else "Output settings")
+    if (!television) {
+        HorizontalDivider(color = muted.copy(alpha = .25f))
+        OutputProfiles(library)
+        if (usb.bitPerfectActive) Text("USB bit-perfect playback bypasses local EQ and audio effects.", color = muted)
+        HorizontalDivider(color = muted.copy(alpha = .25f))
+        if (library.preferences.hasListener) {
+            if (eq.headphone == null) PeakProfile(library)
+            else Text("This correction replaces your manual parametric profile only on this output. Remove it to restore the manual profile.",
+                style = MaterialTheme.typography.bodySmall, color = muted)
+        }
+        return
+    }
+    Heading(language[InterfaceLabel.SignalEqualizer])
     val device = eq.output
     if (device != null) {
         Text("Last detected · " + device.name, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
         if (device.format.isNotEmpty()) Text(device.format, color = muted)
-        if (television) Key(if (eq.assigned) "Separate EQ on" else "Use separate EQ", eq.assigned) {
+        Key(if (eq.assigned) "Separate EQ on" else "Use separate EQ", eq.assigned) {
             library.setOutputProfile(device.key, !eq.assigned)
-        } else DownloadToggle("Use separate EQ", eq.assigned) { library.setOutputProfile(device.key, it) }
+        }
     }
-    Text(when {
-        eq.assigned -> "Changes apply to this output. Turn off separate EQ to return to the default."
-        device == null -> "Editing the device default. Start playback to set up a specific output."
-        else -> "Editing the default for outputs without their own EQ."
-    }, color = muted)
-    if (television) Key(if (sound.enabled) "Output EQ on" else "Output EQ off", sound.enabled) {
+    Text(if (eq.assigned) "Changes apply to this output." else "Editing the default for outputs without their own EQ.", color = muted)
+    Key(if (sound.enabled) "Output EQ on" else "Output EQ off", sound.enabled) {
         library.setOutputCurve(eq, sound.copy(enabled = !sound.enabled))
-    } else DownloadToggle("Enable output EQ", sound.enabled) {
-        library.setOutputCurve(eq, sound.copy(enabled = it))
     }
     if (!sound.enabled) {
-        if (television) {
-            Key("Audio DSP & Output · ${audioDspSummaryValue(dsp, usb)}") { openAudioDsp() }
-        } else {
-            Spacer(Modifier.height(6.dp))
-            SecondaryButton(onClick = openAudioDsp, modifier = Modifier.fillMaxWidth()) {
-                Text("Audio DSP & Output · ${audioDspSummaryValue(dsp, usb)}")
-            }
-        }
+        Key("Audio DSP & Output · " + audioDspSummaryValue(dsp, usb)) { openAudioDsp() }
         return
     }
     if (eq.music != null) Text("Both curves are combined with headroom for boosts.", color = muted)
     val selected = presets.entries.firstOrNull { it.value == sound.levels }?.key ?: "Custom"
-    if (television) Text(selected, color = lime) else Text("Output preset")
+    Text(selected, color = lime)
     SettingChoice(television, "Output preset", presets.keys.toList(), selected, { it }) {
         library.setOutputCurve(eq, sound.copy(levels = presets.getValue(it)))
     }
@@ -1053,11 +1069,18 @@ internal fun ServerConnectionSettings(
         probeResult = null
         val trimmed = lanDraft.trim()
         val effectiveAllowHttp = session.allowsLocalHttp && allowLocalHTTP
+        val savedNames = session.routeConfig.lanSSIDs
+        // Preserve names containing commas when editing an unrelated LAN setting.
+        val names = if (ssidsDraft == savedNames.joinToString(", ")) savedNames else ServerRouteConfig.parseSSIDs(ssidsDraft)
+        if (ssidsDraft.isNotBlank() && names.isEmpty()) {
+            errorMessage = "Enter a valid Wi-Fi name or clear the field to allow any network."
+            return
+        }
         val candidate = ServerRouteConfig(
             lanURL = trimmed.takeIf { it.isNotEmpty() },
             allowLocalHTTP = effectiveAllowHttp,
             mode = mode,
-            lanSSIDs = ServerRouteConfig.parseSSIDs(ssidsDraft),
+            lanSSIDs = names,
             bypassProxyOnLAN = bypassProxyOnLAN,
             attachProxyOnWAN = attachProxyOnWAN
         )
@@ -1328,31 +1351,44 @@ internal fun ServerConnectionSettings(
                 )
             }
 
-            OutlinedTextField(
-                value = ssidsDraft,
-                onValueChange = {
-                    ssidsDraft = it
+            if (routeState.network.ssid != null) {
+                OutlinedTextField(
+                    value = ssidsDraft,
+                    onValueChange = {
+                        ssidsDraft = it
+                        errorMessage = null
+                        savedNote = null
+                    },
+                    modifier = Modifier.fillMaxWidth().ownHorizontalDrag(),
+                    singleLine = true,
+                    label = { Text("LAN Wi-Fi names (optional)") },
+                    placeholder = { Text("HomeWiFi, StudioWiFi") },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() })
+                )
+                Text(
+                    "Separate names with commas. Leave blank to check LAN on any Wi-Fi network.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted
+                )
+            } else if (ssidsDraft.isNotBlank()) {
+                Text("Restricted Wi-Fi networks", style = MaterialTheme.typography.titleSmall, color = lettering)
+                Text(ssidsDraft, color = lettering)
+                Text(
+                    "Wi-Fi names are unavailable. Auto uses your remote server on Wi-Fi until a saved name can be matched.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted
+                )
+                val clearNames = {
+                    ssidsDraft = ""
                     errorMessage = null
                     savedNote = null
-                },
-                modifier = Modifier.fillMaxWidth().ownHorizontalDrag(),
-                singleLine = true,
-                label = { Text("LAN Wi-Fi SSIDs (optional)") },
-                placeholder = { Text("HomeWiFi, StudioWiFi") },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { focus.clearFocus() })
-            )
-            Text(
-                "Comma-separated Wi-Fi network names. Leave blank to check LAN on any Wi-Fi or wired network.",
-                style = MaterialTheme.typography.bodySmall,
-                color = muted
-            )
-            if (routeState.network.transport == ServerRouteNetwork.Transport.Wifi &&
-                routeState.network.ssid == null &&
-                ServerRouteConfig.parseSSIDs(ssidsDraft).isNotEmpty()
-            ) {
+                }
+                if (television) Key("Allow any Wi-Fi network", click = clearNames)
+                else SecondaryButton(onClick = clearNames, enabled = !saving) { Text("Allow any Wi-Fi network") }
+            } else if (session.routeConfig.lanSSIDs.isNotEmpty()) {
                 Text(
-                    "Wi-Fi network name is unavailable without location permission; leave SSIDs blank to allow any Wi-Fi network.",
+                    "Save LAN settings to allow automatic LAN checks on any Wi-Fi network.",
                     style = MaterialTheme.typography.bodySmall,
                     color = muted
                 )

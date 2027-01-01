@@ -108,12 +108,13 @@ private fun ColumnScope.LibraryContent(
     state.visits = visits
     LaunchedEffect(account, foreground, account.offlineOnly) {
         if (!foreground || account.offlineOnly) return@LaunchedEffect
-        suspend fun reconcile(refresh: Boolean) {
+        suspend fun reconcile(libraryEvent: Boolean = false) {
             try {
                 val latest = account.refreshAccess()
-                val different = state.access != latest
+                ensureActive()
+                if (!libraryEvent && state.access == latest) return
                 state.access = latest
-                if (refresh || different) state.libraryChanged()
+                state.libraryChanged()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: SessionExpired) {
@@ -122,11 +123,12 @@ private fun ColumnScope.LibraryContent(
                 /* Retain the last online account while reconnecting. */
             }
         }
-        reconcile(state.membershipRevision > 0)
+        // A prior local revision says nothing about changes while away. Keep the visible rows and scroll position.
+        reconcile()
         while (state.access != null && !account.offlineOnly) {
-            account.libraryEvents().collect { reconcile(true) }
+            account.libraryEvents().collect { reconcile(libraryEvent = true) }
             delay(60_000)
-            reconcile(false)
+            reconcile()
         }
     }
 
@@ -158,7 +160,7 @@ private fun ColumnScope.LibraryContent(
     }
     val showRequests = serverRequestsAllowed
     val gridTarget = state.gridTarget
-    val fullPreviewState = remember(gridTarget) { mutableStateOf(false) }
+    val fullPreviewState = remember(gridTarget) { mutableStateOf(PhoneHeaderMode.Separate) }
     // Subscribe here. Reading this only inside SideEffect left the editor insets
     // in place until the next unrelated playback update.
     val fullPreview = fullPreviewState.value
@@ -208,6 +210,25 @@ private fun ColumnScope.LibraryContent(
         state.expanded = pane != PlayerPane.Mini
         playerQueueState.value = pane == PlayerPane.Queue
     }
+    if (RequestAlerts.preview && !television && serverRequestsAllowed) {
+        LaunchedEffect(playlists.requestLane, foreground) {
+            if (!foreground || playlists.requestLane == null) return@LaunchedEffect
+            if (!account.mayCheckRequests) {
+                playlists.dismiss()
+                return@LaunchedEffect
+            }
+            state.words = false
+            state.closeSettings()
+            state.quickQueue = false
+            playerPane(PlayerPane.Mini)
+            state.recap = null
+            state.byEar = null
+            state.exploring = false
+            state.guide = null
+            state.releasePages = emptyList()
+            state.requests = true
+        }
+    }
     val collapsePlayer = playerReturn(state.expanded && !playerQueue && !television) { playerPane(PlayerPane.Mini) }
     val launchPlayer by rememberUpdatedState(openPlayer)
     var queueConnected by remember(library) { mutableStateOf(library.current != null) }
@@ -216,7 +237,6 @@ private fun ColumnScope.LibraryContent(
     val artworkState = remember(library, state.expanded) { mutableStateOf(false) }
     val artwork = artworkState.value
     val musicHistory = remember(library, artwork) { mutableStateOf(QuickHistory()) }
-    val playlistGrid = pages[Destination.Playlists].grid
     val availabilityState = remember(account, detail?.key, offline?.ready) { mutableStateOf(PlaylistAvailability.All) }
     val startSelectingState = remember(state.source) { mutableStateOf(false) }
 
@@ -518,18 +538,20 @@ private fun ColumnScope.LibraryContent(
     val lyricPanel = remember(account, state.expanded, custom, visual, television) {
         LyricPanel(custom?.item(PlayerField.Lyrics)?.lyricsMode ?: LyricsMode.Artwork, television)
     }
-    val overlayHeader = !television && custom?.overlayHeader == true && !lyricPanel.open
+    val playerHeader = custom?.phoneHeader(windowTarget(television), lyricPanel.open) ?: PhoneHeaderMode.Separate
     SideEffect {
         val visible = state.expanded && !playerQueue && !state.settings && gridTarget == null
         val finish = if (visible) custom?.item(PlayerField.Artwork)?.playerFinish else null
         val playerVisible = visible && current != null && !artwork && !state.words && !timerOpen &&
             !state.suggestions && state.radioTrack == null
+        val header = if (playerVisible) playerHeader else fullPreview
         onSurface(
             ArtworkSurface(
                 current?.artworkId.orEmpty(), visible,
                 !state.settings && (playerQueue || !state.expanded && (state.source.isQueue || state.quickQueue)),
                 finish ?: PlayerFinish.Theme,
-                fullPreview || playerVisible && (custom?.immersive == true || overlayHeader),
+                header != PhoneHeaderMode.Separate || playerVisible && custom?.immersive == true,
+                landscapeSkin = header == PhoneHeaderMode.Corner,
                 fullscreenFireplace = playerVisible && custom?.immersive == true && !television
             )
         )
@@ -760,10 +782,15 @@ private fun ColumnScope.LibraryContent(
         }
     }
 
-    val categoryPanelState = remember(tab, phoneSearch) { mutableStateOf<CategoryPanel?>(null) }
+    val categoryPanelState = remember(tab, phoneSearch, state.source.section?.key) { mutableStateOf<CategoryPanel?>(null) }
     val searchSongActionsState = remember(state.source, phoneSearch) { mutableStateOf(false) }
     val searchDisplay = if (phoneSearch) rememberSearchDisplay(home.storageKey, tab, pages[tab]) else null
-    val resultDisplay = searchDisplay?.value ?: pages[tab]
+    val displayPage = when {
+        !television && state.source.artistCollections ->
+            if (state.source.artistSection == ArtistSection.Related) Destination.Artists else Destination.Albums
+        else -> tab.categoryDisplayPage
+    }
+    val resultDisplay = searchDisplay?.value ?: pages[displayPage]
     val categoryGrid = resultDisplay.grid
     // DN returns the complete genre index. Filter it before selection, playback and display.
     val genreMinimumState = remember(tab, phoneSearch) { mutableIntStateOf(0) }
@@ -803,13 +830,13 @@ private fun ColumnScope.LibraryContent(
     val listenRequestState = remember(account, state.source) { mutableStateOf<LibraryPlayer.PlayRequest?>(null) }
     val listenActionState = remember(account, state.source) { mutableStateOf(ListenAction.Open) }
 
-    val categoryHeader = !television && !state.requests && !phoneSearch && state.source.searchable && state.source.section == null &&
-        state.fileSearch == null && tab in pages.settings
+    val categoryHeader = !television && !state.requests && !phoneSearch && detail == null &&
+        state.fileSearch == null && tab.categoryDisplayPage in pages.settings
     val categoryMode = categoryHeader && tab != Destination.Playlists
     val searchPage = phoneSearch && tab in listOf(Destination.Artists, Destination.Albums, Destination.Tracks, Destination.Genres)
     val playlistBrowser = categoryHeader && tab == Destination.Playlists
     val playlistShelves = when {
-        playlistBrowser -> rememberPlaylistShelves(picks, state.descendingPlaylists, state.playlistFilter)
+        playlistBrowser -> rememberPlaylistShelves(picks, state.folders.descending, state.playlistFilter, state.folders)
         phoneSearch && tab == Destination.Playlists -> rememberPlaylistShelves(picks, false)
         else -> null
     }
@@ -823,7 +850,7 @@ private fun ColumnScope.LibraryContent(
         !refreshing && state.page.next == null && !account.offlineOnly && store?.online != false && tracks.isNotEmpty()
     val missingAlbum by key(album, tracks, compareAlbum) {
         produceState(emptyList<MissingAlbumSong>()) {
-            if (compareAlbum && detail != null) value = optional(state.signOut) {
+            if (compareAlbum) value = optional(state.signOut) {
                 account.missingAlbumSongs(detail, album.profile, tracks)
             }.orEmpty()
         }
@@ -952,7 +979,6 @@ private fun ColumnScope.LibraryContent(
         resultDisplay = resultDisplay,
         searchDisplay = searchDisplay,
         categoryGrid = categoryGrid,
-        playlistGrid = playlistGrid,
         categoryHeader = categoryHeader,
         categoryMode = categoryMode,
         searchPage = searchPage,
@@ -1086,7 +1112,8 @@ private fun ColumnScope.LibraryContent(
     LibraryPlaylistDialogs(frame)
     if (LibraryPlaylistTools(frame)) return
     gridTarget?.let { target ->
-        GridEditor(library.preferences, target, television, onFullPreview = { fullPreviewState.value = it }) { state.gridTarget = null }
+        GridEditor(library.preferences, target, television, onFullPreview = { fullPreviewState.value = it },
+            fromPlayer = !state.settings) { state.gridTarget = null }
         return
     }
     if (state.historyOpen) {
@@ -1140,6 +1167,7 @@ private fun ColumnScope.LibraryContent(
                 state.search = state.source.query
                 state.restoreSearch = television
             }
+            playlistBrowser && state.folders.scoped -> state.folders.back()
             state.source.section != null || state.source.returnHome -> state.leaveSection()
             state.source.query.isNotEmpty() -> { state.search = ""; frame.submitSearch() }
             tab in Destination.library || tab == Destination.Added || tab == Destination.Downloads -> state.go(Destination.Library)
@@ -1308,14 +1336,15 @@ private fun ColumnScope.LibraryContent(
             }
         }
     }
-    if (state.requests) {
-        LibraryRequestsPage(frame)
-        return
+    val dockDestination = when {
+        state.requests -> null
+        fromSearch || state.fileSearch != null -> Destination.All
+        else -> tab
     }
 
     AdaptiveLibraryShell(
         adaptive = adaptive,
-        tab = if (fromSearch || state.fileSearch != null) Destination.All else tab,
+        tab = dockDestination,
         offline = account.offlineOnly || state.savedHome == true,
         downloads = store != null,
         inSettings = state.settings,
@@ -1323,7 +1352,10 @@ private fun ColumnScope.LibraryContent(
         settings = { state.settings = true },
         go = { state.selectRoot(it) }
     ) {
-        LibraryBrowseHeader(frame)
+        // On larger layouts measure the shared header before deciding whether
+        // there is enough height for the split player. A phone header pages with its section.
+        val phoneHeader = !television && !adaptive.isTabletLayout
+        if (!phoneHeader && !state.requests) LibraryBrowseHeader(frame)
         BoxWithConstraints(Modifier.weight(1f)) {
             val availableWidth = maxWidth
             val shelves = television && (onBoard || state.source.artistCollections || detail == null &&
@@ -1331,12 +1363,13 @@ private fun ColumnScope.LibraryContent(
                     tab == Destination.Albums || tab == Destination.Added || tab == Destination.Playlists))
             // The outer constraints now include the phone tab bar. The split deck
             // sits above it and still needs 370 dp of its own for all actions.
-            val wideSplit = !shelves && current != null && !television && adaptive.hasSplitPlayerPanel
-            val compactTabletSplit = !shelves && current != null && !television && !wideSplit &&
+            val canSplit = !shelves && !state.requests && current != null && !television
+            val wideSplit = canSplit && adaptive.hasSplitPlayerPanel
+            val compactTabletSplit = canSplit && !wideSplit &&
                 adaptive.isTabletLayout && adaptive.isLandscape && maxHeight >= 450.dp
             val tvSplit = !shelves && current != null && television && maxWidth >= 760.dp && maxHeight >= 370.dp
             val split = wideSplit || compactTabletSplit || tvSplit
-            val selecting = !categoryMode && inline?.rows != null
+            val selecting = !state.requests && !categoryMode && inline?.rows != null
             Column(Modifier.fillMaxSize()) {
                 PlayerReturnFocus(playerOriginState.value, split, current != null, headerFocus, consumed = { playerOriginState.value = null }) {
                     BrowseDock(floatingDock && !split && !selecting, controls = {
@@ -1346,7 +1379,7 @@ private fun ColumnScope.LibraryContent(
                             queue = { state.restoreShortcut = television; state.quickQueue = true },
                             restoreShortcut = state.restoreShortcut, restored = { state.restoreShortcut = false }
                         )
-                        if (!categoryMode && inline?.rows != null) {
+                        if (selecting) {
                             val removal = if (document != null && !localOnly && inline.rows === inlineSongs)
                                 remember(document, inlineSongs, playlistEdits) {
                                     document.visibleEntries(state.page.page?.playlistOrder, tracks, shownSongs)?.let { entries ->
@@ -1357,18 +1390,28 @@ private fun ColumnScope.LibraryContent(
                                 } else null
                             SelectionBar(
                                 inline, account, layout, library, state.signOut, { state.tool = PlaylistTool.Add(it) }, removal,
-                                manageDownloads = phoneOffline && inline.rows === inlineSongs
+                                manageDownloads = phoneOffline && inline.rows === inlineSongs, libraryChanged = state::libraryChanged,
+                                filePlaylists = if (playlistBrowser && state.folders.available) ({ pins ->
+                                    state.folders.sheet = FolderAction.File(pins)
+                                }) else null
                             )
                         } else if (!television && !adaptive.isTabletLayout) PhoneNavigation(
-                            if (fromSearch || state.fileSearch != null) Destination.All else tab,
+                            dockDestination,
                             account.offlineOnly || state.savedHome == true,
                             requests = { state.requests = true }, settings = { state.settings = true }, downloads = store != null
                         ) { state.selectRoot(it) }
                     }, allowDockedOverlay = !split && !selecting) {
                         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                             Column(Modifier.weight(1.12f)) {
-                                LibraryBrowseControls(frame)
-                                SelectionViewport(inline) { LibraryBrowseBody(frame, shelves) }
+                                SectionSwipeHost(account, library) {
+                                    if (state.requests) {
+                                        RequestList(account, library, television, foreground, state.signOut, playlists) { state.requests = false }
+                                    } else {
+                                        if (phoneHeader) LibraryBrowseHeader(frame)
+                                        LibraryBrowseControls(frame)
+                                        SelectionViewport(inline) { LibraryBrowseBody(frame, shelves) }
+                                    }
+                                }
                             }
                             if (wideSplit) {
                                 current?.let { track ->

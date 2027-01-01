@@ -37,19 +37,27 @@ internal fun ListeningMenu(expanded: Boolean, onDismissRequest: () -> Unit, cont
 
 @Composable
 internal fun EditorChoice(label: String, value: String, choices: List<String>, modifier: Modifier = Modifier,
+                          compact: Boolean = false,
                           extra: (@Composable (dismiss: () -> Unit) -> Unit)? = null, select: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(12.dp)
     Box(modifier) {
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).phonePanel(phoneRaised, shape)
             .clickable(role = Role.DropdownList, onClickLabel = label) { open = true }
-            .padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            .padding(horizontal = if (compact) 6.dp else 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            val arrow = @Composable {
+                Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.size(18.dp), tint = muted)
+            }
             Column(Modifier.weight(1f)) {
-                Text(label, color = muted, style = MaterialTheme.typography.labelSmall)
+                if (compact) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, Modifier.weight(1f), color = muted, style = MaterialTheme.typography.labelSmall,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    arrow()
+                } else Text(label, color = muted, style = MaterialTheme.typography.labelSmall)
                 Text(value, color = lettering, style = MaterialTheme.typography.titleSmall, maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
             }
-            Icon(painterResource(R.drawable.oh_chevron_down), null, Modifier.size(18.dp), tint = muted)
+            if (!compact) arrow()
         }
         val keyboard = LocalInputModeManager.current.inputMode == InputMode.Keyboard
         ListeningMenu(open, { open = false }) {

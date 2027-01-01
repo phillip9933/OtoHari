@@ -39,6 +39,7 @@ class WearBridge(
         var currentRating: Int = 0
         var feedbackFetchJob: Job? = null
         var publish: ((Boolean) -> Unit)? = null
+        lateinit var browser: WearLibraryHost
     }
 
     @Volatile
@@ -54,17 +55,26 @@ class WearBridge(
 
     init {
         transport.setCommandListener { json -> dispatchJson(json) }
+        transport.setLibraryListener(::browse)
     }
 
     fun setTransport(newTransport: WearTransport) {
         val previous = transport
         if (previous === newTransport) return
         previous.setCommandListener(null)
+        previous.setLibraryListener(null)
+        attached?.browser?.clear()
         transport = newTransport
         newTransport.setCommandListener { json -> dispatchJson(json) }
+        newTransport.setLibraryListener(::browse)
         if (attached != null) {
             lastPublishedJson?.let(newTransport::publishSnapshot)
         }
+    }
+
+    private fun browse(node: String, command: String, reply: (String) -> Unit) {
+        val target = attached ?: return reply(WearLibrary.UNAVAILABLE)
+        target.browser.onRequest(node, command, reply)
     }
 
     internal fun attach(
@@ -73,9 +83,11 @@ class WearBridge(
         library: LibraryPlayer,
         scope: CoroutineScope,
     ): AutoCloseable {
-        @Suppress("UNUSED_VARIABLE")
-        val appContext = context.applicationContext
+        attached?.browser?.clear()
         val current = Attachment(session, library, scope)
+        current.browser = hostWearLibrary(context.applicationContext, session, library, scope) {
+            attached === current && scope.isActive
+        }
         attached = current
         lastSnapshot = WearPlaybackSnapshot.Empty
         lastPublishedJson = null
@@ -266,6 +278,7 @@ class WearBridge(
         return AutoCloseable {
             observation.cancel()
             current.feedbackFetchJob?.cancel()
+            current.browser.clear()
             library.player.removeListener(listener)
             if (attached === current) {
                 playbackJob?.cancel()

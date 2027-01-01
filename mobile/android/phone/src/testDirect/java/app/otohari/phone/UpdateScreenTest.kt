@@ -51,6 +51,13 @@ class UpdateScreenTest {
 
     private fun tap(label: String) { ui.onNodeWithText(label).performScrollTo().performClick() }
 
+    @Test fun skippedAssetsDoNotImplyTheInstalledVersionIsCurrent() {
+        state = state.copy(available = null, offer = false, lastChecked = 1)
+        open()
+        ui.onNodeWithText("missing or duplicate phone APKs", substring = true).performScrollTo().assertIsDisplayed()
+        ui.onNodeWithText("Download update").assertDoesNotExist()
+    }
+
     @Test fun downloadCanBeCancelledAndPermissionNeverStartsAnInstall() {
         open()
         tap("Release notes for available update 2.1.0")

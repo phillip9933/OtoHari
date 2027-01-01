@@ -57,6 +57,12 @@ private fun PairAction(label: String, television: Boolean, primary: Boolean = fa
 internal fun directOptions(television: Boolean, allowed: Boolean, updates: PhoneUpdateSettings?) =
     updates?.takeIf { !television && allowed }
 
+internal fun pairingError(error: Exception, localHttp: Boolean, language: AppLanguage): String = when {
+    error is LinkFailure -> error.explanation
+    localHttp -> language[InterfaceLabel.HttpUnavailable]
+    else -> "Check your DN HTTPS address and app registration."
+}
+
 private fun addressField(value: String) = TextFieldValue(value, selection = TextRange(value.length))
 
 private enum class CredentialForm { Password, Token }
@@ -227,7 +233,7 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
         } catch (e: Exception) {
             ensureActive()
             if (step == PairStep.Idle) return@LaunchedEffect
-            error = (e as? LinkFailure)?.explanation ?: "Check your DN HTTPS address and app registration."
+            error = pairingError(e, allowHttp, language)
             cancel()
         }
     }
@@ -235,7 +241,10 @@ internal fun PairDevice(name: String, television: Boolean, clientID: String,
     fun withServer(action: () -> Unit) {
         if (base == null) {
             error = when {
-                allowHttp -> language[InterfaceLabel.HttpLocal]
+                allowHttp -> when (ServerAddress.localHttpIssue(server)) {
+                    ServerAddress.HttpIssue.UnsupportedHost -> language[InterfaceLabel.HttpLocal]
+                    ServerAddress.HttpIssue.InvalidAddress, null -> language[InterfaceLabel.HttpInvalid]
+                }
                 http && localHttpAllowed -> language[InterfaceLabel.HttpConsent]
                 else -> language[InterfaceLabel.HttpsRequired]
             }

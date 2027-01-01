@@ -86,6 +86,7 @@ internal class LibraryState(
     var requests by mutableStateOf(false)
     var smartTarget by mutableStateOf<Pin?>(null)
     var newPlaylist by mutableStateOf(false)
+    val folders = PhonePlaylistFolders(this)
     var playlistFilter by mutableStateOf<String?>(null)
     var smart by mutableStateOf(false)
     var managingSections by mutableStateOf(false)
@@ -206,7 +207,10 @@ internal class LibraryState(
         }
         val openingSearch = !television && !localBrowse && section == Destination.All && item == null
         val resume = if (openingSearch) searchReturn else null
-        if (item == null) searchCategory = resume?.first?.destination
+        if (item == null) {
+            if (section == Destination.Playlists || tab == Destination.Playlists) folders.clear()
+            searchCategory = resume?.first?.destination
+        }
         if (!television && localBrowse && section == Destination.All && item == null) {
             quickQueue = false
             openFiles()
@@ -497,7 +501,6 @@ internal class LibraryFrame(
     val resultDisplay: LibraryPageDisplay,
     val searchDisplay: SearchDisplayPreference?,
     val categoryGrid: Boolean,
-    val playlistGrid: Boolean,
     val categoryHeader: Boolean,
     val categoryMode: Boolean,
     val searchPage: Boolean,
@@ -788,7 +791,8 @@ internal class LibraryFrame(
     }
 
     fun resizePage(columns: Int) {
-        state.pages.save(mapOf(tab to state.pages[tab].copy(columns = columns)))
+        val page = tab.categoryDisplayPage
+        state.pages.save(mapOf(page to state.pages[page].copy(columns = columns)))
         state.scroll = LazyListState()
     }
 }

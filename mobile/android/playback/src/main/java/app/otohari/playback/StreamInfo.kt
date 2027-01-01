@@ -5,6 +5,7 @@ import androidx.media3.common.Format
 import app.otohari.core.audioDescription
 import app.otohari.core.SavedTrack
 import app.otohari.core.SignalFidelity
+import app.otohari.core.SoundSettings
 import app.otohari.core.Codec
 import app.otohari.core.StreamQuality
 
@@ -40,8 +41,23 @@ val SavedTrack.playbackSource: String
 
 data class StreamInfo(
     val source: String, val format: String, val delivery: StreamDelivery? = null,
-    val fidelity: SignalFidelity = SignalFidelity.Unknown
+    val fidelity: SignalFidelity = SignalFidelity.Unknown,
+    val sampleRate: Int = 0, val channels: Int = 0
 ) {
+    // The saved file and the decoder may have different rates. Never report a
+    // filter as active on an unknown feed or a format the engine bypasses.
+    fun signalSettings(configured: SoundSettings): SoundSettings {
+        // FilterBank skips individual zero-gain and out-of-band graphic filters.
+        // Parametric filters, in contrast, are accepted or bypassed together.
+        val graphic = configured.enabled && channels > 0 && configured.levels.indices.any {
+            configured.levels[it] != 0 && 2 * SoundSettings.bands[it] < sampleRate
+        }
+        val profile = configured.parametric?.takeIf {
+            channels in 1..8 && it.plan(sampleRate, enabled = true).bypass == null
+        }
+        return configured.copy(enabled = graphic, parametric = profile)
+    }
+
     val local get() = source == "Playback cache" || source == "Automatic download" || source == "Manual download"
     val converted get() = source == "Converted stream" || delivery?.response == "Live conversion"
     val original get() = source == "Original stream"
@@ -74,7 +90,8 @@ data class StreamInfo(
             }
             return StreamInfo(source, audioDescription(codec, format.sampleRate, format.channelCount,
                 depth, format.averageBitrate / 1000), if (saved != null) null else delivery,
-                SignalFidelity.from(codec, format.sampleRate, depth))
+                SignalFidelity.from(codec, format.sampleRate, depth),
+                format.sampleRate.coerceAtLeast(0), format.channelCount.coerceAtLeast(0))
         }
     }
 }

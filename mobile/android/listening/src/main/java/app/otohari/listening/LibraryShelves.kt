@@ -19,6 +19,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.otohari.core.*
 
+// Opening an album creates a new BrowseSource. The previous page retains the
+// listener's explicit collection selection, including when paging between albums.
+private val LibraryFrame.serverAlbum: Boolean
+    get() = state.history.lastOrNull()?.source?.albumView == AlbumView.Server &&
+        state.account.libraryAccess?.restricted == false
+
 @Composable
 internal fun ColumnScope.LibraryBrowseBody(frame: LibraryFrame, shelves: Boolean) {
     val state = frame.state
@@ -32,6 +38,7 @@ internal fun ColumnScope.LibraryBrowseBody(frame: LibraryFrame, shelves: Boolean
     val tab = frame.tab
     val detail = frame.detail
     val searchingFiles = state.fileSearch
+    if (frame.phoneOffline && frame.downloadTools) PhoneDownloadTools(frame)
 
     if (searchingFiles != null || frame.onBoard || frame.downloadedHome) key(searchingFiles, frame.downloadedHome) {
         LibraryBoard(
@@ -84,7 +91,8 @@ internal fun ColumnScope.LibraryBrowseBody(frame: LibraryFrame, shelves: Boolean
             BackHandler { frame.playlistEdits.editing = false }
             PlaylistEditBar(moves != null) { frame.playlistEdits.editing = false }
         }
-        val alphabet = frame.categoryMode && !frame.refreshing && state.ready &&
+        val alphabet = frame.categoryMode && source.section == null && source.destination != Destination.Added &&
+            !frame.refreshing && state.ready &&
             AlphabetJump.enabled(source.librarySort, frame.picks.size + frame.tracks.size)
         val browseLanguage = LocalLanguage.current.active
         val recentDisplay = if (source.isHome && state.layout.recent) {
@@ -281,7 +289,7 @@ private fun LazyListScope.libraryBrowsePrefixItems(frame: LibraryFrame, discover
             restored = { state.restored = null }, listen = frame::lookupListen
         )
     }
-    if (tab == Destination.Added && detail == null) item {
+    if (!frame.categoryHeader && tab == Destination.Added && detail == null) item {
         if (!source.returnHome) Key(LocalLanguage.current.active[InterfaceLabel.PinBackLibrary]) { frame.go(Destination.Library) }
         Heading(LocalLanguage.current.active[InterfaceLabel.SavedAdded])
     }
@@ -331,7 +339,7 @@ private fun LazyListScope.libraryBrowsePrefixItems(frame: LibraryFrame, discover
             if (television) discoverLinks()
         }
     }
-    source.section?.let { section ->
+    if (!frame.categoryHeader) source.section?.let { section ->
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Key(
@@ -369,6 +377,22 @@ private fun LazyListScope.libraryBrowsePrefixItems(frame: LibraryFrame, discover
     if (frame.savePlaylistOptions) source.devicePlaylist?.let { draft ->
         item { Key("Save as smart playlist") { state.smartInitial = draft; state.smart = true } }
     }
+    if (frame.playlistBrowser) {
+        val browser = state.folders
+        browser.notice?.let { note ->
+            item { Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(note, Modifier.weight(1f), color = muted)
+                TextButton({ browser.notice = null }) { Text("Close") }
+            } }
+        }
+        if (browser.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        if (browser.scoped && !browser.loading && state.playlistFilter == null && state.source.query.isEmpty()) {
+            itemsIndexed(browser.children, key = { _, folder -> "playlist-folder:" + folder.id }) { _, folder ->
+                PlaylistFolderRow(folder.name, { browser.select(folder.id) },
+                    { browser.sheet = FolderAction.Manage(folder) })
+            }
+        }
+    }
     if ((tab == Destination.Playlists || tab == Destination.All) && detail == null) item {
         if (!frame.playlistBrowser && !frame.phoneSearch) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (tab == Destination.Playlists) Key("New playlist") {
@@ -377,11 +401,41 @@ private fun LazyListScope.libraryBrowsePrefixItems(frame: LibraryFrame, discover
             if (television) Key("Smart playlists") { state.smart = true }
             Key("Mix Builder") { state.builder = MixSource.Library }
         }
-        if (frame.playlistBrowser && frame.picks.isNotEmpty() && frame.playlistSelection.isEmpty())
-            Text("No playlists match this filter.", color = muted)
+        if (frame.playlistBrowser && !state.folders.loading && frame.playlistSelection.isEmpty()) {
+            if (state.folders.scoped && source.query.isEmpty() && state.playlistFilter == null) {
+                if (state.folders.children.isEmpty()) Text("This folder is empty. Select playlists and choose Move to folder.", color = muted)
+            } else if (frame.picks.isNotEmpty()) Text("No playlists match this filter.", color = muted)
+        }
         if (state.page.playlistsIncomplete) {
             Text("Some playlists couldn’t load.", color = muted)
             Key("Retry playlists") { state.retry++ }
+        }
+    }
+}
+
+private val LibraryFrame.phoneTrackCollection: Boolean
+    get() = !state.television && when (detail?.kind) {
+        Kind.Genre, Kind.Similar, Kind.CustomMix -> true
+        else -> false
+    }
+
+@Composable
+private fun TrackCollectionHeader(frame: LibraryFrame, pin: Pin) {
+    val language = LocalLanguage.current.active
+    val state = frame.state
+    SubpageHeader(
+        title = pin.title, eyebrow = pin.label(language),
+        subtitle = if (pin.detail.isBlank()) null else pin.caption(language),
+        backLabel = language[InterfaceLabel.Back], back = state::backToList
+    ) {
+        PinButton(pin, state.home) { label, click ->
+            AlbumIcon(label, R.drawable.oh_pin, active = pin in state.home.layout, click = click)
+        }
+        if (pin.kind == Kind.Genre && (frame.tracks.isNotEmpty() || pin.libraryRadio != null || genreGuide(pin.id) != null)) {
+            AlbumIcon(language[InterfaceLabel.More], R.drawable.oh_ellipsis_vertical, raised = false) {
+                frame.shuffling = null
+                state.batch = frame.tracks
+            }
         }
     }
 }
@@ -416,13 +470,15 @@ private fun LazyListScope.libraryDetailHeaderItem(frame: LibraryFrame, pin: Pin)
                 rename = if (frame.document?.canRename == true) ({ frame.playlistEdits.rename = true }) else null,
                 artwork = if (frame.phonePlaylist && frame.savedBatch.isEmpty()) ({ LibraryCoverAction(frame, pin, pencil = true) }) else null
             )
+        } else if (frame.phoneTrackCollection) {
+            TrackCollectionHeader(frame, pin)
         } else if (!frame.phoneAlbum && !frame.phoneArtist) Row(verticalAlignment = Alignment.CenterVertically) {
             Key("Back", click = state::backToList)
             Text(pin.title, Modifier.weight(1f).padding(start = 10.dp), color = lime, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val candidate = if (store != null && state.ready && !state.failed) pin.remembering(tracks) else pin
             PinButton(candidate, home) { label, click -> Key(label, click = click) }
         }
-        if (!frame.phonePlaylist) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!frame.phonePlaylist && !frame.phoneTrackCollection) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (pin.hasCoverEditor) {
                 CollectionCover(account, home.gallery.art(pin.key).parts, Modifier.size(48.dp), pin = pin)
                 LibraryCoverAction(frame, pin)
@@ -473,8 +529,11 @@ private fun LazyListScope.libraryDetailHeaderItem(frame: LibraryFrame, pin: Pin)
             }
         }
         if (frame.phoneAlbum) {
+            val partial = !frame.serverAlbum && frame.album.profile?.mineTrackCount != null
+            val songs = frame.displayedAlbum.albumPlayback(partial, frame.serverAlbum)
+            val next = frame.albumNext?.forAlbum(partial || songs.size != frame.displayedAlbum.size)
             PhoneAlbumHeader(
-                account, pin, frame.album, tracks, frame.displayedAlbum.size, state.page.next != null,
+                account, pin, frame.album, tracks, songs.size, state.page.next != null,
                 sort = { frame.album.order = it; frame.shuffling = null; frame.shuffleError = null },
                 savedCount = frame.albumRows?.savedCount, availability = frame.availability,
                 filter = { frame.availability = it; frame.shuffling = null; frame.shuffleError = null },
@@ -484,12 +543,12 @@ private fun LazyListScope.libraryDetailHeaderItem(frame: LibraryFrame, pin: Pin)
                         store.savePagedAlbum(pin, tracks)
                     else if (frame.offline?.ready == true && !frame.offline.busy && !store.offlineOnly && frame.albumRows?.savedCount != tracks.size)
                         store.save(tracks)
-                    else state.batch = frame.displayedAlbum
+                    else state.batch = songs
                 }),
                 versions = { state.editions = true }, open = { frame.go(tab, it) },
-                play = { frame.shuffling = null; library.play(frame.displayedAlbum, 0, frame.albumNext) },
-                shuffle = { frame.shuffle(frame.displayedAlbum, source.takeIf { frame.albumNext != null && !it.isHome }) },
-                more = { frame.shuffling = null; state.batch = frame.displayedAlbum },
+                play = { frame.shuffling = null; library.play(songs, 0, next) },
+                shuffle = { frame.shuffle(songs, source.takeIf { next?.ownedAlbumOnly == false && !it.isHome }) },
+                more = { frame.shuffling = null; state.batch = songs },
                 artwork = state.albumTurn.artwork(pin, state.retry),
                 membership = { inlineMembership() }
             )
@@ -587,6 +646,7 @@ private fun LazyListScope.libraryPinnedHomeSection(frame: LibraryFrame, shelves:
     val id = ShelfDisplay.PINS
     val display = home.displays[id]?.let { frame.adaptive.adaptShelfDisplay(it) }
     val pins = layout.pins.map { Pick(it, "Pinned") }
+    val folderPins = if (!television && state.folders.available && state.savedHome != true) home.folderPins else emptyMap()
     val restorePin = state.restored?.takeIf { it.shelf == "pins" }?.key
     fun browsePin(pin: Pin, batch: List<Track>? = null) {
         val preview = display?.takeIf { id !in state.opened }
@@ -657,17 +717,17 @@ private fun LazyListScope.libraryPinnedHomeSection(frame: LibraryFrame, shelves:
             Text(LocalLanguage.current.active[InterfaceLabel.PinUpdating], color = muted)
         }
         if (home.canEdit && !home.canPin) Text(LocalLanguage.current.active[InterfaceLabel.PinUnavailable], color = muted)
-        else if (pins.isEmpty() && (television || frame.requested.isEmpty() && !layout.recent && home.filters.onBoard(true).isEmpty())) {
+        else if (pins.isEmpty() && folderPins.isEmpty() && (television || frame.requested.isEmpty() && !layout.recent && home.filters.onBoard(true).isEmpty())) {
             Text(LocalLanguage.current.active[InterfaceLabel.PinHint], color = muted)
         }
-        if (!television && pins.isNotEmpty()) {
+        if (!television && (pins.isNotEmpty() || folderPins.isNotEmpty())) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     if (display != null) PhoneSection(LocalLanguage.current.active[InterfaceLabel.HomePinned], id in state.opened) {
                         state.toggleSection(id)
                     } else Heading(LocalLanguage.current.active[InterfaceLabel.HomePinned])
                 }
-                if (home.canPin) TextButton({ state.arrangingPins = true; state.editing = true }) {
+                if (home.canPin && pins.isNotEmpty()) TextButton({ state.arrangingPins = true; state.editing = true }) {
                     Icon(painterResource(R.drawable.oh_sliders_horizontal), null, Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(LocalLanguage.current.active[InterfaceLabel.PinArrange])
@@ -690,6 +750,12 @@ private fun LazyListScope.libraryPinnedHomeSection(frame: LibraryFrame, shelves:
                 }
             }
         }
+    }
+    itemsIndexed(folderPins.entries.toList(), key = { _, pin -> "home-folder:" + pin.key }) { _, pin ->
+        PlaylistFolderRow(pin.value, {
+            frame.go(Destination.Playlists)
+            state.folders.openPin(pin.key)
+        }, { home.pinFolder(pin.key, null) }, pinned = true)
     }
     if (display != null && id !in state.opened) {
         shelfPreview(
@@ -961,6 +1027,8 @@ private fun LazyListScope.libraryShelvesSection(
                                     account, home, pick, frame.categoryGrid, compact = frame.resultDisplay.compact, play = frame.playPlaylist,
                                     select = if (frame.selectable != null && pick.pin.selectableCollection) hold else null,
                                     manage = { state.managePlaylist(pick.pin) },
+                                    file = if (frame.playlistBrowser && state.folders.available && pick.pin.kind == Kind.Playlist)
+                                        ({ state.folders.sheet = FolderAction.File(pick.pin) }) else null,
                                     open = { frame.choose(line * width + column, "rows:$rowID", rows, width) }
                                 )
                             }
@@ -975,7 +1043,7 @@ private fun LazyListScope.libraryShelvesSection(
                 restoreKey = state.restored?.takeIf { it.shelf == "rows:$rowID" }?.key,
                 onRestored = { state.restored = null }, manage = if (tab == Destination.Playlists) state::managePlaylist else null
             ) { index, _ -> frame.choose(index, "rows:$rowID", rows) }
-        } else if (frame.categoryMode || frame.phoneSearch) {
+        } else if (frame.categoryMode || frame.phoneSearch || frame.phoneArtist && source.artistCollections) {
             val top = frame.phoneSearch && tab == Destination.All
             val isGrid = if (top) frame.resultDisplay.grid else frame.categoryGrid
             if (top) item { Heading(name) }
@@ -987,7 +1055,7 @@ private fun LazyListScope.libraryShelvesSection(
                             val pick = rows.getOrNull(line * frame.categoryColumns + cell)
                             if (pick != null) {
                                 val ring = if (store != null) collectionDownloadRingState(frame.offline, pick.pin, pick.tracks) else null
-                                val badge = if (showBadges && isGrid && (pick.pin.kind == Kind.Album || pick.pin.kind == Kind.Track))
+                                val badge = if (showBadges && (pick.pin.kind == Kind.Album || isGrid && pick.pin.kind == Kind.Track))
                                     codecBadgeForPick(pick, frame.offline, compact = true) else null
                                 Box(Modifier.fillMaxWidth()) {
                                     SelectionCell(
@@ -998,7 +1066,10 @@ private fun LazyListScope.libraryShelvesSection(
                                         if (top) PhoneLibraryHit(
                                             account, home, pick.pin, frame.resultDisplay,
                                             hold.takeIf { frame.selectable != null && pick.pin.selectableCollection }, open
-                                        ) else CategoryCollection(account, pick, frame.categoryGrid, home, frame.resultDisplay.compact, hold, open)
+                                        ) else CategoryCollection(
+                                            account, pick, frame.categoryGrid, home, frame.resultDisplay.compact,
+                                            ring, badge, hold, open
+                                        )
                                     }
                                     if (isGrid) ArtDownloadAndCodecBadges(ring, badge)
                                 }
@@ -1042,8 +1113,15 @@ private fun LazyListScope.libraryShelvesSection(
                     }
                     if (tab == Destination.Playlists && pick.pin.hasCoverEditor)
                         LabeledKey("⋯", "Manage " + pick.pin.title) { state.managePlaylist(pick.pin) }
-                    PinButton(if (store != null) pick.pin.remembering(pick.tracks) else pick.pin, home) { label, click ->
-                        Key(label, click = click)
+                    val candidate = if (store != null) pick.pin.remembering(pick.tracks) else pick.pin
+                    PinButton(candidate, home) { label, click ->
+                        if (television) Key(label, click = click)
+                        else {
+                            val pinned = candidate in home.layout
+                            val action = if (pinned) InterfaceLabel.UnpinNamed else InterfaceLabel.PinNamed
+                            AlbumIcon(browseLanguage[action].replace("{title}", candidate.title),
+                                R.drawable.oh_pin, raised = false, active = pinned, click = click)
+                        }
                     }
                 }
             }
@@ -1112,20 +1190,16 @@ private fun LazyListScope.libraryStatusSection(
             if (frame.phoneOffline) PhoneOfflineHeader(
                 frame.shelf, frame.localSongs.size, { frame.shelf = it }, frame.offlineFilter, { frame.offlineFilter = it }
             ) {
-                frame.downloadTools = !frame.downloadTools
+                frame.downloadTools = true
             }
             TransferStatus(store, offline)
             UnfinishedDownloads(store, offline)
             EditStatus(store)
             offline.message?.let { Text(it, color = muted) }
-            if (television || frame.downloadTools) {
-                @Composable fun tools() {
-                    Text("${offline.songs.size} saved · ${storageSize(offline.songs.sumOf { it.bytes })}", color = muted)
-                    if (frame.phoneOffline) MenuAction(false, R.drawable.oh_search, "Search downloads") { state.openFiles(frame.offlineFilter) }
-                    DownloadCollections(store, state.layout.smart, home.filters, television, { state.downloadDraft = it }) { library.play(it, 0) }
-                    DownloadMaintenance(store, offline, television)
-                }
-                if (frame.phoneOffline) StoragePanel { tools() } else tools()
+            if (television) {
+                Text("${offline.songs.size} saved · ${storageSize(offline.songs.sumOf { it.bytes })}", color = muted)
+                DownloadCollections(store, state.layout.smart, home.filters, true, { state.downloadDraft = it }) { library.play(it, 0) }
+                DownloadMaintenance(store, offline, true)
             }
             if (offline.songs.isNotEmpty()) {
                 if (frame.phoneOffline) OfflineSongFilter(frame.localFilter) { frame.localFilter = it }
@@ -1140,7 +1214,7 @@ private fun LazyListScope.libraryStatusSection(
     if (store != null && detail != null && frame.savedBatch.isNotEmpty()) item {
         if (frame.phonePlaylist) Text(
             "Only downloaded tracks from the last sync will play.",
-            color = muted, style = MaterialTheme.typography.bodyMedium
+            Modifier.padding(bottom = 8.dp), color = muted, style = MaterialTheme.typography.bodyMedium
         )
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             PrimaryButton(onClick = {
@@ -1157,8 +1231,9 @@ private fun LazyListScope.libraryStatusSection(
         // separate from the live playlist and address repeated songs by occurrence.
         item {
             if (frame.smartLimit) Text("More than 10,000 matches. Narrow the rules to continue.")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Key(LocalLanguage.current.active[InterfaceLabel.PinLoadRetry]) { state.retry++ }
+            FlowRow(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PhoneRetryButton(LocalLanguage.current.active[InterfaceLabel.PinLoadRetry]) { state.retry++ }
                 TextButton(onClick = { frame.go(Destination.Downloads) }) { Text("Open downloads", color = lime) }
             }
         }
@@ -1173,7 +1248,8 @@ private fun LazyListScope.libraryStatusSection(
         }
     } else if (state.failed && state.page.next == null) item {
         if (frame.smartLimit) Text("More than 10,000 matches. Narrow the rules to continue.")
-        if (frame.phoneSearch) PhoneSearchFailure({ state.retry++ }, if (store == null) null else ({ state.openFiles(source.query) }))
+        if (frame.phoneSearch) PhoneLoadFailure(LocalLanguage.current.active[InterfaceLabel.SearchFailed],
+            downloads = if (store == null) null else ({ state.openFiles(source.query) })) { state.retry++ }
         else Key(LocalLanguage.current.active[InterfaceLabel.PinLoadRetry]) { state.retry++ }
         if (store != null && !frame.smartLimit) state.layout.smart.firstOrNull { it.pin.key == detail?.key }?.let { list ->
             OfflineSmartButton(store, list) { library.play(it, 0) }
@@ -1214,10 +1290,21 @@ private fun LazyListScope.libraryStatusSection(
     else if (frame.discover && frame.discoverNotice == null && discoverRowsEmpty &&
         (requested.isEmpty() || !frame.loadingShelves && requested == state.loadedShelves && state.extras.unavailable.isEmpty())
     ) item {
-        Text(LocalLanguage.current.active[InterfaceLabel.DiscoverEmpty], color = muted)
+        val language = LocalLanguage.current.active
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(language[InterfaceLabel.DiscoverEmpty], color = muted)
+            if (!television && home.canEdit) SecondaryButton(onClick = { state.editing = true }) {
+                Icon(painterResource(R.drawable.oh_pencil), null, Modifier.size(18.dp))
+                Text(language[InterfaceLabel.DiscoverEdit], Modifier.padding(start = 6.dp))
+            }
+        }
     } else if (detail?.kind == Kind.Mix && tracks.isEmpty()) item {
         Text(LocalLanguage.current.active[InterfaceLabel.MixDailyEmpty], color = muted)
         Key(LocalLanguage.current.active[InterfaceLabel.MixRefresh]) { state.retry++ }
+    } else if (frame.categoryMode && source.section != null && frame.picks.isEmpty() &&
+        tracks.isEmpty() && state.page.next == null
+    ) item {
+        Text(boardLanguage[InterfaceLabel.SearchNoMatch], color = muted)
     } else if (frame.categoryMode && tab == Destination.Favorites && tracks.isEmpty() && state.page.next == null) item {
         EmptyFavorites(source.query.isNotEmpty() || source.hasLibraryFilters || source.account != null) {
             state.search = ""
@@ -1236,9 +1323,9 @@ private fun LazyListScope.libraryStatusSection(
                 state.page.owned != null -> "No library releases of this type."
                 detail?.kind == Kind.Artist -> "No matches in your library for " + source.artistSection.label + "."
                 tab == Destination.All && detail == null && source.query.isBlank() -> "Search artists, albums and tracks together."
-                frame.localOnly && (offline?.ready != true || frame.matches == null) -> "Checking downloads…"
+                frame.localOnly && (offline?.ready != true || frame.matches == null) -> boardLanguage[InterfaceLabel.SavedChecking]
+                frame.phoneOffline -> boardLanguage[if (frame.localQuery.isEmpty() && frame.localFilter == null) frame.shelf.empty else InterfaceLabel.OfflineNoMatch]
                 frame.localOnly && frame.localFilter != null -> "No matches in saved ratings and favorites."
-                frame.phoneOffline -> if (frame.localQuery.isEmpty()) frame.shelf.empty else "No matching songs."
                 frame.localOnly && source.query.isEmpty() -> "Use More on a song to save it here."
                 source.query.isNotEmpty() -> LocalLanguage.current.active[InterfaceLabel.SearchNoMatch]
                 else -> LocalLanguage.current.active[InterfaceLabel.HomeNoMusic]
@@ -1277,22 +1364,28 @@ private fun LazyListScope.libraryTracksSection(frame: LibraryFrame, shelves: Boo
     ) item {
         if (source.artistSection == ArtistSection.Appearances) Heading("Guest tracks")
         if (!frame.phoneSearch && tab == Destination.All && detail == null) Heading("Tracks")
-        if (frame.phoneSearch || frame.phoneOffline || (frame.phoneDaily && daily != null)) {
+        if (frame.phoneSearch || frame.phoneOffline || frame.phoneTrackCollection || (frame.phoneDaily && daily != null)) {
             PlaylistTransport(
                 tracks.size, true, frame.shuffleControl(null),
                 play = { frame.shuffling = null; library.play(tracks, 0, frame.more) },
                 shuffle = { frame.shuffle(tracks, source.takeIf { frame.more != null }) },
-                refresh = null, refreshing = false, more = { frame.shuffling = null; state.batch = tracks }
+                refresh = null, refreshing = false,
+                more = if (detail?.kind == Kind.Genre) null else ({ frame.shuffling = null; state.batch = tracks })
             )
         } else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Key(boardLanguage[InterfaceLabel.Play]) { frame.shuffling = null; library.play(tracks, 0, frame.more) }
-            Key(boardLanguage[frame.shuffleControl(null).label]) {
-                frame.shuffle(tracks, source.takeIf { frame.more != null && !it.isHome })
+            val partial = detail?.kind == Kind.Album && !frame.serverAlbum && album.profile?.mineTrackCount != null
+            val songs = if (detail?.kind == Kind.Album) tracks.albumPlayback(partial, frame.serverAlbum) else tracks
+            val next = frame.more?.forAlbum(partial || songs.size != tracks.size)
+            if (songs.isNotEmpty()) {
+                Key(boardLanguage[InterfaceLabel.Play]) { frame.shuffling = null; library.play(songs, 0, next) }
+                Key(boardLanguage[frame.shuffleControl(null).label]) {
+                    frame.shuffle(songs, source.takeIf { next?.ownedAlbumOnly == false && !it.isHome })
+                }
             }
             if (daily == null) {
                 Text(if (tracks.size == 1) "1 track" else "${tracks.size} tracks", Modifier.weight(1f), color = muted, fontSize = 13.sp)
             } else Spacer(Modifier.weight(1f))
-            Key(boardLanguage[InterfaceLabel.MorePick]) { frame.shuffling = null; state.batch = tracks }
+            Key(boardLanguage[InterfaceLabel.MorePick]) { frame.shuffling = null; state.batch = songs }
         }
     }
     if (!frame.phonePlaylist && !frame.phoneAlbum && !frame.phoneArtist &&
@@ -1325,15 +1418,24 @@ private fun LazyListScope.libraryTracksSection(frame: LibraryFrame, shelves: Boo
             showPin = false, songMenu = frame.shelfSongMenu
         ) { index, _ -> library.play(tracks, index, frame.more) }
     } else if (frame.phoneAlbum && detail != null) itemsIndexed(frame.displayedAlbum) { index, track ->
-        val info = album.trackInfo(track, detail, state.page.page?.serverPlays?.get(track.id))
+        val info = album.trackInfo(track, detail, state.page.page?.serverPlays?.get(track.id), LocalLanguage.current.active)
         val position = track.trackNumber ?: (tracks.indexOf(track) + 1)
         SelectionCell(frame.inlineSongs, index) { hold ->
-            PhoneAlbumTrack(
-                track, position, index == frame.playingRow, info, album,
-                play = { frame.shuffling = null; library.play(frame.displayedAlbum, index, frame.albumNext) },
-                select = hold,
-                more = { frame.shuffling = null; state.actions = track }
-            )
+            PaperRow(index == 0, index == frame.displayedAlbum.lastIndex) {
+                PhoneAlbumTrack(
+                    track, position, index == frame.playingRow, info, album,
+                    play = {
+                        frame.shuffling = null
+                        val partial = !frame.serverAlbum && album.profile?.mineTrackCount != null
+                        val songs = frame.displayedAlbum.albumPlayback(partial, frame.serverAlbum)
+                        val target = songs.indexOfFirst { it.id == track.id }
+                        if (target < 0) library.play(listOf(track), 0)
+                        else library.play(songs, target, frame.albumNext?.forAlbum(partial || songs.size != frame.displayedAlbum.size))
+                    },
+                    select = hold,
+                    more = { frame.shuffling = null; state.actions = track }
+                )
+            }
         }
     } else if (frame.playlistOrder != null) items(frame.playlistOrder.size) { position ->
         when (val slot = frame.playlistOrder[position]) {
@@ -1373,7 +1475,7 @@ private fun LazyListScope.libraryTracksSection(frame: LibraryFrame, shelves: Boo
                 play = { frame.shuffling = null; library.play(tracks, index, frame.more) },
                 select = hold, more = { frame.shuffling = null; state.actions = song })
         }
-    } else if (frame.phoneRadio) itemsIndexed(tracks) { index, song ->
+    } else if (frame.phoneRadio || frame.phoneTrackCollection) itemsIndexed(tracks) { index, song ->
         SelectionCell(frame.inlineSongs, index) { hold ->
             CategoryTrack(
                 account, song, song.artist, index == frame.playingRow, grid = false,
@@ -1431,6 +1533,7 @@ private fun LazyListScope.libraryTracksSection(frame: LibraryFrame, shelves: Boo
                 }.joinToString("  ·  ")
                 MusicRow(
                     title, subtitle, active,
+                    leading = if (frame.phoneOffline) ({ QueueCover(library, track, 44, cacheOnly = true) }) else null,
                     hold = if (!television) hold else ({
                         frame.shuffling = null
                         state.selection = TrackSelection(tracks, index)
@@ -1439,7 +1542,10 @@ private fun LazyListScope.libraryTracksSection(frame: LibraryFrame, shelves: Boo
                     frame.shuffling = null
                     library.play(tracks, index, frame.more)
                 }
-                if (frame.phoneArtist || frame.phoneOffline) AlbumIcon("More", R.drawable.oh_ellipsis_vertical, raised = false) {
+                if (frame.phoneArtist || frame.phoneOffline) AlbumIcon(
+                    if (frame.phoneOffline) boardLanguage[InterfaceLabel.QueueMoreFor].replace("{song}", track.title) else "More",
+                    R.drawable.oh_ellipsis_vertical, raised = false
+                ) {
                     frame.shuffling = null
                     state.actions = track
                 } else Key(boardLanguage[InterfaceLabel.MorePick]) { frame.shuffling = null; state.actions = track }
@@ -1466,6 +1572,9 @@ private fun LazyListScope.libraryTracksSection(frame: LibraryFrame, shelves: Boo
             }
         }
         item { AlbumFooter(album.notes, tracks, frame.phoneAlbum) }
+        if (!account.offlineOnly && library.downloads?.online != false) item {
+            SimilarAlbumsByEar(account, detail.id, album.profile?.place, signOut) { frame.go(tab, it) }
+        }
     }
     if (frame.inlineCatalogEnabled) {
         val libraryArtistIds = frame.picks.mapNotNullTo(mutableSetOf()) { pick ->

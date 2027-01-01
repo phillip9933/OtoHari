@@ -27,6 +27,7 @@ class HomeLayout private constructor(val pins: List<Pin>, val recent: Boolean, v
         }
     }
 
+    @ConsistentCopyVisibility
     data class PinnedPlan internal constructor(val pin: Pin, val mix: LibraryMix?) {
         suspend fun load(session: DroppedNeedle.Session): List<Track> =
             if (mix == null && pin.kind == Kind.Radio) session.openRadio(pin, pin.lastBatch)
