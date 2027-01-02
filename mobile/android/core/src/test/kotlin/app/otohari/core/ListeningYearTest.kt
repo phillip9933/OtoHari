@@ -9,8 +9,10 @@ class ListeningYearTest {
     @Test fun homeTicketUsesTheLocalSeason() {
         assertEquals(null, homeTicketYear(2026, 11, 30))
         assertEquals(2026, homeTicketYear(2026, 12, 1))
-        assertEquals(2026, homeTicketYear(2027, 1, 15))
-        assertEquals(null, homeTicketYear(2027, 1, 16))
+        assertEquals(2026, homeTicketYear(2026, 12, 31))
+        assertNull(homeTicketYear(2027, 1, 1))
+        for (month in 1..11) assertNull(homeTicketYear(2027, month, 15))
+        assertEquals(2027, homeTicketYear(2027, 12, 1))
     }
 
     private val calls = mutableListOf<Request>()

@@ -1,7 +1,6 @@
 package app.otohari.listening
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,11 +22,39 @@ import androidx.compose.ui.unit.dp
 import app.otohari.core.*
 
 @Composable
+internal fun GenreSection(title: String, rows: List<Pick>, showShortcuts: Boolean, find: () -> Unit,
+                         select: (DiscoverGuide) -> Unit) {
+    val language = LocalLanguage.current.active
+    Column {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f).semantics { heading() }, color = lime,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            TextButton(onClick = find) {
+                Icon(painterResource(R.drawable.oh_search), null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(language[InterfaceLabel.DiscoverFindGenre])
+            }
+        }
+        if (showShortcuts) {
+            val choices = remember(rows) { GenreDirectory.preview(rows) }
+            ShortcutGrid(television = false) {
+                for (name in choices) LibraryShortcut(false, name, R.drawable.oh_tags) {
+                    genreGuide(name)?.let(select)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun ColumnScope.FindGenre(rows: List<Pick>, television: Boolean, select: (DiscoverGuide) -> Unit, close: () -> Unit) {
     val language = LocalLanguage.current.active
     var term by remember { mutableStateOf("") }
     val focus = remember { FocusRequester() }
-    val target = genreGuide(term)
+    val directory = remember(rows, television) { if (television) null else GenreDirectory(rows) }
+    val result = remember(directory, term) { directory?.search(term) }
+    val matches = result?.names.orEmpty()
+    val target = genreGuide(result?.exact ?: term)
     BackHandler(onBack = close)
     if (television) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -44,36 +71,44 @@ internal fun ColumnScope.FindGenre(rows: List<Pick>, television: Boolean, select
         }
     }
     OutlinedTextField(term, { term = it }, Modifier.fillMaxWidth().padding(vertical = 6.dp).focusRequester(focus),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape((LocalDeviceStyle.current?.corners ?: 12).dp),
+        leadingIcon = if (television) null else ({ Icon(painterResource(R.drawable.oh_search), null, tint = muted) }),
+        trailingIcon = if (television || term.isEmpty()) null else ({
+            AlbumIcon(language[InterfaceLabel.ClearSearch], R.drawable.oh_x, raised = false) { term = "" }
+        }),
         label = { Text(language[InterfaceLabel.GenreInput]) }, singleLine = true, isError = term.isNotBlank() && target == null,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { target?.let(select) }))
     if (term.isNotBlank() && target == null) Text(language[InterfaceLabel.GenreInvalid], color = MaterialTheme.colorScheme.error)
-    if (target != null) {
-        if (television) Key(language[InterfaceLabel.GenreBrowse], true) { select(target) }
-        else PrimaryButton(onClick = { select(target) }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).heightIn(min = 48.dp)) {
+    if (television) {
+        if (target != null) Key(language[InterfaceLabel.GenreBrowse], true) { select(target) }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp)) {
+            items(rows.filter { it.pin.title.contains(term.trim(), ignoreCase = true) }) { pick ->
+                genreGuide(pick.pin.id)?.let { option -> Key(option.title) { select(option) } }
+            }
+        }
+        LaunchedEffect(Unit) { withFrameNanos { }; focus.requestFocus() }
+        return
+    }
+    if (target != null && matches.isEmpty()) {
+        PrimaryButton(onClick = { select(target) }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).heightIn(min = 48.dp)) {
             Icon(painterResource(R.drawable.oh_tags), null, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text(language[InterfaceLabel.GenreBrowse], fontWeight = FontWeight.Bold)
         }
     }
-    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (television) 6.dp else 8.dp),
-        contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp + if (television) 0.dp else LocalDockInset.current)) {
-        items(rows.filter { it.pin.title.contains(term.trim(), ignoreCase = true) }) { pick ->
-            genreGuide(pick.pin.id)?.let { option ->
-                if (television) Key(option.title) { select(option) }
-                else Surface(onClick = { select(option) }, modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp), color = panel,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(painterResource(R.drawable.oh_tags), null, Modifier.size(18.dp), tint = lime)
-                        Text(option.title, Modifier.weight(1f), color = lettering, fontWeight = FontWeight.Medium)
-                        Icon(painterResource(R.drawable.oh_chevron_right), null, Modifier.size(18.dp), tint = muted)
-                    }
+    key(term) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(top = 8.dp, bottom = 20.dp + LocalDockInset.current)) {
+            items(matches, key = { it }) { name ->
+                DirectoryLink(name, R.drawable.oh_tags) { genreGuide(name)?.let(select) }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = .38f))
+            }
+            if (target != null && result?.exact == null && matches.isNotEmpty()) item {
+                DirectoryLink(language[InterfaceLabel.GenreSearchAction].replace("{term}", target.title), R.drawable.oh_search) {
+                    select(target)
                 }
             }
         }
     }
-    if (television) LaunchedEffect(Unit) { withFrameNanos { }; focus.requestFocus() }
 }

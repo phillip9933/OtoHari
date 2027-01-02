@@ -831,9 +831,6 @@ private fun LazyListScope.libraryShelvesSection(
         val row = discoverRows[rowID]
         // Use the original group for data and focus. Headings can be renamed or duplicated.
         val all = row?.rows ?: groups[rowID].orEmpty()
-        if (row?.block == DiscoverBlock.Genres) item {
-            Key(LocalLanguage.current.active[InterfaceLabel.DiscoverFindGenre]) { state.genreSearch = true }
-        }
         val shelf = visible.firstOrNull { it.title == rowID }
         val customName = shelf?.let { state.layout.titles[it] }
             ?: row?.block?.takeUnless { it == DiscoverBlock.Albums }?.let { home.discover.titles[it] }
@@ -850,6 +847,24 @@ private fun LazyListScope.libraryShelvesSection(
         val style = if (row != null) home.discover.displays[row.block] else home.displays[id]
         val display = (style ?: if (dedicated || !television && shelf == HomeShelf.Added)
             discoveryDisplay(television) else null)?.let { frame.adaptive.adaptShelfDisplay(it) }
+        if (row?.block == DiscoverBlock.Genres) {
+            if (television) item {
+                Key(LocalLanguage.current.active[InterfaceLabel.DiscoverFindGenre]) { state.genreSearch = true }
+            } else {
+                item(key = "heading:rows:$rowID") {
+                    GenreSection(name, all, showShortcuts = display == null, find = { state.genreSearch = true }) {
+                        state.guide = it
+                    }
+                }
+                // A custom preview still uses the listener's grid, list or heading-only setting.
+                if (display != null && display.preview) {
+                    shelfPreview(account, home, display, false, all, shelf = "rows:$rowID") {
+                        frame.choose(it, "rows:$rowID", all.take(display.capacity), display.width)
+                    }
+                }
+                continue
+            }
+        }
         val shortcut = shelf?.shortcut
         if (shortcut != null) {
             item(key = "shortcut:" + shortcut.key) {

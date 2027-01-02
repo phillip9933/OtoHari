@@ -11075,6 +11075,64 @@ class RemoteJourneyTest {
         assertTrue(server.events.isEmpty())
     }
 
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w390dp-h840dp-port-mdpi")
+    fun genrePhoneKeepsDiscoverShortAndFindsLastGenreWithoutScrolling() {
+        val names = listOf("Electronic", "Hip-Hop", "Rock", "Soul", "Ambient", "Acid Jazz", "Café") +
+            (1..200).map { "Style $it" } + "Jazz"
+        val genres = names.joinToString { """{"kind":"genre","name":"$it"}""" }
+        server.discoverDocument = """{"sections":[{"key":"genre_list","content":{"shape":"shelf","shelf":{
+            "title":"Genres","items":[$genres]}}}]}"""
+        capturePhone = true
+        launchLibrary(television = false)
+        ui.onNodeWithText("Discover").performClick()
+        ui.onNodeWithText("Find a genre").performScrollTo()
+        ui.onNodeWithText("Electronic").assertIsDisplayed()
+        ui.onNodeWithText("Soul").assertIsDisplayed()
+        ui.onNodeWithText("Ambient").assertDoesNotExist()
+        capture("genre-preview")
+        ui.onNodeWithText("Find a genre").performClick()
+        ui.onNodeWithText("Acid Jazz").assertIsDisplayed()
+        ui.onNodeWithText("Browse genre").assertDoesNotExist()
+        capture("genre-list")
+        ui.onNode(hasSetTextAction()).performTextReplacement("cafe")
+        ui.onNodeWithText("Café").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Clear search").performClick()
+        ui.onNodeWithText("Ambient").assertIsDisplayed()
+        ui.onNode(hasSetTextAction()).performTextReplacement("jazz")
+        ui.onNodeWithText("Acid Jazz").assertIsDisplayed()
+        capture("genre-search")
+        ui.onNodeWithText("Jazz").performClick()
+        ui.onNodeWithText("Owned record").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Back").performClick()
+        ui.onNodeWithText("Find a genre").assertExists()
+        ui.onNodeWithText("Ambient").assertDoesNotExist()
+        assertTrue(server.events.isEmpty())
+    }
+
+    @Test @Config(qualifiers = "w320dp-h700dp-port-mdpi")
+    fun genrePhoneHonorsCustomHeadingOnlyAndStillOpensAllGenres() {
+        val account = runBlocking { server.client("otohari").link("Test") {} }
+        val owner = runBlocking { account.homeKey() }
+        val heading = app.otohari.core.ShelfDisplay(grid = false, preview = false)
+        ui.activity.getSharedPreferences("home", 0).edit()
+            .putString("$owner.discover.order", "genre_list")
+            .putString("$owner.title.discover.genre_list", "Explore by style")
+            .putString("$owner.display.discover.genre_list", heading.encode()).apply()
+        server.discoverDocument = """{"sections":[{"key":"genre_list","content":{"shape":"shelf","shelf":{
+            "title":"Genres","items":[{"kind":"genre","name":"Jazz"}]}}}]}"""
+        testFontScale = 1.3f
+        launchLibrary(television = false, account = account)
+        ui.onNodeWithText("Discover").performClick()
+        ui.onNodeWithText("Explore by style").assertIsDisplayed()
+        ui.onNodeWithText("Jazz").assertDoesNotExist()
+        ui.onNodeWithText("Find a genre").performClick()
+        ui.onNodeWithText("Jazz").assertIsDisplayed()
+        ui.onNodeWithContentDescription("Cancel").performClick()
+        ui.onNodeWithText("Explore by style").assertIsDisplayed()
+        ui.onNodeWithText("Jazz").assertDoesNotExist()
+    }
+
     @Test @Config(qualifiers = "w390dp-h840dp-port-mdpi")
     fun genrePhoneCanFindAnUnlistedGenreAndReturnToDiscover() {
         server.discoverDocument = """{"sections":[]}"""
@@ -11448,7 +11506,7 @@ class RemoteJourneyTest {
         server.quickPanels = true
         val account = runBlocking { server.client("otohari").link("Phone") {} }
         val prefs = ui.activity.getSharedPreferences("home", 0)
-        val date = java.util.GregorianCalendar(2026, java.util.Calendar.JANUARY, 15)
+        val date = java.util.GregorianCalendar(2025, java.util.Calendar.DECEMBER, 31)
         fun reopen() = app.otohari.home.HomeModel(prefs).also {
             runBlocking { it.connect(account, rememberedPhone = true); it.checkYear(account, date) }
         }
@@ -11475,8 +11533,11 @@ class RemoteJourneyTest {
         val again = reopen()
         assertNull(again.yearOffer)
         again.dismissYear(0)
-        assertEquals(2025, reopen().yearOffer?.year)
+        val restored = reopen()
+        assertEquals(2025, restored.yearOffer?.year)
         date.add(java.util.Calendar.DATE, 1)
+        runBlocking { restored.checkYear(account, date) }
+        assertNull(restored.yearOffer)
         assertNull(reopen().yearOffer)
     }
 

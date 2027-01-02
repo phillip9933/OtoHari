@@ -5,6 +5,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GenreDiscoveryTest {
+    @Test fun discoverShowsFourServerChoicesAndSearchesTheWholeDirectory() {
+        fun genre(name: String) = Pick(Pin(Kind.Genre, name, name), "Genres")
+        val rows = listOf(Pick(Pin(Kind.Artist, "a", "Artist"), "Artists")) +
+            listOf("Rock", "rock", "../bad", "Acid Jazz", "Soul", "Folk", "Café", "Jazz").map(::genre) +
+            (1..500).map { genre("Genre $it") } + genre("Nu Jazz")
+        assertEquals(listOf("Rock", "Acid Jazz", "Soul", "Folk"), GenreDirectory.preview(rows))
+        val directory = GenreDirectory(rows)
+        assertEquals(507, directory.search("").names.size)
+        assertEquals("Acid Jazz", directory.search("  ").names.first())
+        assertEquals(listOf("Jazz", "Acid Jazz", "Nu Jazz"), directory.search(" jaZZ ").names)
+        assertEquals("Jazz", directory.search(" jaZZ ").exact)
+        assertNull(directory.search("jaz").exact)
+        assertEquals("Café", directory.search("cafe").exact)
+        assertTrue(directory.search("Ambient").names.isEmpty())
+        assertEquals("Ambient", genreGuide(" Ambient ")?.genre?.id)
+    }
+
     @Test fun genreSearchOffersOnlySafeUnmatchedOnlineTerms() {
         val source = BrowseSource(Destination.Genres, query = "  R&B / Soul  ")
         val related = Pick(Pin(Kind.Genre, "R&B / Soul mix", "R&B / Soul mix"), "Genres")

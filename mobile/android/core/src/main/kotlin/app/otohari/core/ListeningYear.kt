@@ -5,12 +5,9 @@ import kotlinx.coroutines.ensureActive
 import java.util.TimeZone
 import java.io.IOException
 
-/** Match DN's seasonal Home ticket. Library still offers every available year. */
-fun homeTicketYear(year: Int, month: Int, day: Int): Int? = when {
-    month == 12 -> year
-    month == 1 && day <= 15 -> year - 1
-    else -> null
-}
+/** Promote the current year on Home in December. Library always offers previous years. */
+fun homeTicketYear(year: Int, month: Int, day: Int): Int? =
+    year.takeIf { month == 12 && day in 1..31 }
 
 data class YearSummary(val year: Int, val plays: Long, val state: String) {
     val available get() = state != "too_few_plays"

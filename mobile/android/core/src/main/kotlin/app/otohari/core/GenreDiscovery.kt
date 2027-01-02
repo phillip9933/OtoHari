@@ -4,10 +4,47 @@ import org.json.JSONObject
 
 /** The released genre route accepts one name, bounded by UTF-8 bytes. */
 fun genreGuide(input: String): DiscoverGuide? {
+    val name = genreName(input) ?: return null
+    return DiscoverGuide(name, emptyList(), block = DiscoverBlock.Genres, genre = Pin(Kind.Genre, name, name))
+}
+
+private fun genreName(input: String): String? {
     val name = input.trim()
     if (name.toByteArray().size !in 1..200 || name.any { it.isISOControl() || it == '\\' } ||
         name.split('/').any { it == "." || it == ".." }) return null
-    return DiscoverGuide(name, emptyList(), block = DiscoverBlock.Genres, genre = Pin(Kind.Genre, name, name))
+    return name
+}
+
+/** Keep DN order on Discover. Only index the full list when the picker opens. */
+class GenreDirectory(rows: List<Pick>) {
+    companion object {
+        private fun names(rows: List<Pick>) = rows.asSequence().filter { it.pin.kind == Kind.Genre }
+            .mapNotNull { genreName(it.pin.id) }.distinctBy { it.lowercase() }
+
+        fun preview(rows: List<Pick>) = names(rows).take(4).toList()
+    }
+
+    private val entries = names(rows).map { it to DownloadSearch.fold(it) }.sortedBy { it.second }.toList()
+
+    data class Matches(val names: List<String>, val exact: String?)
+
+    fun search(term: String): Matches {
+        val text = term.trim()
+        val query = DownloadSearch.fold(text)
+        var exact: String? = null
+        val first = mutableListOf<String>()
+        val other = mutableListOf<String>()
+        for ((name, key) in entries) {
+            // Keyboard submission must use the original DN spelling, including accents.
+            if (key == query && (exact == null || name.equals(text, ignoreCase = true))) exact = name
+            when {
+                key.startsWith(query) -> first.add(name)
+                key.contains(query) -> other.add(name)
+            }
+        }
+        first.addAll(other)
+        return Matches(first, exact)
+    }
 }
 
 // An unlisted style can have recommendations on DN. Keep it outside library results and selection.
