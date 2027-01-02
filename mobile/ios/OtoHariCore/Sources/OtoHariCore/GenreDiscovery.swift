@@ -2,11 +2,51 @@ import Foundation
 
 /// The released genre route accepts one name, bounded by UTF-8 bytes.
 public func genreGuide(_ input: String) -> DiscoverGuide? {
+    guard let name = genreName(input) else { return nil }
+    return DiscoverGuide(title: name, items: [], block: .genres, genre: Pin(.genre, name, name))
+}
+
+private func genreName(_ input: String) -> String? {
     let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
     guard (1...200).contains(name.utf8.count), name.rangeOfCharacter(from: .controlCharacters) == nil,
           !name.contains("\\"), !name.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
     else { return nil }
-    return DiscoverGuide(title: name, items: [], block: .genres, genre: Pin(.genre, name, name))
+    return name
+}
+
+/// Keep DN order on Discover. Only index the full list when the picker opens.
+public struct GenreDirectory {
+    private static func names(_ rows: [Pick], limit: Int = .max) -> [String] {
+        var seen = Set<String>(), result = [String]()
+        for row in rows where row.pin.kind == .genre {
+            guard let name = genreName(row.pin.key), seen.insert(name.lowercased()).inserted else { continue }
+            result.append(name)
+            if result.count == limit { break }
+        }
+        return result
+    }
+
+    public static func preview(_ rows: [Pick]) -> [String] { names(rows, limit: 4) }
+
+    private let entries: [(name: String, key: String)]
+
+    public init(_ rows: [Pick]) {
+        entries = Self.names(rows).map { ($0, DownloadSearch.fold($0)) }.sorted { $0.1 < $1.1 }
+    }
+
+    public func search(_ term: String) -> (names: [String], exact: String?) {
+        let text = term.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = DownloadSearch.fold(text)
+        var exact: String?
+        var first = [String](), other = [String]()
+        for (name, key) in entries {
+            // Keyboard submission must use the original DN spelling, including accents.
+            if key == query, exact == nil || name.caseInsensitiveCompare(text) == .orderedSame { exact = name }
+            if query.isEmpty || key.hasPrefix(query) { first.append(name) }
+            else if key.contains(query) { other.append(name) }
+        }
+        return (first + other, exact)
+    }
 }
 
 // An unlisted style can have recommendations on DN. Keep it outside library results and selection.

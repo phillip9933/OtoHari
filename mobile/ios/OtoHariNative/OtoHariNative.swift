@@ -18,7 +18,18 @@ import AppIntents
 struct OtoHariNative: App {
     @UIApplicationDelegateAdaptor(PhoneDelegate.self) private var delegate
     #if DN_PLAYER_WIDGET
-    init() { WidgetActions.shared.install(NativeWidget()) }
+    init() {
+        let widget = NativeWidget()
+        WidgetActions.shared.install(widget)
+        if #available(iOS 17.0, *) {
+            PlaybackCardIntent.dispatch = { change, token in
+                await WidgetActions.shared.control { player in
+                    await widget.apply(change, access: token, player: player)
+                }
+                await LiveActivityManager.shared.finishPendingUpdates()
+            }
+        }
+    }
     #endif
 
     var body: some Scene {

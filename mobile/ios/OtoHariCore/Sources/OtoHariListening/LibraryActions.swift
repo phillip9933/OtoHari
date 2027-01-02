@@ -901,7 +901,10 @@ extension Library {
 
     #if os(iOS)
     private var widgetActionTarget: some View {
-        WidgetActionTarget(player: player) {
+        WidgetActionTarget(player: player, changed: {
+            playerFeedbackRevision += 1
+            feedbackChanged()
+        }) {
             quickQueue = false
             playerPane(.playing)
         }

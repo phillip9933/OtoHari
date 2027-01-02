@@ -326,6 +326,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(dict(pages={"discover": [{"key": "weekly_set", "enabled": True},
                                                        {"key": "sound_bench", "enabled": True},
                                                        {"key": "daily_mixes", "enabled": True},
+                                                       {"key": "genre_list", "enabled": self.server.client == "otohari"},
                                                        {"key": "radio_sections", "enabled": True}]}))
         if url.path == PREFIX + "library/tracks/2/lyrics":
             return self.reply(dict(lines=[
@@ -524,7 +525,7 @@ class Handler(BaseHTTPRequestHandler):
                                             musicbrainz_id="66666666-6666-4666-8666-666666666666")))
             daily = dict(id="daily-1", name="Morning", tracks=songs)
             seed = dict(track_id="seed", title="Daylight", artist_name="Band")
-            return self.reply(dict(sections=[
+            sections = [
                 dict(key="daily_mixes", content=dict(shape="mixes", mixes=[daily])),
                 dict(key="sound_bench", content=dict(shape="sound_bench", sound_bench=dict(seed=seed))),
                 dict(key="radio_sections", content=dict(shape="shelves", shelves=[
@@ -537,7 +538,12 @@ class Handler(BaseHTTPRequestHandler):
                         dict(kind="track", title="Dawn", artist_name="Miles")
                     ])
                 ]))
-            ]))
+            ]
+            if self.server.client == "otohari":
+                genres = ["Electronic", "Hip-Hop", "Rock", "Soul", "Ambient", "Acid Jazz", "Café", "Jazz"]
+                sections.append(dict(key="genre_list", content=dict(shape="shelf", shelf=dict(
+                    title="Genres", items=[dict(kind="genre", name=name) for name in genres]))))
+            return self.reply(dict(sections=sections))
         if url.path == PREFIX + "stream/local/track-record01" and self.headers.get("Range") != "bytes=0-2097151":
             return self.reply({}, 416)
         if url.path in [PREFIX + "stream/local/" + i for i in self.server.audio]:

@@ -132,6 +132,11 @@ public struct ListeningRoot: View {
             if phase == .active { player.enterTelevision() }
             #else
             if phase == .background { player.checkpoint() }
+            // ActivityKit can defer a new card if playback began in the background.
+            if phase == .active, WidgetActions.shared.showsPlaybackCard {
+                WidgetActions.shared.sink?.refreshFeedback()
+                player.refreshWidget()
+            }
             #endif
         }
         #if os(iOS)

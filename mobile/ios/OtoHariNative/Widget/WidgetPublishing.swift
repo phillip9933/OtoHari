@@ -11,6 +11,18 @@ final class WidgetPublishing {
     private var loaded = false
     private weak var previousArt: MPMediaItemArtwork?
     private var artwork: Data?
+    private(set) var playbackCardEnabled = false
+    private(set) var cardAccess: UUID?
+
+    func setPlaybackCardEnabled(_ enabled: Bool) {
+        if #available(iOS 17.0, *) { playbackCardEnabled = enabled }
+        // Also retire automatically created cards left by older builds on first launch.
+        if !playbackCardEnabled, #available(iOS 16.2, *) {
+            cardAccess = nil
+            LiveActivityManager.shared.end()
+        }
+    }
+
     private func load() {
         if !loaded { last = PlayerWidgetSnapshot.read(); loaded = true }
     }
@@ -23,6 +35,7 @@ final class WidgetPublishing {
         if let last, last.scope != digest([server, user ?? ""]) { clear() }
     }
     func clear() {
+        cardAccess = nil
         if #available(iOS 16.2, *) {
             #if os(iOS) && canImport(ActivityKit)
             LiveActivityManager.shared.end()
@@ -47,8 +60,12 @@ final class WidgetPublishing {
         art: MPMediaItemArtwork?,
         position: Double = 0,
         duration: Double = 0,
-        miniWaveform: [Double] = []
+        rate: Double = 1,
+        miniWaveform: [Double] = [],
+        companion: CompanionState? = nil
     ) {
+        // A failed snapshot write must not leave the previous entry actionable.
+        cardAccess = nil
         guard let url = PlayerWidgetSnapshot.url, let id = track["id"] as? String, !server.isEmpty, let user, !user.isEmpty else { return }
         load()
         let owner = digest([server, user]), occurrence = digest([owner, id, String(index)])
@@ -79,7 +96,8 @@ final class WidgetPublishing {
                 WidgetCenter.shared.reloadTimelines(ofKind: PlayerWidgetSnapshot.kind)
             } catch { /* A developer build may run without the optional App Group provisioning. */ }
         }
-        if #available(iOS 16.2, *) {
+        if playbackCardEnabled, #available(iOS 17.0, *), let companion, last == current {
+            cardAccess = current.access
             #if os(iOS) && canImport(ActivityKit)
             LiveActivityManager.shared.publish(
                 scope: owner,
@@ -92,7 +110,9 @@ final class WidgetPublishing {
                 canNext: canNext,
                 position: position,
                 duration: duration,
+                rate: rate,
                 miniWaveform: miniWaveform,
+                companion: companion,
                 artworkData: resolvedArtwork
             )
             #endif
@@ -111,6 +131,8 @@ final class LiveActivityManager {
     static let shared = LiveActivityManager()
 
     private let queue = DispatchQueue(label: "app.otohari.live-activity")
+    private var pendingUpdate: Task<Void, Never>?
+    private var restored = false
     private var currentActivity: Activity<PlaybackActivityAttributes>?
     private var lastScope: String?
     private var lastOccurrence: String?
@@ -119,6 +141,22 @@ final class LiveActivityManager {
     private var lastArtworkPath: String?
 
     private init() {}
+
+    // Keep ActivityKit writes in playback order even when a second tap arrives mid-update.
+    private func enqueue(_ update: @escaping @Sendable () async -> Void) {
+        let previous = pendingUpdate
+        pendingUpdate = Task {
+            await previous?.value
+            await update()
+        }
+    }
+
+    func finishPendingUpdates() async {
+        let latest: Task<Void, Never>? = await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: self.pendingUpdate) }
+        }
+        await latest?.value
+    }
 
     func publish(
         scope: String,
@@ -131,7 +169,9 @@ final class LiveActivityManager {
         canNext: Bool,
         position: Double,
         duration: Double,
+        rate: Double,
         miniWaveform: [Double],
+        companion: CompanionState?,
         artworkData: Data?
     ) {
         queue.async { [weak self] in
@@ -146,7 +186,9 @@ final class LiveActivityManager {
                 canNext: canNext,
                 position: position,
                 duration: duration,
+                rate: rate,
                 miniWaveform: miniWaveform,
+                companion: companion,
                 artworkData: artworkData
             )
         }
@@ -169,16 +211,20 @@ final class LiveActivityManager {
         canNext: Bool,
         position: Double,
         duration: Double,
+        rate: Double,
         miniWaveform: [Double],
+        companion: CompanionState?,
         artworkData: Data?
     ) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        if currentActivity == nil {
+        // Adopt at most once. A rapid off/on must never re-adopt a card we just ended.
+        if !restored {
+            restored = true
             currentActivity = Activity<PlaybackActivityAttributes>.activities.first
             lastScope = currentActivity?.attributes.scope
         }
         if let existing = currentActivity, lastScope != scope {
-            Task { await existing.end(nil, dismissalPolicy: .immediate) }
+            enqueue { await existing.end(nil, dismissalPolicy: .immediate) }
             currentActivity = nil
             lastState = nil
         }
@@ -200,7 +246,9 @@ final class LiveActivityManager {
             updatedAt: Date(),
             miniWaveform: Array(miniWaveform.prefix(16)),
             artworkPath: artworkPath,
-            accessToken: accessToken
+            accessToken: accessToken,
+            rate: rate,
+            companion: companion
         )
 
         if let lastState,
@@ -211,22 +259,22 @@ final class LiveActivityManager {
            lastState.playing == state.playing,
            lastState.canNext == state.canNext,
            lastState.duration == state.duration,
-           abs(lastState.position - state.position) < 0.75,
+           lastState.runningRate == state.runningRate,
+           lastState.companion == state.companion,
+           abs(lastState.projectedPosition(at: state.updatedAt) - state.position) < 0.75,
            lastState.miniWaveform == state.miniWaveform,
            lastState.artworkPath == state.artworkPath,
            lastState.accessToken == state.accessToken {
             return
         }
 
-        let staleDate: Date? = (playing && clampedDuration > clampedPosition)
-            ? Date().addingTimeInterval(max(5, clampedDuration - clampedPosition + 5))
-            : nil
+        let staleDate = state.timerRange()?.upperBound.addingTimeInterval(5)
         let content = ActivityContent(state: state, staleDate: staleDate)
 
         if let activity = currentActivity {
             lastState = state
             lastOccurrence = occurrence
-            Task { await activity.update(content) }
+            enqueue { await activity.update(content) }
         } else {
             do {
                 let activity = try Activity.request(
@@ -245,7 +293,11 @@ final class LiveActivityManager {
     }
 
     private func performEnd() {
-        let active = currentActivity ?? Activity<PlaybackActivityAttributes>.activities.first
+        restored = true
+        var activities = Activity<PlaybackActivityAttributes>.activities
+        if let currentActivity, !activities.contains(where: { $0.id == currentActivity.id }) {
+            activities.append(currentActivity)
+        }
         currentActivity = nil
         lastScope = nil
         lastOccurrence = nil
@@ -253,11 +305,8 @@ final class LiveActivityManager {
         lastArtworkOccurrence = nil
         lastArtworkPath = nil
         cleanupArtworkDirectory(keeping: nil)
-        for activity in Activity<PlaybackActivityAttributes>.activities {
-            Task { await activity.end(nil, dismissalPolicy: .immediate) }
-        }
-        if let active {
-            Task { await active.end(nil, dismissalPolicy: .immediate) }
+        for activity in activities {
+            enqueue { await activity.end(nil, dismissalPolicy: .immediate) }
         }
     }
 

@@ -239,7 +239,7 @@ struct PlaybackSettings: View {
         SettingsTopic.matching(search, downloads: player.downloads != nil,
                                online: !prefs.offlineOnly, cache: session.viewedMedia != nil,
                                listener: prefs.hasListener, history: player.offlineHistory != nil)
-            .subtracting(television ? [.buttonStyle, .car] : [])
+            .subtracting(television ? [.buttonStyle, .lockScreen, .car] : [])
     }
 
     var body: some View {
@@ -574,6 +574,12 @@ struct PlaybackSettings: View {
         case .layout:
             Text(language[.layout]).font(.title2.bold()).foregroundStyle(.tint)
             Button("Edit " + layoutTarget.title) { editGrid(layoutTarget) }
+        case .lockScreen:
+            #if os(iOS)
+            PhoneLockScreenSettings(player: player)
+            #else
+            EmptyView()
+            #endif
         case .mini:
             #if os(iOS)
             PhoneMiniSettings(prefs: prefs)

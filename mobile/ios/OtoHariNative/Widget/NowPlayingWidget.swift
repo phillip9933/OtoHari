@@ -1,4 +1,5 @@
 import SwiftUI
+import AppIntents
 import UIKit
 import WidgetKit
 #if os(iOS) && canImport(ActivityKit)
@@ -127,51 +128,13 @@ struct PlaybackLiveActivityWidget: Widget {
                         .frame(width: 48, height: 48)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        MiniWaveformBarsView(
-                            bars: state.miniWaveform,
-                            progress: state.progress(),
-                            accent: accent,
-                            barCount: 8,
-                            barWidth: 2.5,
-                            spacing: 2,
-                            maxHeight: 20
-                        )
-                        Image(systemName: state.playing ? "waveform" : "pause.circle")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(state.playing ? accent : .secondary)
-                    }
-                    .frame(maxHeight: .infinity, alignment: .center)
+                    CompanionControls(state: state, accent: accent, row: .queue)
                 }
                 DynamicIslandExpandedRegion(.center) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(state.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Text(state.album.isEmpty ? state.artist : "\(state.artist) · \(state.album)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    CompanionTitle(state: state)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(spacing: 6) {
-                        LiveActivityProgressRow(state: state, accent: accent)
-                        HStack(spacing: 24) {
-                            liveActionButton("previous", icon: "backward.end.fill", label: "Previous track", state: state)
-                            liveActionButton(
-                                state.playing ? "pause" : "play",
-                                icon: state.playing ? "pause.fill" : "play.fill",
-                                label: state.playing ? "Pause" : "Play",
-                                state: state
-                            )
-                            if state.canNext {
-                                liveActionButton("next", icon: "forward.end.fill", label: "Next track", state: state)
-                            }
-                        }
-                    }
+                    CompanionControls(state: state, accent: accent, row: .song)
                 }
             } compactLeading: {
                 LiveActivityArtworkView(path: state.artworkPath, accent: accent, cornerRadius: 5)
@@ -195,30 +158,87 @@ struct PlaybackLiveActivityWidget: Widget {
             .keylineTint(accent)
         }
     }
+}
 
-    @ViewBuilder
-    private func liveActionButton(
-        _ name: String,
-        icon: String,
-        label: LocalizedStringKey,
-        state: PlaybackActivityAttributes.ContentState
-    ) -> some View {
-        if let raw = state.accessToken, let token = UUID(uuidString: raw),
-           let url = PlayerWidgetSnapshot.link(name, access: token) {
-            Link(destination: url) {
-                Image(systemName: icon)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(accent)
-                    .frame(minWidth: 36, minHeight: 28)
+@available(iOS 16.2, *)
+private struct CompanionControls: View {
+    enum Row { case queue, song }
+    let state: PlaybackActivityAttributes.ContentState
+    let accent: Color
+    let row: Row
+
+    var body: some View {
+        if #available(iOSApplicationExtension 17.0, *), let card = state.companion,
+           let item = state.accessToken, UUID(uuidString: item) != nil {
+            HStack(spacing: 0) {
+                switch row {
+                case .queue:
+                    if let shuffled = card.shuffled {
+                        button(card.change(.shuffle), item, "shuffle",
+                               shuffled ? "Restore queue order" : "Shuffle upcoming", active: shuffled)
+                    }
+                    if let mode = card.repeatMode {
+                        button(card.change(.repeatMode), item, mode == 1 ? "repeat.1" : "repeat",
+                               mode == 0 ? "Repeat off" : mode == 1 ? "Repeat one" : "Repeat all", active: mode != 0)
+                    }
+                case .song:
+                    let liked = card.favorite == true
+                    button(card.change(.favorite), item, liked ? "heart.fill" : "heart",
+                           liked ? "Remove favorite" : "Add to favorites", active: liked)
+                    Divider().frame(height: 18).overlay(.white.opacity(0.2)).padding(.horizontal, 5)
+                    ForEach(1...5, id: \.self) { star in
+                        let filled = (card.rating ?? 0) >= star
+                        button(card.change(.rating, star: star), item, filled ? "star.fill" : "star",
+                               card.rating == star ? "Clear rating" : "Rate \(star) out of 5",
+                               active: filled, flexible: true)
+                    }
+                }
             }
-            .accessibilityLabel(Text(label))
-        } else {
-            Image(systemName: icon)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(accent.opacity(0.6))
-                .frame(minWidth: 36, minHeight: 28)
-                .accessibilityLabel(Text(label))
+            .privacySensitive()
         }
+    }
+
+    @available(iOSApplicationExtension 17.0, *)
+    @ViewBuilder
+    private func button(_ change: CompanionState.Change?, _ item: String, _ icon: String,
+                        _ label: LocalizedStringKey, active: Bool, flexible: Bool = false) -> some View {
+        let symbol = Image(systemName: icon)
+            .font(.body.weight(.semibold))
+            .foregroundStyle(active ? accent : Color.white.opacity(0.8))
+            .frame(maxWidth: flexible ? .infinity : 44, minHeight: 44)
+            .contentShape(Rectangle())
+        if let change {
+            Button(intent: PlaybackCardIntent(change, item: item)) { symbol }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(label))
+                .accessibilityAddTraits(active ? .isSelected : [])
+        } else {
+            symbol.opacity(0.32).accessibilityHidden(true)
+        }
+    }
+}
+
+@available(iOS 16.2, *)
+private struct CompanionTitle: View {
+    let state: PlaybackActivityAttributes.ContentState
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(state.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+            Group {
+                if state.companion?.failed == true {
+                    Text("Couldn’t save. Try again.").foregroundStyle(.orange)
+                } else if let next = state.companion?.upNext, !next.isEmpty {
+                    Text("Up next · \(next)")
+                } else {
+                    Text(state.artist)
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(.white.opacity(0.7))
+        }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .privacySensitive()
     }
 }
 
@@ -229,113 +249,18 @@ private struct LiveActivityLockScreenView: View {
     let background: Color
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 12) {
+        VStack(spacing: 2) {
+            HStack(spacing: 8) {
                 LiveActivityArtworkView(path: state.artworkPath, accent: accent, cornerRadius: 8)
-                    .frame(width: 52, height: 52)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(state.title)
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(state.artist)
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.75))
-                        .lineLimit(1)
-                    if !state.album.isEmpty {
-                        Text(state.album)
-                            .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.55))
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 8) {
-                    control("previous", icon: "backward.end.fill", label: "Previous track")
-                    control(
-                        state.playing ? "pause" : "play",
-                        icon: state.playing ? "pause.fill" : "play.fill",
-                        label: state.playing ? "Pause" : "Play"
-                    )
-                    if state.canNext {
-                        control("next", icon: "forward.end.fill", label: "Next track")
-                    }
-                }
+                    .frame(width: 40, height: 40)
+                CompanionTitle(state: state)
+                CompanionControls(state: state, accent: accent, row: .queue)
             }
-            MiniWaveformBarsView(
-                bars: state.miniWaveform,
-                progress: state.progress(),
-                accent: accent,
-                barCount: 16,
-                barWidth: 4,
-                spacing: 3,
-                maxHeight: 16
-            )
-            LiveActivityProgressRow(state: state, accent: accent)
+            CompanionControls(state: state, accent: accent, row: .song)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .background(background.opacity(0.3))
-    }
-
-    @ViewBuilder
-    private func control(_ name: String, icon: String, label: LocalizedStringKey) -> some View {
-        if let raw = state.accessToken, let token = UUID(uuidString: raw),
-           let url = PlayerWidgetSnapshot.link(name, access: token) {
-            Link(destination: url) {
-                Image(systemName: icon)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(accent)
-                    .frame(width: 28, height: 28)
-            }
-            .accessibilityLabel(Text(label))
-        } else {
-            Image(systemName: icon)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(accent.opacity(0.6))
-                .frame(width: 28, height: 28)
-                .accessibilityLabel(Text(label))
-        }
-    }
-}
-
-@available(iOS 16.2, *)
-private struct LiveActivityProgressRow: View {
-    let state: PlaybackActivityAttributes.ContentState
-    let accent: Color
-
-    var body: some View {
-        HStack(spacing: 8) {
-            if let range = state.timerRange() {
-                Text(timerInterval: range, countsDown: false)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.75))
-                    .frame(minWidth: 36, alignment: .leading)
-                ProgressView(timerInterval: range, countsDown: false) {
-                    EmptyView()
-                } currentValueLabel: {
-                    EmptyView()
-                }
-                .tint(accent)
-            } else {
-                Text(Self.formatClock(state.projectedPosition()))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.white.opacity(0.75))
-                    .frame(minWidth: 36, alignment: .leading)
-                ProgressView(value: state.progress())
-                    .tint(accent)
-            }
-            Text(Self.formatClock(state.duration))
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.white.opacity(0.6))
-                .frame(minWidth: 36, alignment: .trailing)
-        }
-    }
-
-    private static func formatClock(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0, seconds < 1e9 else { return "0:00" }
-        let total = Int(seconds)
-        return String(format: "%d:%02d", total / 60, total % 60)
     }
 }
 

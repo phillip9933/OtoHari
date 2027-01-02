@@ -1142,6 +1142,22 @@ public struct InterfaceLabel: Sendable, Equatable {
     public static let miniHidden = InterfaceLabel("Hidden", "Masqué", "Oculto", "Ausgeblendet", "Nascosto", "非表示")
     public static let restoreMini = InterfaceLabel("Restore mini-player defaults", "Rétablir le mini-lecteur par défaut", "Restablecer el minirreproductor", "Miniplayer zurücksetzen", "Ripristina il mini lettore", "ミニプレーヤーを初期設定に戻す")
     public static let mini = InterfaceLabel("Mini-player", "Mini-lecteur", "Minirreproductor", "Miniplayer", "Mini lettore", "ミニプレーヤー")
+    package static let lockScreen = InterfaceLabel("Lock Screen", "Écran verrouillé", "Pantalla bloqueada", "Sperrbildschirm", "Schermata di blocco", "ロック画面")
+    package static let companionCard = InterfaceLabel("OtoHari companion", "Compagnon OtoHari", "Complemento de OtoHari", "OtoHari-Begleiter", "Companion di OtoHari", "OtoHari コンパニオン")
+    package static let companionHelp = InterfaceLabel(
+        "Keep Apple’s playback controls and add favorites, ratings, shuffle and repeat. Tap the selected star again to clear your rating. You may need to unlock your device.",
+        "Gardez les commandes de lecture Apple et ajoutez les favoris, les notes, la lecture aléatoire et la répétition. Retouchez l’étoile sélectionnée pour effacer la note. Un déverrouillage peut être nécessaire.",
+        "Mantén los controles de Apple y añade favoritos, valoraciones, orden aleatorio y repetición. Vuelve a tocar la estrella seleccionada para borrar tu valoración. Puede que tengas que desbloquear el dispositivo.",
+        "Ergänze die Apple-Steuerung um Favoriten, Bewertungen, Zufallswiedergabe und Wiederholung. Tippe erneut auf den gewählten Stern, um die Bewertung zu löschen. Eventuell musst du das Gerät entsperren.",
+        "Mantieni i comandi di Apple e aggiungi preferiti, valutazioni, riproduzione casuale e ripetizione. Tocca di nuovo la stella selezionata per cancellare il voto. Potrebbe essere necessario sbloccare il dispositivo.",
+        "Apple の再生コントロールに加えて、お気に入り、評価、シャッフル、リピートを操作できます。選択した星をもう一度タップすると評価が消えます。ロック解除が必要な場合があります。")
+    package static let playbackCardPermission = InterfaceLabel(
+        "Allow Live Activities for OtoHari in Settings to see the companion.",
+        "Autorisez les activités en direct pour OtoHari dans Réglages pour voir le compagnon.",
+        "Permite las actividades en directo para OtoHari en Ajustes para ver el complemento.",
+        "Erlaube Live-Aktivitäten für OtoHari in den Einstellungen, um den Begleiter zu sehen.",
+        "Per vedere il companion, consenti le attività in tempo reale per OtoHari in Impostazioni.",
+        "コンパニオンを表示するには、設定で OtoHari のライブアクティビティを許可してください。")
     public static let playbackOptions = InterfaceLabel("Playback preferences", "Préférences de lecture", "Preferencias de reproducción", "Wiedergabeeinstellungen", "Preferenze di riproduzione", "再生設定")
     public static let builtInBar = InterfaceLabel("Built-in playback bar", "Barre de lecture intégrée", "Barra de reproducción integrada", "Integrierte Wiedergabeleiste", "Barra di riproduzione integrata", "標準のシークバー")
     public static let transcodeAudio = InterfaceLabel("Transcode", "Transcoder", "Transcodificar", "Transkodieren", "Transcodifica", "トランスコード")

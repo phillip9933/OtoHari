@@ -273,6 +273,16 @@ for (const id of [host, normal, widget, share]) {
     }
 }
 const hostInfo = plist('WidgetHost-Info.plist');
+assert.equal(hostInfo.NSSupportsLiveActivities, true);
+// The card and expanded Island share in-place controls. Only the background is a deep link.
+const activitySource = read('Widget/NowPlayingWidget.swift').split('struct PlaybackLiveActivityWidget: Widget')[1];
+assert.match(activitySource, /Button\(intent: PlaybackCardIntent\(/);
+assert.doesNotMatch(activitySource, /\bLink\s*\(|"play\.fill"|"pause\.fill"|"forward\.end\.fill"|"backward\.end\.fill"/);
+for (const control of ['favorite', 'rating', 'shuffle', 'repeatMode']) {
+    assert.ok(activitySource.includes('card.change(.' + control));
+}
+assert.match(read('Widget/PlayerWidgetSnapshot.swift'), /struct PlaybackCardIntent: LiveActivityIntent/);
+assert.match(read('OtoHariNative.swift'), /PlaybackCardIntent\.dispatch =/);
 assert.deepEqual(hostInfo.CFBundleURLTypes, [{ CFBundleURLSchemes: ['$(DN_WIDGET_HOST_ID).widgets'] }]);
 delete hostInfo.CFBundleURLTypes;
 assert.deepEqual(hostInfo, plist('Info.plist'));

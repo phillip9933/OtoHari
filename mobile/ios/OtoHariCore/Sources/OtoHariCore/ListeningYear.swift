@@ -4,10 +4,9 @@ import CoreFoundation
 import FoundationNetworking
 #endif
 
-/// Match DN's seasonal Home ticket. Library still offers every available year.
+/// Promote the current year on Home in December. Library always offers previous years.
 public func homeTicketYear(year: Int, month: Int, day: Int) -> Int? {
-    if month == 12 { return year }
-    return month == 1 && day <= 15 ? year - 1 : nil
+    month == 12 && (1...31).contains(day) ? year : nil
 }
 
 public struct YearSummary: Equatable, Sendable {

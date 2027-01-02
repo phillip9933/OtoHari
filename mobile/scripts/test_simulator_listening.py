@@ -663,6 +663,11 @@ class FixtureTests(unittest.TestCase):
 
                 try:
                     sections = read("discover")["sections"]
+                    if client == "otohari":
+                        genres = next(s for s in sections if s["key"] == "genre_list")["content"]["shelf"]["items"]
+                        self.assertGreater(len(genres), 4)
+                        self.assertEqual(genres[-1]["name"], "Jazz")
+                        self.assertEqual(read("home/genre/Jazz?limit=24&artist_offset=0&album_offset=0")["genre"], "Jazz")
                     weekly = read("discover/week")["set"]["picks"]
                     self.assertEqual([pick["state"] for pick in weekly], ["open", "arrived"])
                     self.assertEqual(weekly[0]["reason"]["line"], "Near The Harbour")

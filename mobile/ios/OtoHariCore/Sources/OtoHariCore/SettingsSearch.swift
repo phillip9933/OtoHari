@@ -3,7 +3,7 @@ import Foundation
 /// Only static setting names are indexed. Never search account details or library data.
 public enum SettingsTopic: CaseIterable, Sendable {
     case language, offline, volume, profile, devices, listening, discover, screen, cache
-    case theme, buttonStyle, start, layout, mini, car, speed, playQueue, fades, gain, equalizer, history, quality
+    case theme, buttonStyle, start, layout, mini, lockScreen, car, speed, playQueue, fades, gain, equalizer, history, quality
 
     private var labels: [InterfaceLabel] {
         switch self {
@@ -26,6 +26,7 @@ public enum SettingsTopic: CaseIterable, Sendable {
             #endif
         case .layout: return [.layout, .timeline, .builtInBar]
         case .mini: return [.mini, .miniCover, .miniSecondary, .miniProgress, .miniBefore, .miniAfter, .restoreMini]
+        case .lockScreen: return [.lockScreen, .companionCard]
         case .car: return []
         case .speed: return [.speed, .playbackOptions]
         case .playQueue: return [.playQueue]
@@ -53,6 +54,7 @@ public enum SettingsTopic: CaseIterable, Sendable {
         case .start: return "start screen launch default automatic home library now playing discover 起動画面 ホーム ライブラリ"
         case .layout: return "now playing layout playback bar seek position waveform progress timeline 再生位置 シーク 波形 player style grid portrait landscape tablet wide cassette record vinyl turntable cd rotary knob buttons artwork editor 再生中 レイアウト 配置 プレーヤー カセット レコード 縦長 横長 タブレット"
         case .mini: return "mini-player miniplayer cover art track progress second line next previous buttons ミニプレーヤー カバー"
+        case .lockScreen: return "lock screen lockscreen live activity live activities dynamic island companion compact player controls favorite ratings shuffle repeat ライブアクティビティ"
         case .car: return "carplay android auto car vehicle drive driving tabs grid buttons queue radio shuffle repeat favorite 車 カー オーディオ"
         case .speed: return "playback preferences speed rate tempo 再生速度"
         case .playQueue: return "play queue autoplay similar songs when the queue ends 自動再生"
@@ -83,7 +85,7 @@ public enum SettingsTopic: CaseIterable, Sendable {
             case .offline: available = downloads
             case .profile, .devices, .listening, .discover: available = online
             case .cache: available = cache
-            case .theme, .buttonStyle, .start, .layout, .mini, .car: available = listener
+            case .theme, .buttonStyle, .start, .layout, .mini, .lockScreen, .car: available = listener
             case .history: available = history
             case .language, .volume, .screen, .speed, .playQueue, .fades, .gain, .equalizer, .quality: available = true
             }

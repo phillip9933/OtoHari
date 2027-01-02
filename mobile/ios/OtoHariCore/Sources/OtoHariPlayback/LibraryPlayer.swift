@@ -421,7 +421,7 @@ public final class LibraryPlayer: ObservableObject {
 
     public func attachWidget(_ sink: WidgetSink, owner: String) {
         widgetSink = sink
-        sink.select(owner: owner)
+        sink.select(owner: owner, player: self)
         remote.widget = { song, art in sink.publish(owner: owner, song: song, artwork: art) }
     }
 

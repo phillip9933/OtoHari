@@ -2,6 +2,24 @@ import XCTest
 @testable import OtoHariCore
 
 final class GenreDiscoveryClientTests: ClientFixture {
+    func testDiscoverShowsFourServerChoicesAndSearchesTheWholeDirectory() {
+        func genre(_ name: String) -> Pick { Pick(Pin(.genre, name, name), "Genres") }
+        var rows = [Pick(Pin(.artist, "a", "Artist"), "Artists")]
+        rows += ["Rock", "rock", "../bad", "Acid Jazz", "Soul", "Folk", "Café", "Jazz"].map(genre)
+        rows += (1...500).map { genre("Genre \($0)") }
+        rows.append(genre("Nu Jazz"))
+        XCTAssertEqual(GenreDirectory.preview(rows), ["Rock", "Acid Jazz", "Soul", "Folk"])
+        let directory = GenreDirectory(rows)
+        XCTAssertEqual(directory.search("").names.count, 507)
+        XCTAssertEqual(directory.search("  ").names.first, "Acid Jazz")
+        XCTAssertEqual(directory.search(" jaZZ ").names, ["Jazz", "Acid Jazz", "Nu Jazz"])
+        XCTAssertEqual(directory.search(" jaZZ ").exact, "Jazz")
+        XCTAssertNil(directory.search("jaz").exact)
+        XCTAssertEqual(directory.search("cafe").exact, "Café")
+        XCTAssertTrue(directory.search("Ambient").names.isEmpty)
+        XCTAssertEqual(genreGuide(" Ambient ")?.genre?.key, "Ambient")
+    }
+
     func testGenreSearchOffersOnlySafeUnmatchedOnlineTerms() throws {
         let source = BrowseSource(.genres, query: "  R&B / Soul  ")
         let related = Pick(Pin(.genre, "R&B / Soul mix", "R&B / Soul mix"), "Genres")

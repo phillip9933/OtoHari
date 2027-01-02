@@ -131,6 +131,33 @@ struct PhoneLanguageSettings: View {
 }
 
 @MainActor
+struct PhoneLockScreenSettings: View {
+    let player: LibraryPlayer
+    @Environment(\.appLanguage) private var language
+    @Environment(\.listeningColors) private var colors
+    @Environment(\.scenePhase) private var phase
+    @ObservedObject private var actions = WidgetActions.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(language[.lockScreen]).font(.largeTitle.bold()).tracking(-1)
+                .foregroundStyle(colors.accent).accessibilityAddTraits(.isHeader)
+            Toggle(language[.companionCard], isOn: Binding(
+                get: { actions.showsPlaybackCard },
+                set: { actions.setPlaybackCard($0, player: player) }
+            ))
+            .foregroundStyle(colors.text)
+            .padding(14)
+            .phoneSurface(colors.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            Text(language[.companionHelp]).font(.subheadline).foregroundStyle(colors.muted)
+            if actions.showsPlaybackCard, phase == .active, actions.sink?.activitiesAllowed == false {
+                Text(language[.playbackCardPermission]).font(.subheadline).foregroundStyle(colors.text)
+            }
+        }
+    }
+}
+
+@MainActor
 struct PhoneMiniSettings: View {
     @ObservedObject var prefs: PlaybackPreferences
     @Environment(\.appLanguage) private var language

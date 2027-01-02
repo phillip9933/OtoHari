@@ -65,6 +65,86 @@ final class WidgetSongTests: XCTestCase {
         XCTAssertFalse(replacement.replaces(nil))
     }
 
+    private let saved = PlayerWidgetSnapshot(scope: "hash", occurrence: "first", access: UUID(),
+        title: "Title", artist: "Artist", playing: true, canNext: true, artwork: nil)
+
+    func testCompanionFavoriteAndStarActionsUseTheDisplayedState() throws {
+        var card = CompanionState(favorite: false, rating: 0)
+        let add = try XCTUnwrap(card.change(.favorite))
+        XCTAssertEqual(add.to, 1)
+        XCTAssertTrue(card.accepts(add, access: saved.access, saved: saved))
+        card.favorite = true
+        XCTAssertFalse(card.accepts(add, access: saved.access, saved: saved))
+        XCTAssertEqual(card.change(.favorite)?.to, 0)
+        for value in 1...5 {
+            let rate = try XCTUnwrap(card.change(.rating, star: value))
+            XCTAssertEqual(rate.to, value)
+            XCTAssertTrue(card.accepts(rate, access: saved.access, saved: saved))
+            card.rating = value
+            XCTAssertFalse(card.accepts(rate, access: saved.access, saved: saved))
+            let clear = try XCTUnwrap(card.change(.rating, star: value))
+            XCTAssertEqual(clear.to, 0)
+            XCTAssertTrue(card.accepts(clear, access: saved.access, saved: saved))
+        }
+        XCTAssertNil(card.change(.rating, star: 0))
+        XCTAssertNil(card.change(.rating, star: 6))
+    }
+
+    func testCompanionOnlyChangesTheDisplayedQueueAndRestoresShuffle() throws {
+        var card = CompanionState(shuffled: false, repeatMode: 0, upNext: "Next")
+        let shuffle = try XCTUnwrap(card.change(.shuffle))
+        XCTAssertEqual(shuffle.to, 1)
+        XCTAssertTrue(card.accepts(shuffle, access: saved.access, saved: saved))
+        card.shuffled = true
+        XCTAssertFalse(card.accepts(shuffle, access: saved.access, saved: saved))
+        XCTAssertEqual(card.change(.shuffle)?.to, 0)
+        for next in [1, 2, 0] {
+            let change = try XCTUnwrap(card.change(.repeatMode))
+            XCTAssertEqual(change.to, next)
+            XCTAssertTrue(card.accepts(change, access: saved.access, saved: saved))
+            card.repeatMode = next
+            XCTAssertFalse(card.accepts(change, access: saved.access, saved: saved))
+        }
+        XCTAssertNil(CompanionState.Field(rawValue: "next"))
+        XCTAssertNil(CompanionState.Field(rawValue: "pause"))
+    }
+
+    func testCompanionRejectsUnavailableControlsAndOldOrMalformedEdits() throws {
+        let card = CompanionState(favorite: true, rating: 3, shuffled: false, repeatMode: 1)
+        for field in [CompanionState.Field.favorite, .rating, .shuffle, .repeatMode] {
+            let action = try XCTUnwrap(card.change(field, star: 4))
+            XCTAssertNil(CompanionState().change(field, star: 4))
+            XCTAssertFalse(card.accepts(action, access: UUID(), saved: saved))
+            XCTAssertFalse(card.accepts(action, access: saved.access, saved: nil))
+            XCTAssertFalse(card.accepts(.init(field: field, from: action.from, to: 6),
+                                        access: saved.access, saved: saved))
+        }
+        XCTAssertEqual(try JSONDecoder().decode(CompanionState.self, from: JSONEncoder().encode(card)), card)
+    }
+
+    func testCompanionClockTracksPlaybackSpeedAndFreezesDuringBuffering() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var state = PlaybackActivityAttributes.ContentState(
+            title: "Title", artist: "Artist", album: "", playing: true, canNext: true,
+            position: 20, duration: 100, updatedAt: start, miniWaveform: [],
+            artworkPath: nil, accessToken: UUID().uuidString, rate: 2)
+        let later = start.addingTimeInterval(10)
+        XCTAssertEqual(state.projectedPosition(at: later), 40)
+        XCTAssertEqual(state.progress(at: later), 0.4, accuracy: 0.001)
+        XCTAssertEqual(state.timerRange(), start.addingTimeInterval(-10)...start.addingTimeInterval(40))
+        XCTAssertEqual(state.projectedPosition(at: start.addingTimeInterval(60)), 100)
+        state.rate = 0
+        XCTAssertEqual(state.projectedPosition(at: later), 20)
+        XCTAssertNil(state.timerRange())
+        state.rate = nil
+        let previousBuild = try JSONDecoder().decode(PlaybackActivityAttributes.ContentState.self,
+                                                      from: JSONEncoder().encode(state))
+        XCTAssertEqual(previousBuild.projectedPosition(at: later), 30)
+        state.playing = false
+        XCTAssertEqual(state.projectedPosition(at: later), 20)
+        XCTAssertNil(state.timerRange())
+    }
+
     func testWidgetLinksAreScopedToCurrentSnapshotAndCannotCarryOtherActions() throws {
         let value = PlayerWidgetSnapshot(scope: "hash", occurrence: "first", access: UUID(),
             title: "Title", artist: "Artist", playing: false, canNext: true, artwork: nil)

@@ -1055,6 +1055,9 @@ struct Library: View {
     }
 
     func feedbackChanged() {
+        #if os(iOS)
+        WidgetActions.shared.sink?.refreshFeedback()
+        #endif
         board.invalidate(.favorites)
         if albumPin != nil || phoneArtist { ratingRevision += 1 }
         else if home && (requested.contains(.favorites) || requested.contains(.rated)) {

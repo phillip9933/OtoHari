@@ -1078,6 +1078,26 @@ final class ListeningJourney: XCTestCase {
         XCTAssertTrue(target.isHittable, label)
     }
 
+    private func checkDiscoverGenres() throws {
+        try revealShortcuts("Find a genre")
+        try requireVisible(button("Electronic"), "first genre shortcut")
+        XCTAssertFalse(button("Ambient").exists, "The complete genre list belongs in the picker")
+        try tap("Find a genre")
+        let field = app.textFields["Genre name"]
+        try requireVisible(field, "filter all genres")
+        field.tap()
+        field.typeText("cafe")
+        try requireVisible(button("Café"), "accent-insensitive genre match")
+        try tap("Clear search")
+        field.tap()
+        field.typeText("jazz")
+        try requireVisible(button("Acid Jazz"), "substring genre match")
+        try tap("Jazz")
+        try requireVisible(button("Library tracks"), "selected genre guide")
+        try tap("Back")
+        try revealShortcuts("Find a genre")
+    }
+
     private func tapSoundMatch(_ title: String) throws {
         // A plain SwiftUI button can have an empty spacer at its midpoint.
         // Hit the actual song title, including on wide simulators.
@@ -1444,6 +1464,7 @@ final class ListeningJourney: XCTestCase {
         try requireVisible(button("Settings"), "Discover settings")
         XCTAssertFalse(button("Play queue").exists, "The Discover header omits the queue action")
         try checkWeeklySamples()
+        try checkDiscoverGenres()
         try revealShortcuts()
         try requireVisible(button("By ear"), "first shortcuts stay available")
         XCTAssertFalse(button("Weekly settings").exists)

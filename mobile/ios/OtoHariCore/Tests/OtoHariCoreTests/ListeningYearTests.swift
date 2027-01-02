@@ -22,8 +22,10 @@ final class ListeningYearClientTests: ClientFixture {
     func testHomeTicketUsesTheLocalSeason() {
         XCTAssertNil(homeTicketYear(year: 2026, month: 11, day: 30))
         XCTAssertEqual(homeTicketYear(year: 2026, month: 12, day: 1), 2026)
-        XCTAssertEqual(homeTicketYear(year: 2027, month: 1, day: 15), 2026)
-        XCTAssertNil(homeTicketYear(year: 2027, month: 1, day: 16))
+        XCTAssertEqual(homeTicketYear(year: 2026, month: 12, day: 31), 2026)
+        XCTAssertNil(homeTicketYear(year: 2027, month: 1, day: 1))
+        for month in 1...11 { XCTAssertNil(homeTicketYear(year: 2027, month: month, day: 15)) }
+        XCTAssertEqual(homeTicketYear(year: 2027, month: 12, day: 1), 2027)
     }
 
     func testIndexIsScopedOrderedAndToleratesOlderServers() async throws {

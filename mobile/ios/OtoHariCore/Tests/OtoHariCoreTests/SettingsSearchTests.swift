@@ -30,6 +30,17 @@ final class SettingsSearchTests: XCTestCase {
                                cache: full, listener: full, history: full)
     }
 
+    func testCompanionSettingCanBeFoundByNameAndFeature() {
+        for query in ["Lock screen", "lockscreen", "Live Activity", "Live Activities", "Dynamic Island", "OtoHari companion", "ロック画面"] {
+            // "Lock screen" also matches the existing screen auto-lock preference.
+            XCTAssertTrue(matches(query).contains(.lockScreen), query)
+            XCTAssertFalse(matches(query, full: false).contains(.lockScreen), query)
+        }
+        for language in AppLanguage.allCases {
+            XCTAssertTrue(matches(language[.lockScreen]).contains(.lockScreen))
+        }
+    }
+
     func testTVPairingSearchRequiresAnOnlineSession() {
         for query in ["TV", "QR", "Scan TV QR code", "pair TV", "テレビ 承認"] {
             XCTAssertEqual(matches(query), [.devices])

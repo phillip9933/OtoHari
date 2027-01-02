@@ -223,14 +223,30 @@ extension Library {
             let display = rawDisplay.map { adaptiveDisplay($0, metrics: metrics, split: split) }
             let name = "rows:" + row.id
             let title = row.block == .albums ? row.title : model.discover.label(row.block, language)
-            if row.block == .genres { FindGenre(rows: row.rows) { guide = $0 } }
-            if let feature = row.block.preview {
+            if row.block == .genres && !television {
+                FindGenre(rows: row.rows, sectionTitle: title) { guide = $0 }
+                if let display {
+                    // Keep customized grid, list and heading-only previews intact.
+                    ShelfPreview(session: session, model: model, display: display, picks: row.rows) { index in
+                        choose(row.rows, at: index, shelf: name, neighbors: Array(row.rows.prefix(display.capacity)))
+                    }.id(name)
+                } else {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 130), spacing: 10)], spacing: 10) {
+                        ForEach(GenreDirectory.preview(row.rows), id: \.self) { genre in
+                            LibraryShortcut(label: genre, icon: "tags") {
+                                if let target = genreGuide(genre) { guide = target }
+                            }
+                        }
+                    }.id(name)
+                }
+            } else if let feature = row.block.preview {
                 discoverySection(feature, display: rawDisplay, anchor: name, customName: model.discover.titles[row.block],
                                  metrics: metrics, split: split)
             } else if let shelf = row.block.recommendation, row.guides.count == 1 {
                 discoverySection(shelf, display: rawDisplay, anchor: name, chart: row.guides.first,
                                  customName: model.discover.titles[row.block], metrics: metrics, split: split)
             } else {
+                if row.block == .genres { FindGenre(rows: row.rows) { guide = $0 } }
                 if display != nil { sectionHeading(title, row.id, expandable: true) }
                 if let display, !opened.contains(row.id) {
                     ShelfPreview(session: session, model: model, display: display, picks: row.rows,

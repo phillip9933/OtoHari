@@ -351,6 +351,9 @@ private struct PhoneSettingsDirectoryBody: View {
         if let r = topic(.buttonStyle, .buttonStyle, "sliders_horizontal") { appearanceTheme.append(r) }
         let dockLabel = prefs.interfaceAppearance.floating ? language[.floating] : language[.docked]
         if let r = topic(.start, .navigationStart, "panel_bottom", detail: dockLabel) { appearanceTheme.append(r) }
+        if #available(iOS 17.0, *), player.hasWidget, let r = topic(.lockScreen, .lockScreen, "smartphone") {
+            appearanceTheme.append(r)
+        }
         if isSearching,
            let r = shortcut("Codec badges on library cards", "disc_3",
                             detail: showCodecBadges ? "On" : "Off",
